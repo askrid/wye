@@ -63,6 +63,8 @@ pub(crate) async fn assert_quiet<T: std::fmt::Debug>(rx: &mut mpsc::Receiver<T>,
 pub(crate) struct Harness {
     /// Where the gateway listens.
     pub(crate) gateway: SocketAddr,
+    /// The gateway it serves, for what a test cannot cause from outside.
+    pub(crate) state: Arc<Gateway>,
     /// The config the gateway serves, for `explain` to answer from.
     pub(crate) config: Config,
     /// Requests the mock upstream received.
@@ -231,7 +233,7 @@ impl Harness {
         let (shutdown, shutdown_rx) = oneshot::channel::<()>();
         let served = tokio::spawn(wye::serve(
             listener,
-            gateway,
+            Arc::clone(&gateway),
             async move {
                 let _ = shutdown_rx.await;
             },
@@ -239,6 +241,7 @@ impl Harness {
         ));
         Self {
             gateway: addr,
+            state: gateway,
             config,
             upstream_hits,
             client: Client::builder(TokioExecutor::new()).build_http(),

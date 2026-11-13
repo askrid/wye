@@ -77,6 +77,9 @@ pub async fn serve(
     usage_out: UsageOut<impl AsyncWrite + Send + Unpin + 'static>,
 ) -> bool {
     let (log, writer) = UsageLog::start(usage_out, gateway.sinks());
+    // Aborted on return, and if `serve` itself is dropped.
+    let mut background = JoinSet::new();
+    background.spawn(gateway.watch_for_sleep());
     let graceful = GracefulShutdown::new();
     let mut http = http1::Builder::new();
     http.timer(TokioTimer::new());
@@ -130,6 +133,7 @@ pub async fn serve(
     // Past the grace period: cancel what is left. Dropping a connection drops
     // its response bodies, which closes their upstream requests.
     connections.shutdown().await;
+    background.shutdown().await;
     // The writer ends once the last handle is gone: here and in drained connections.
     drop(log);
     tokio::time::timeout(LOG_FLUSH_TIMEOUT, writer)

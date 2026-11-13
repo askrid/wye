@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- After the host sleeps, the next request on each upstream connection lane opens a new connection instead of reusing one pooled before the sleep, which the provider has likely dropped: on a laptop, requests written into such connections ended in a `502` 15-21 s later, in episodes that began within seconds of a wake. Wye compares wall-clock and monotonic time once a second to see a sleep. Idle upstream connections are now closed once idle 90 s, checked every 90 s, instead of being dropped at the next request ([upstream connections](docs/architecture.md#upstream-connections)).
 - Breaking, records: usage records are format `"v":3`, and `upstream_error` says why an upstream failed, not only when. `connect` splits into `connect_dns`, `connect_refused`, `connect_unreachable`, `connect_timeout`, `connect_tls`, and `connect_other`; `reset` into `closed`, `reset` (the connection was reset), `lost` (the operating system dropped the connection), `goaway`, `stream_reset`, `protocol`, and `other`; `timeout` stays. A `truncated` record carries the kind too, `idle_timeout` for `stream_idle_timeout`. With `goaway` and `stream_reset`, `h2_error_code` names the HTTP/2 error code the upstream sent (`ENHANCE_YOUR_CALM`); OTLP logs and spans carry `wye.h2_error_code`. `wye report` counts the kinds of every format as written ([fields](docs/operations.md#request-and-outcome)).
 
 ## 0.1.0

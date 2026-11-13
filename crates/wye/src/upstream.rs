@@ -20,6 +20,7 @@
 //! ones naming the account it belongs to ([`ACCOUNT_HEADERS`]).
 
 mod body;
+mod clock;
 mod connect;
 mod error;
 mod pool;
@@ -45,6 +46,8 @@ use hyper_util::{
 use rustls::pki_types::CertificateDer;
 
 pub(crate) use body::UpstreamBody;
+use clock::POOL_IDLE_TIMEOUT;
+pub(crate) use clock::{PoolClock, watch_for_sleep};
 use connect::{ConnectTimeout, Resolver};
 pub(crate) use error::UpstreamError;
 use pool::ClientPool;
@@ -148,11 +151,12 @@ pub(crate) struct Upstream {
 
 impl Upstream {
     /// `config`'s upstream, presenting `auth` and trusting `extra_roots`
-    /// besides the built-in roots.
+    /// besides the built-in roots; its pooled connections age by `clock`.
     pub(crate) fn new(
         config: &config::Upstream,
         auth: UpstreamAuth,
         extra_roots: &[CertificateDer<'static>],
+        clock: &PoolClock,
     ) -> Result<Self, StartupError> {
         let mut http = HttpConnector::new_with_resolver(Resolver::new());
         http.enforce_http(false);
@@ -182,6 +186,8 @@ impl Upstream {
                 .map_err(|_| StartupError::InvalidHeader("workspace_id"))?,
             clients: ClientPool::new(|| {
                 Client::builder(TokioExecutor::new())
+                    .pool_timer(clock.clone())
+                    .pool_idle_timeout(POOL_IDLE_TIMEOUT)
                     .http2_initial_stream_window_size(STREAM_WINDOW)
                     .http2_initial_connection_window_size(CONNECTION_WINDOW)
                     .build(https.clone())

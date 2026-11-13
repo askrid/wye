@@ -19,6 +19,7 @@ mod identity_providers;
 mod lifecycle;
 mod openai;
 mod routes;
+mod sleep;
 mod streaming;
 mod telemetry;
 mod tls;

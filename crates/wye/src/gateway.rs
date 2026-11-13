@@ -34,7 +34,7 @@ use crate::{
     discovery::ModelCatalog,
     failover::Bounds,
     gauge::Gauge,
-    upstream::{Upstream, UpstreamBody},
+    upstream::{PoolClock, Upstream, UpstreamBody, watch_for_sleep},
     usage_log::{AgentHeaders, Observed, OtlpTarget, RequestInfo, Sinks, UsageLog},
 };
 
@@ -50,13 +50,16 @@ pub(crate) type ResBody = Either<Full<Bytes>, Observed<UpstreamBody<Incoming>>>;
 const TRACEPARENT: HeaderName = HeaderName::from_static("traceparent");
 
 /// Per-process gateway state shared by every connection. Immutable after
-/// startup except its gauges (in flight, held bytes, failover bytes) and the
-/// draining flag.
+/// startup except its gauges (in flight, held bytes, failover bytes), the
+/// draining flag, and the upstream pools' clock.
 pub struct Gateway {
     /// Checks gateway tokens; `None` on a loopback-only gateway without `[auth]`.
     verifier: Option<Verifier>,
     /// The configured routes, ready to forward.
     routes: Routes<ApiRoute>,
+    /// The clock the upstreams' pooled connections age by, which counts the
+    /// host's sleeps.
+    pool_clock: PoolClock,
     /// Models any gateway token may use; `None` allows every model.
     models: Option<Vec<ModelPattern>>,
     /// Largest output-token maximum any request may ask for.
@@ -115,12 +118,13 @@ impl Gateway {
         let otlp_roots = resources.all_extra_roots();
         // Resources come in `Routes::upstreams` order: Claude's, then OpenAI's.
         let mut resolved = resources.upstreams.into_iter();
+        let pool_clock = PoolClock::default();
         let build = |route: &Route| -> Result<ApiRoute, StartupError> {
             let upstreams = route
                 .upstreams()
                 .iter()
                 .zip(resolved.by_ref())
-                .map(|(upstream, r)| Upstream::new(upstream, r.auth, &r.extra_roots))
+                .map(|(upstream, r)| Upstream::new(upstream, r.auth, &r.extra_roots, &pool_clock))
                 .collect::<Result<_, _>>()?;
             Ok(ApiRoute {
                 prefixes_model_ids: route.prefixes_model_ids(),
@@ -132,6 +136,7 @@ impl Gateway {
         Ok(Self {
             verifier: resources.verifier,
             routes,
+            pool_clock,
             models: config.auth.as_ref().and_then(|auth| auth.models.clone()),
             max_output_tokens: config.auth.as_ref().and_then(|auth| auth.max_output_tokens),
             catalog: config.discovery.as_ref().map(|discovery| {
@@ -190,6 +195,20 @@ impl Gateway {
             client_write_timeout,
             ..self
         }
+    }
+
+    /// As if the host had slept for `slept`: the upstreams' pooled
+    /// connections are not reused, as after a real sleep, so a test need
+    /// not sleep the machine.
+    #[doc(hidden)]
+    pub fn host_slept(&self, slept: Duration) {
+        self.pool_clock.host_slept(slept);
+    }
+
+    /// Watches for the host's sleeps, which age the upstreams' pooled
+    /// connections, until dropped.
+    pub(crate) fn watch_for_sleep(&self) -> impl Future<Output = ()> + Send + 'static {
+        watch_for_sleep(self.pool_clock.clone())
     }
 
     /// The caller's identity when gateway tokens are configured, `None`
