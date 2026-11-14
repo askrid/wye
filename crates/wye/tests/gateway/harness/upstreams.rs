@@ -174,3 +174,93 @@ pub(crate) fn recording_reply<T: Send + 'static>(
     });
     (handler, rx)
 }
+
+/// A TLS upstream speaking HTTP/2 through h2 that reads each connection's
+/// first request whole, then resets its stream with `code`, keeping the
+/// connection open.
+pub(crate) async fn resetting_streams(ca: Arc<TestCa>, code: h2::Reason) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let ca = Arc::clone(&ca);
+            tokio::spawn(async move {
+                let tls = ca.accept(stream).await.unwrap();
+                let mut connection = h2::server::handshake(tls).await.unwrap();
+                if let Some(Ok((request, mut respond))) = connection.accept().await {
+                    let mut body = request.into_body();
+                    while let Some(Ok(chunk)) = body.data().await {
+                        let _ = body.flow_control().release_capacity(chunk.len());
+                    }
+                    respond.send_reset(code);
+                }
+                while connection.accept().await.is_some() {}
+            });
+        }
+    });
+    addr
+}
+
+/// A TLS upstream speaking HTTP/2 by hand, because h2's server cannot send a
+/// `GOAWAY` of its choosing: it reads each connection's first request whole,
+/// then answers with a `GOAWAY` of `code` and `last_stream_id` and closes
+/// the connection. A last stream id of 0 refuses the request (the first
+/// stream, 1); 1 or more covers it, as a request the upstream may have
+/// processed.
+pub(crate) async fn goaway_after_request(
+    ca: Arc<TestCa>,
+    last_stream_id: u32,
+    code: u32,
+) -> SocketAddr {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    const PREFACE: usize = 24;
+    const DATA: u8 = 0x0;
+    const HEADERS: u8 = 0x1;
+    const SETTINGS: u8 = 0x4;
+    const GOAWAY: u8 = 0x7;
+    const ACK: u8 = 0x1;
+    const END_STREAM: u8 = 0x1;
+    /// A frame header: 24-bit length, type, flags, stream 0.
+    fn frame(len: u32, kind: u8, flags: u8) -> Vec<u8> {
+        let mut head = len.to_be_bytes()[1..].to_vec();
+        head.extend_from_slice(&[kind, flags, 0, 0, 0, 0]);
+        head
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let ca = Arc::clone(&ca);
+            tokio::spawn(async move {
+                let mut tls = ca.accept(stream).await.unwrap();
+                tls.write_all(&frame(0, SETTINGS, 0)).await.unwrap();
+                let mut preface = [0u8; PREFACE];
+                tls.read_exact(&mut preface).await.unwrap();
+                let mut head = [0u8; 9];
+                while tls.read_exact(&mut head).await.is_ok() {
+                    let len = u32::from_be_bytes([0, head[0], head[1], head[2]]);
+                    let mut payload = vec![0u8; len as usize];
+                    tls.read_exact(&mut payload).await.unwrap();
+                    match (head[3], head[4]) {
+                        (SETTINGS, 0) => tls.write_all(&frame(0, SETTINGS, ACK)).await.unwrap(),
+                        (HEADERS | DATA, flags) if flags & END_STREAM != 0 => {
+                            let mut goaway = frame(8, GOAWAY, 0);
+                            goaway.extend_from_slice(&last_stream_id.to_be_bytes());
+                            goaway.extend_from_slice(&code.to_be_bytes());
+                            tls.write_all(&goaway).await.unwrap();
+                            // Closed with nothing unread, so the client gets
+                            // the GOAWAY before the end, not a reset.
+                            let _ = tls.shutdown().await;
+                            let mut rest = Vec::new();
+                            let _ = tls.read_to_end(&mut rest).await;
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
+            });
+        }
+    });
+    addr
+}

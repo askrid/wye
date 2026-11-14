@@ -113,7 +113,7 @@ impl std::ops::Deref for Text<'_> {
 struct FailoverRecord<'a> {
     #[serde(borrow)]
     upstream: Option<Text<'a>>,
-    /// `429`, `529`, or `connect`.
+    /// `429`, `529`, `connect`, or `refused_stream`.
     #[serde(borrow)]
     reason: Text<'a>,
 }

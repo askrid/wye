@@ -97,6 +97,18 @@ impl UpstreamError {
         )
     }
 
+    /// Whether the upstream refused the request's HTTP/2 stream, which
+    /// proves it did not process the request (RFC 9113, section 8.7),
+    /// whatever of the body it received: a `GOAWAY` that did not cover the
+    /// stream, or a `RST_STREAM` with `REFUSED_STREAM`.
+    pub(crate) fn refused_stream(self) -> bool {
+        match self {
+            Self::GoAway(_) => true,
+            Self::StreamReset(code) => code == H2Code::REFUSED_STREAM,
+            _ => false,
+        }
+    }
+
     /// The kind of a request that got no response headers.
     pub(crate) fn of_request(e: &hyper_util::client::legacy::Error) -> Self {
         if e.is_connect() {
@@ -120,6 +132,9 @@ impl UpstreamError {
 pub(crate) struct H2Code(u32);
 
 impl H2Code {
+    /// The stream was refused before any processing (RFC 9113, section 8.7).
+    const REFUSED_STREAM: Self = Self(0x7);
+
     /// The RFC's name for the code, or `UNKNOWN` for a code it does not
     /// define.
     pub(crate) fn as_str(self) -> &'static str {
@@ -362,5 +377,27 @@ mod tests {
         }
         assert_eq!(code.as_str(), "ENHANCE_YOUR_CALM");
         assert_eq!(H2Code(0xe).as_str(), "UNKNOWN");
+    }
+
+    #[test]
+    fn only_a_goaway_or_a_refused_stream_proves_the_request_unprocessed() {
+        assert!(UpstreamError::GoAway(H2Code(0x0)).refused_stream());
+        assert!(UpstreamError::GoAway(H2Code(0xb)).refused_stream());
+        assert!(UpstreamError::StreamReset(H2Code::REFUSED_STREAM).refused_stream());
+        assert_eq!(H2Code::REFUSED_STREAM.as_str(), "REFUSED_STREAM");
+        // The upstream may have processed a stream reset for another reason.
+        for code in [0x0, 0x2, 0x8, 0xb] {
+            assert!(!UpstreamError::StreamReset(H2Code(code)).refused_stream());
+        }
+        for other in [
+            UpstreamError::ConnectRefused,
+            UpstreamError::Closed,
+            UpstreamError::Reset,
+            UpstreamError::Lost,
+            UpstreamError::Protocol,
+            UpstreamError::Timeout,
+        ] {
+            assert!(!other.refused_stream(), "{other:?}");
+        }
     }
 }

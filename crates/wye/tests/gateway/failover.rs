@@ -392,6 +392,74 @@ async fn a_connection_lost_after_the_whole_body_is_not_failed_over() {
     assert_eq!(record["upstream_error"], "closed");
 }
 
+/// The upstream `a` over TLS and HTTP/2, the plain upstream `b` second.
+async fn over_http2(a: SocketAddr, ca: &TestCa, b: SocketAddr) -> Harness {
+    let config = two_upstreams(1024, &format!("base_url = \"https://{a}\""), &base_url(b));
+    let trusting = UpstreamResources {
+        auth: UpstreamAuth::api_key("key-a").unwrap(),
+        extra_roots: vec![ca.ca_cert()],
+    };
+    launch(&config, trusting).await
+}
+
+/// A stream the upstream refused was not processed (RFC 9113, section 8.7),
+/// so it moves on even though the upstream read the whole body.
+#[tokio::test]
+async fn a_refused_http2_stream_moves_the_request_on() {
+    let ca = Arc::new(TestCa::generate());
+    for (refusing, how) in [
+        (
+            goaway_after_request(Arc::clone(&ca), 0, 0x0).await,
+            "GOAWAY",
+        ),
+        (
+            resetting_streams(Arc::clone(&ca), h2::Reason::REFUSED_STREAM).await,
+            "REFUSED_STREAM",
+        ),
+    ] {
+        let (b, mut seen_b) = upstream(StatusCode::OK).await;
+        let h = over_http2(refusing, &ca, b).await;
+        send_ok(&h).await;
+        assert_eq!(seen_b.recv().await.unwrap(), BODY, "{how}: the same bytes");
+        let record = h.usage_record().await;
+        assert_eq!(record["upstream"], "b", "{how}");
+        assert_eq!(
+            record["failovers"],
+            serde_json::json!([{"upstream": "a", "reason": "refused_stream"}]),
+            "{how}"
+        );
+    }
+}
+
+/// A `GOAWAY` that covers the request's stream, then the connection's end,
+/// or a stream reset for another reason: the upstream may have processed
+/// the request, so it is answered as it is.
+#[tokio::test]
+async fn a_stream_the_upstream_may_have_processed_is_not_failed_over() {
+    let ca = Arc::new(TestCa::generate());
+    for (failing, kind) in [
+        (
+            goaway_after_request(Arc::clone(&ca), 1, 0x0).await,
+            "closed",
+        ),
+        (
+            resetting_streams(Arc::clone(&ca), h2::Reason::INTERNAL_ERROR).await,
+            "stream_reset",
+        ),
+    ] {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let (b, _seen_b) = counted(StatusCode::OK, &hits).await;
+        let h = over_http2(failing, &ca, b).await;
+        let res = h.send(messages(), BODY).await;
+        assert_eq!(res.status(), StatusCode::BAD_GATEWAY, "{kind}");
+        read_body(res).await;
+        assert_eq!(hits.load(Ordering::Relaxed), 0, "{kind}: sent twice");
+        let record = h.usage_record().await;
+        assert!(record.get("failovers").is_none(), "{kind}");
+        assert_eq!(record["upstream_error"], kind);
+    }
+}
+
 #[tokio::test]
 async fn when_every_upstream_rejects_the_last_rejection_is_the_answer() {
     let (a, _seen_a) = upstream(StatusCode::TOO_MANY_REQUESTS).await;

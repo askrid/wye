@@ -173,8 +173,8 @@ impl Gateway {
             if let (Some(reason), Some(handback), Some(next)) =
                 (rejection(&result), handback.as_mut(), next)
             {
-                let cut =
-                    matches!(result, Err(ForwardError::Upstream(e)) if !e.before_connecting());
+                let cut = matches!(result, Err(ForwardError::Upstream(e))
+                    if !e.before_connecting() && !e.refused_stream());
                 if let Some(resend) = handed_back(handback, cut).await.and_then(|mut resend| {
                     let at = model_span.as_ref();
                     give_model_id(at, next, &mut prefix_sent, |span, value| {
@@ -220,12 +220,14 @@ impl Gateway {
 /// The failover reason `result` gives, if any. A lost connection qualifies
 /// only if the attempt did not deliver the whole body (checked by
 /// [`handed_back`]): a provider can reject early and close while the upload
-/// runs, and an incomplete request cannot have been processed.
+/// runs, and an incomplete request cannot have been processed. A refused
+/// HTTP/2 stream qualifies whatever the upstream received.
 fn rejection(
     result: &Result<Response<UpstreamBody<Incoming>>, ForwardError>,
 ) -> Option<FailoverReason> {
     match result {
         Ok(res) => FailoverReason::of_status(res.status().as_u16()),
+        Err(ForwardError::Upstream(e)) if e.refused_stream() => Some(FailoverReason::RefusedStream),
         Err(ForwardError::Upstream(UpstreamError::Timeout)) => None,
         Err(ForwardError::Upstream(_)) => Some(FailoverReason::Connect),
         Err(_) => None,

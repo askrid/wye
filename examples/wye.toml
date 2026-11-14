@@ -48,10 +48,10 @@ shutdown_grace = "30s"                 # then remaining requests are cancelled
 # weight: each Claude Code or Codex session stays on one, chosen from the
 # session id the same way on every replica, so its prompt cache stays warm.
 # With two or more, a request the upstream rejects before processing it
-# (429, 529, or a connection refused or cut before the body was sent whole)
-# goes to the session's next upstream in the same turn, then to the
-# standbys in config order: never after a response byte, and never a body
-# over 8 MiB.
+# (429, 529, a connection refused or cut before the body was sent whole, or
+# an HTTP/2 stream the upstream refused) goes to the session's next
+# upstream in the same turn, then to the standbys in config order: never
+# after a response byte, and never a body over 8 MiB.
 [[upstreams]]
 # Names the upstream in usage records, OTLP, and prices; unique across all
 # upstreams. Default: the provider's name ("anthropic"); required when two

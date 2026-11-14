@@ -400,8 +400,8 @@ fn shows_the_price_that_applies_at_the_upstream() {
     assert!(
         priced.contains(
             "\nselection: upstream aws of 2 (the only one not standby)\n\
-             failover: on 429, 529, connect to direct (standby) in that order, for bodies \
-             up to 8 MiB\n"
+             failover: on 429, 529, connect, refused_stream to direct (standby) in that \
+             order, for bodies up to 8 MiB\n"
         ),
         "{priced}"
     );

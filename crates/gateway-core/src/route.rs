@@ -35,11 +35,21 @@ pub enum FailoverReason {
     /// The connection failed, or was cut before the request body was
     /// delivered whole.
     Connect,
+    /// The upstream refused the request's HTTP/2 stream, whatever of the
+    /// body it received: a `GOAWAY` whose last stream id is below the
+    /// request's, or `RST_STREAM` with `REFUSED_STREAM` (RFC 9113, section
+    /// 8.7).
+    RefusedStream,
 }
 
 impl FailoverReason {
     /// Every reason.
-    pub const ALL: [Self; 3] = [Self::RateLimited, Self::Overloaded, Self::Connect];
+    pub const ALL: [Self; 4] = [
+        Self::RateLimited,
+        Self::Overloaded,
+        Self::Connect,
+        Self::RefusedStream,
+    ];
 
     /// Its name in usage records and metrics.
     pub fn as_str(self) -> &'static str {
@@ -47,15 +57,16 @@ impl FailoverReason {
             Self::RateLimited => "429",
             Self::Overloaded => "529",
             Self::Connect => "connect",
+            Self::RefusedStream => "refused_stream",
         }
     }
 
-    /// The rejecting status; `None` for a connection.
+    /// The rejecting status; `None` for a connection or a stream.
     pub fn status(self) -> Option<u16> {
         match self {
             Self::RateLimited => Some(429),
             Self::Overloaded => Some(529),
-            Self::Connect => None,
+            Self::Connect | Self::RefusedStream => None,
         }
     }
 

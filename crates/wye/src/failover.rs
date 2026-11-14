@@ -1,6 +1,7 @@
 //! Resending a request to the route's next upstream after a rejection that
 //! proves the request was not processed: `429`, `529`, a connection refused,
-//! or one cut before the body was delivered whole ([`Resend::sent_whole`]).
+//! one cut before the body was delivered whole ([`Resend::sent_whole`]), or
+//! an HTTP/2 stream the upstream refused.
 //!
 //! hyper consumes the request body and drops it, so resending needs the
 //! bytes back. [`FailoverBody`] keeps every chunk it sends (shared `Bytes`,

@@ -59,75 +59,6 @@ where
     addr
 }
 
-/// A TLS upstream speaking HTTP/2 through h2, resetting each connection's
-/// first request's stream with `code` and keeping the connection open.
-async fn resetting_streams(ca: Arc<TestCa>, code: h2::Reason) -> SocketAddr {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
-            let ca = Arc::clone(&ca);
-            tokio::spawn(async move {
-                let tls = ca.accept(stream).await.unwrap();
-                let mut connection = h2::server::handshake(tls).await.unwrap();
-                if let Some(Ok((_request, mut respond))) = connection.accept().await {
-                    respond.send_reset(code);
-                }
-                while connection.accept().await.is_some() {}
-            });
-        }
-    });
-    addr
-}
-
-/// A TLS upstream speaking HTTP/2 by hand, because h2's server cannot refuse
-/// a stream it has read: it answers the first request's `HEADERS` with a
-/// `GOAWAY` of `code` whose last stream id is 0, so the request is one the
-/// upstream did not process, and keeps the connection open.
-async fn refusing_with_goaway(ca: Arc<TestCa>, code: u32) -> SocketAddr {
-    const PREFACE: usize = 24;
-    const HEADERS: u8 = 0x1;
-    const SETTINGS: u8 = 0x4;
-    const ACK: u8 = 0x1;
-    const GOAWAY: u8 = 0x7;
-    /// A frame header: 24-bit length, type, flags, stream 0.
-    fn frame(len: u32, kind: u8, flags: u8) -> Vec<u8> {
-        let mut head = len.to_be_bytes()[1..].to_vec();
-        head.extend_from_slice(&[kind, flags, 0, 0, 0, 0]);
-        head
-    }
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
-            let ca = Arc::clone(&ca);
-            tokio::spawn(async move {
-                let mut tls = ca.accept(stream).await.unwrap();
-                tls.write_all(&frame(0, SETTINGS, 0)).await.unwrap();
-                let mut preface = [0u8; PREFACE];
-                tls.read_exact(&mut preface).await.unwrap();
-                let mut head = [0u8; 9];
-                while tls.read_exact(&mut head).await.is_ok() {
-                    let len = u32::from_be_bytes([0, head[0], head[1], head[2]]);
-                    let mut payload = vec![0u8; len as usize];
-                    tls.read_exact(&mut payload).await.unwrap();
-                    match (head[3], head[4]) {
-                        (SETTINGS, 0) => tls.write_all(&frame(0, SETTINGS, ACK)).await.unwrap(),
-                        (HEADERS, _) => {
-                            let mut goaway = frame(8, GOAWAY, 0);
-                            goaway.extend_from_slice(&0u32.to_be_bytes());
-                            goaway.extend_from_slice(&code.to_be_bytes());
-                            tls.write_all(&goaway).await.unwrap();
-                        }
-                        _ => {}
-                    }
-                }
-            });
-        }
-    });
-    addr
-}
-
 #[tokio::test]
 async fn a_refused_connection_is_connect_refused() {
     let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -211,7 +142,7 @@ async fn an_http2_stream_reset_is_stream_reset_with_its_code() {
 #[tokio::test]
 async fn an_http2_goaway_refusing_the_request_is_goaway_with_its_code() {
     let ca = Arc::new(TestCa::generate());
-    let addr = refusing_with_goaway(Arc::clone(&ca), 0xb).await;
+    let addr = goaway_after_request(Arc::clone(&ca), 0, 0xb).await;
     let h = gateway(&format!("https://{addr}"), Some(&ca), "").await;
     let record = upstream_error(&h, StatusCode::BAD_GATEWAY).await;
     assert_eq!(record["upstream_error"], "goaway");
