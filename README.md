@@ -154,7 +154,7 @@ gateway token: not required (no [auth]); a local client: a loopback Host, no Ori
 body: 88 bytes (limit 32 MiB)
 model: claude-opus-5-5; allowed by config: any; by token: any
 selection: upstream bedrock-us of 2 (cache affinity by session id)
-failover: on 429, 529, connect to anthropic in that order, for bodies up to 8 MiB
+failover: on 429, 529, connect, refused_stream to anthropic in that order, for bodies up to 8 MiB
 upstream: POST https://bedrock-mantle.us-east-1.api.aws/anthropic/v1/messages
 provider key: x-api-key from $BEDROCK_API_KEY
 model id: the body names anthropic.claude-opus-5-5 upstream, the provider's id for claude-opus-5-5
