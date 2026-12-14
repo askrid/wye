@@ -112,9 +112,9 @@ impl UpstreamError {
     /// The kind of a request that got no response headers.
     pub(crate) fn of_request(e: &hyper_util::client::legacy::Error) -> Self {
         if e.is_connect() {
-            first(e, connect_link).unwrap_or(Self::ConnectOther)
+            first(e, connect_link).unwrap_or_else(|| unclassified(Self::ConnectOther, e))
         } else {
-            first(e, connected_link).unwrap_or(Self::Other)
+            first(e, connected_link).unwrap_or_else(|| unclassified(Self::Other, e))
         }
     }
 
@@ -123,7 +123,38 @@ impl UpstreamError {
         if e.is::<IdleTimeout>() {
             return Self::IdleTimeout;
         }
-        first(e, connected_link).unwrap_or(Self::Other)
+        first(e, connected_link).unwrap_or_else(|| unclassified(Self::Other, e))
+    }
+}
+
+/// `kind`, for an error no link of whose chain names a kind, after
+/// writing the chain to the message log: the record says only `other`,
+/// and the chain is what a new kind would be read from. Transport errors
+/// carry no credential or body.
+fn unclassified(kind: UpstreamError, e: &(dyn Error + 'static)) -> UpstreamError {
+    eprintln!("wye: upstream error {}: {}", kind.as_str(), Chain(e));
+    kind
+}
+
+/// An error and its sources, each link's text joined by ": ".
+struct Chain<'a>(&'a (dyn Error + 'static));
+
+impl fmt::Display for Chain<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut next = Some(self.0);
+        let mut separator = "";
+        while let Some(e) = next {
+            // An I/O error that wraps another displays as it, so only the
+            // inner one is written.
+            if let Some(inner) = e.downcast_ref::<io::Error>().and_then(io::Error::get_ref) {
+                next = Some(inner as &(dyn Error + 'static));
+                continue;
+            }
+            write!(f, "{separator}{e}")?;
+            separator = ": ";
+            next = e.source();
+        }
+        Ok(())
     }
 }
 
@@ -399,5 +430,30 @@ mod tests {
         ] {
             assert!(!other.refused_stream(), "{other:?}");
         }
+    }
+
+    /// The message log's chain names each link once, through I/O errors
+    /// that wrap another.
+    #[test]
+    fn an_unclassified_error_is_logged_as_its_chain() {
+        #[derive(Debug)]
+        struct Outer(io::Error);
+        impl fmt::Display for Outer {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("connection error")
+            }
+        }
+        impl Error for Outer {
+            fn source(&self) -> Option<&(dyn Error + 'static)> {
+                Some(&self.0)
+            }
+        }
+        let inner = io::Error::other("socket is not connected");
+        let e = Outer(io::Error::other(inner));
+        assert_eq!(
+            Chain(&e).to_string(),
+            "connection error: socket is not connected"
+        );
+        assert_eq!(unclassified(UpstreamError::Other, &e), UpstreamError::Other);
     }
 }
