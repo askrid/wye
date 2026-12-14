@@ -188,11 +188,17 @@ pub(crate) async fn resetting_streams(ca: Arc<TestCa>, code: h2::Reason) -> Sock
                 let tls = ca.accept(stream).await.unwrap();
                 let mut connection = h2::server::handshake(tls).await.unwrap();
                 if let Some(Ok((request, mut respond))) = connection.accept().await {
-                    let mut body = request.into_body();
-                    while let Some(Ok(chunk)) = body.data().await {
-                        let _ = body.flow_control().release_capacity(chunk.len());
-                    }
-                    respond.send_reset(code);
+                    // The body is read in its own task while the loop below
+                    // keeps polling the connection: h2 reads frames only
+                    // while the connection is polled, so a DATA frame that
+                    // arrives after the HEADERS would otherwise never come.
+                    tokio::spawn(async move {
+                        let mut body = request.into_body();
+                        while let Some(Ok(chunk)) = body.data().await {
+                            let _ = body.flow_control().release_capacity(chunk.len());
+                        }
+                        respond.send_reset(code);
+                    });
                 }
                 while connection.accept().await.is_some() {}
             });
