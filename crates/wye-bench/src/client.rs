@@ -185,12 +185,11 @@ fn build_client(root: Option<&CertificateDer<'static>>) -> HttpClient {
     if let Some(root) = root {
         roots.add(root.clone()).unwrap();
     }
-    let tls =
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+    let tls = ClientConfig::builder_with_provider(Arc::new(wye_testkit::crypto_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     let mut http = HttpConnector::new();
     http.enforce_http(false);
     http.set_nodelay(true);

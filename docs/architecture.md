@@ -55,7 +55,7 @@ The cost ceiling ([M2](roadmap.md#m2-cost-policy-for-claude)) and size-aware mod
 |---|---|
 | Async execution | Tokio |
 | HTTP | Hyper 1.x, `hyper-util`, `http-body-util` |
-| TLS | Rustls (`ring` provider) upstream, built-in web PKI roots plus an upstream's `ca_file`; deployment terminates inbound TLS |
+| TLS | Rustls (`ring` provider, without post-quantum key exchange; rustls deprecates it from 0.23.48, and a move to `aws-lc-rs` waits for its own benchmark) upstream, built-in web PKI roots plus an upstream's `ca_file`; deployment terminates inbound TLS |
 | Tokens | `ring` Ed25519, ECDSA P-256, and RSA verification, `base64` |
 | Hashing | `xxhash-rust` xxh3 (prompt hashes), `ring` HMAC-SHA256 (their exported tags) and SHA-256 (session trace ids) |
 | Config / JSON | Serde, `toml`, `serde_json`; hand-written streaming scanners for request bodies and SSE (`memchr`) |

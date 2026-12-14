@@ -35,10 +35,20 @@ pub(crate) fn client_config(
             .map_err(|e| StartupError::Tls(format!("invalid CA certificate: {e}")))?;
     }
     Ok(
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        ClientConfig::builder_with_provider(Arc::new(crypto_provider()))
             .with_safe_default_protocol_versions()
             .map_err(|e| StartupError::Tls(e.to_string()))?
             .with_root_certificates(roots)
             .with_no_client_auth(),
     )
+}
+
+/// rustls's ring crypto provider, which every TLS connection Wye makes
+/// uses.
+#[expect(
+    deprecated,
+    reason = "rustls 0.23.48 deprecates its ring provider for lacking post-quantum key exchange; Wye keeps ring, the measured crypto with no C build, until a benchmarked move to aws-lc-rs"
+)]
+fn crypto_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
 }
