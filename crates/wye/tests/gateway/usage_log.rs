@@ -344,12 +344,9 @@ async fn priced_records_carry_cost_status_and_version() {
     assert_eq!(record["cost_status"], "complete");
     assert_eq!(record["pricing_version"], "test-1");
 
-    // No usage observed (a refused request): unknown, never $0.
-    read_body(
-        h.send(messages().header("content-length", "99999"), "{}")
-            .await,
-    )
-    .await;
+    // No usage observed (a refused request): unknown, never $0. The body
+    // is over the harness's 1 KiB limit.
+    read_body(h.send(messages(), "x".repeat(2048)).await).await;
     let refused = h.usage_record().await;
     assert_eq!(refused["status"], 413);
     assert!(refused.get("cost_usd").is_none());
