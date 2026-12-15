@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `wye service status` tells a clean stop from a failure: when the gateway does not answer and its message log ends with `wye: stopped`, it reports `stopped`, names `wye service restart`, and exits 3 instead of 1.
 - An upstream failure that no `upstream_error` kind names (`other`, `connect_other`) writes one line with its error chain to the message log, so the next kind can be read from it. Three post-sleep stalls of about 17 s on 2026-12-13 were recorded as `other`.
 - Dependencies: serde_json 1.0.157 and serde 1.0.230 clear RUSTSEC-2026-0649, -0650, and -0659 and the yanked serde releases; Wye was not exposed (they need serde_json's `raw_value` feature, which nothing enables). rustls 0.23.49 deprecates its `ring` provider for lacking post-quantum key exchange; Wye keeps it for now, so upstream TLS has no post-quantum key exchange.
 - Failover: an HTTP/2 stream the upstream refused, a `GOAWAY` whose last stream id is below the request's or a `RST_STREAM` with `REFUSED_STREAM`, moves the request to the route's next upstream even when the body was delivered whole, since the upstream did not process it (RFC 9113, section 8.7). Its failover reason is `refused_stream`, in records, OTLP, the `wye.failovers` metric, and `wye explain` ([failover](docs/architecture.md#failover)).

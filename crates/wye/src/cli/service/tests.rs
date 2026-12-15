@@ -305,3 +305,26 @@ fn a_restart_brings_the_stop_timeout_up_to_the_config() {
         "the program, config, and logs stay as installed"
     );
 }
+
+/// A message log whose last line is the gateway's stop line reads as a
+/// clean stop; one that ends while listening, or in an error, does not.
+#[test]
+fn a_clean_stop_is_read_from_the_message_log() {
+    let listening = "wye: listening on http://127.0.0.1:8080 (config c)\n";
+    assert!(ends_with_stop(&format!("{listening}wye: stopped\n")));
+    assert!(ends_with_stop(&format!("{listening}wye: stopped\n\n")));
+    assert!(!ends_with_stop(listening));
+    assert!(!ends_with_stop(&format!(
+        "{listening}wye: stopped\n{listening}"
+    )));
+    assert!(!ends_with_stop(""));
+    let dir = wye_testkit::TempDir::new("service-stopped");
+    let log = dir.join("wye.log");
+    assert!(!stopped_cleanly(&log), "a missing log is no clean stop");
+    std::fs::write(
+        &log,
+        format!("{}{listening}wye: stopped\n", "x".repeat(10_000)),
+    )
+    .unwrap();
+    assert!(stopped_cleanly(&log), "only the tail is read");
+}

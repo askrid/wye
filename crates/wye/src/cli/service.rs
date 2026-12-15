@@ -250,8 +250,9 @@ fn confirm(
 }
 
 /// `wye service status`: whether it is installed and answering; `ActOn`
-/// when nothing is installed, `Failed` when it is not answering, its config
-/// is broken, or the definition is not one `install` wrote.
+/// when nothing is installed or the gateway stopped cleanly, `Failed` when
+/// it is not answering otherwise, its config is broken, or the definition
+/// is not one `install` wrote.
 pub fn status(env: &(impl Env + Clone + 'static)) -> Result<Exit, Error> {
     let context = &Context::new(env.clone())?;
     let show = &context.show;
@@ -299,6 +300,13 @@ pub fn status(env: &(impl Env + Clone + 'static)) -> Result<Exit, Error> {
             );
             Ok(Exit::Done)
         }
+        Some((false, _)) if stopped_cleanly(&service.messages) => {
+            say!(
+                "{:<LABEL_WIDTH$} stopped; `wye service restart` starts it",
+                "State"
+            );
+            Ok(Exit::ActOn)
+        }
         Some((false, url)) => {
             say!(
                 "{:<LABEL_WIDTH$} {} at {url}; the end of the message log may say why",
@@ -316,6 +324,28 @@ pub fn status(env: &(impl Env + Clone + 'static)) -> Result<Exit, Error> {
             Ok(Exit::Failed)
         }
     }
+}
+
+/// Whether the message log `messages` ends with the line a gateway writes
+/// when it stops on a signal ([`crate::STOPPED`]), as after `systemctl
+/// --user stop` or `launchctl bootout`; a crash or a kill leaves its last
+/// line `listening` or an error. Reads only the log's last 4 KiB.
+fn stopped_cleanly(messages: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut file) = std::fs::File::open(messages) else {
+        return false;
+    };
+    let mut tail = Vec::new();
+    let read = file
+        .seek(SeekFrom::End(-4096))
+        .or_else(|_| file.seek(SeekFrom::Start(0)))
+        .and_then(|_| file.read_to_end(&mut tail));
+    read.is_ok() && ends_with_stop(&String::from_utf8_lossy(&tail))
+}
+
+/// Whether `log`'s last non-empty line is [`crate::STOPPED`].
+fn ends_with_stop(log: &str) -> bool {
+    log.lines().rev().find(|l| !l.trim().is_empty()) == Some(crate::STOPPED)
 }
 
 /// `wye service restart`: the installed config, checked; then the service,

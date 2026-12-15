@@ -240,7 +240,7 @@ Every command follows these, so one learned is all learned. A new flag or comman
 - **An environment variable is a fact about the environment** (where the config and your files are, which gateway, which token), and its flag always beats it. Everything else is a flag only. `wye --help` lists every variable a user sets; the rest (`WYE_CLAUDE_BIN`, `WYE_CODEX_BIN`) are documented in [operations.md](operations.md#commands).
 - **No arguments do the default,** or fail with one line naming the next command to run.
 - **A command that adds or removes something outside its own new files** (a service definition) shows what it will change and asks first; `-y, --yes` skips the question and `--dry-run` only shows. `service restart` does not ask. It reloads what `install` was approved to run. Commands that only create new files (`init`, `token keygen`, `token issue --out`) do not ask. They never overwrite.
-- **Exit codes:** `0` done; `1` failed, an error or a check that found problems (`doctor`, `policy-test`, `probe`); `2` wrong usage; `3` done, with something a script should act on (`explain`'s request would be refused, `policy-diff` found widened access, `service status` found nothing installed).
+- **Exit codes:** `0` done; `1` failed, an error or a check that found problems (`doctor`, `policy-test`, `probe`); `2` wrong usage; `3` done, with something a script should act on (`explain`'s request would be refused, `policy-diff` found widened access, `service status` found nothing installed or a gateway that stopped cleanly).
 - **Colour only on a terminal,** and only where it carries meaning; never with `NO_COLOR`, `TERM=dumb`, or a pipe.
 
 ### Refactoring

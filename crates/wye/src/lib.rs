@@ -21,6 +21,11 @@ mod tls;
 mod upstream;
 mod usage_log;
 
+/// The message log's last line from a gateway that stopped on a signal and
+/// flushed its usage log; `wye service status` reads it to tell a clean
+/// stop from a crash.
+pub const STOPPED: &str = "wye: stopped";
+
 pub use cli::{CallerToken, doctor, explain, policy_diff, policy_test, probe, request_headers};
 pub use gateway::Gateway;
 pub use server::serve;

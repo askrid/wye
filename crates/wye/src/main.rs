@@ -168,7 +168,7 @@ fn serve(config: Config, path: &Path, usage_log: Option<&Path>) -> Result<(), Bo
     // runtime would wait on it.
     runtime.shutdown_timeout(STOP_WAIT);
     if flushed {
-        eprintln!("wye: stopped");
+        eprintln!("{}", wye::STOPPED);
     }
     Ok(())
 }
