@@ -25,7 +25,7 @@ curl --proto '=https' --tlsv1.2 -LsSf \
 `cargo install` builds the latest release from source into `~/.cargo/bin` (Rust 1.99 or later); without `--tag`, the unreleased `main`:
 
 ```bash
-cargo install --git https://github.com/askrid/wye --tag v0.1.0 wye --locked
+cargo install --git https://github.com/askrid/wye --tag v0.2.0 wye --locked
 ```
 
 Linux and macOS archives are on the [releases page](https://github.com/askrid/wye/releases); `gh attestation verify <archive> --repo askrid/wye` shows the tag and commit one was built from ([SECURITY.md](../SECURITY.md#releases)).
@@ -39,7 +39,7 @@ docker run -p 8080:8080 -v ./wye.toml:/etc/wye/wye.toml:ro -e ANTHROPIC_API_KEY 
     ghcr.io/askrid/wye:0.1
 ```
 
-Its tags are `0.1.0` for one release, `0.1` for the newest 0.1 release, and `latest` for the newest release; a prerelease gets only its own tag. `gh attestation verify oci://ghcr.io/askrid/wye:<version> --repo askrid/wye` shows the tag and commit an image was built from.
+Its tags are `0.2.0` for one release, `0.2` for the newest 0.2 release, and `latest` for the newest release; a prerelease gets only its own tag. `gh attestation verify oci://ghcr.io/askrid/wye:<version> --repo askrid/wye` shows the tag and commit an image was built from.
 
 ## Choosing a setup
 

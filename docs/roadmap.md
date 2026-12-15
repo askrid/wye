@@ -4,7 +4,7 @@ Status, build order, open work, and exit criteria. Each milestone leaves a runna
 
 ## Status
 
-Release `0.1.0` is tested and benchmarked on one machine, its Linux service and image checked on Ubuntu 24.04, and in use with Claude Code on a claude.ai subscription since 2026-10-30 (streaming, tool use, prompt caching, extended thinking, token counting, background sessions).
+Release `0.2.0` is tested and benchmarked on one machine, its Linux service and image checked on Ubuntu 24.04, and in use with Claude Code on a claude.ai subscription since 2026-10-30 (streaming, tool use, prompt caching, extended thinking, token counting, background sessions).
 
 Work continues in this order:
 

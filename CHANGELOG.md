@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+
+Upstream failures say why, and fewer happen. Usage records name the cause of each upstream failure (record format 3, breaking for readers of `upstream_error`); connections pooled before the host slept are renewed, the cause of most 502s in real use; and a request moves to the next upstream when the provider refused its HTTP/2 stream. Also: `wye service status` tells a clean stop from a crash, and dependencies are updated past serde_json's advisories, which Wye was not exposed to.
 
 - `wye service status` tells a clean stop from a failure: when the gateway does not answer and its message log ends with `wye: stopped`, it reports `stopped`, names `wye service restart`, and exits 3 instead of 1.
 - An upstream failure that no `upstream_error` kind names (`other`, `connect_other`) writes one line with its error chain to the message log, so the next kind can be read from it. Three post-sleep stalls of about 17 s on 2026-12-13 were recorded as `other`.
