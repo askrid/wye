@@ -1,11 +1,13 @@
 # Wye docs
 
-If you are new, the [README](../README.md#what-it-does) says what Wye does, how fast it is, and [how it compares](../README.md#how-it-compares); the [glossary](glossary.md) defines its terms; the [guide](guide.md) shows how to use each part. Each document owns one concern, and the others link to it instead of restating it ([conventions](development.md#documentation)).
+Start with the [README](../README.md#what-it-does). It says what Wye does, how fast it is, and [how it compares](../README.md#how-it-compares). The [glossary](glossary.md) defines Wye's terms, and the [guide](guide.md) shows how to use each part.
+
+Each document owns one concern. The others link to it instead of restating it ([conventions](development.md#documentation)).
 
 ## Use it
 
 - [guide.md](guide.md): choosing a setup, running it, reading `wye report`, teams, apps, several upstreams, costs, model aliases and upgrades, an OpenTelemetry backend, troubleshooting, FAQ.
-- [examples/wye.toml](../examples/wye.toml): every field, with its default, limits, and meaning (parsed by a test with every section enabled).
+- [examples/wye.toml](../examples/wye.toml): every field, with its default, limits, and meaning. A test parses it with every section enabled.
 - [CHANGELOG.md](../CHANGELOG.md): what each release contains and what it leaves unverified.
 
 ## Run it
