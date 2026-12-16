@@ -85,7 +85,7 @@
     <div class="stops">
       <section class="part" id="client" aria-labelledby="client-h">
         <h2 id="client-h"><a href="#client"><span class="hash" aria-hidden="true">#</span> client</a></h2>
-        {{item README.md|What it does|Works with}}
+        {{item README.md|What it does|Keep your clients}}
         <table class="apis">
           <tr><td><code>POST /v1/messages</code></td><td>Claude Code, Anthropic SDKs</td></tr>
           <tr><td><code>POST /v1/responses</code></td><td>Codex, OpenAI SDKs</td></tr>
@@ -95,7 +95,7 @@
 
       <section class="part" id="access" aria-labelledby="access-h">
         <h2 id="access-h"><a href="#access"><span class="hash" aria-hidden="true">#</span> access</a></h2>
-        {{item README.md|What it does|Gives}}
+        {{item README.md|What it does|Give out access}}
         <figure class="token" aria-label="A gateway token as wye token issue writes it, and its claims decoded"><pre class="jwt" aria-hidden="true"><span>eyJhbGciOiJFZERTQSIsImtpZCI6IkpCS2Y1dHlIMmNmMFlleWRkYm1vU2JieVJ4a0hxMW9SQm0yRzM2OG5pN00iLCJ0eXAiOiJKV1QifQ</span>.<span class="claims-part">eyJpc3MiOiJ3eWUiLCJzdWIiOiJhbGljZSIsImF1ZCI6Ind5ZS1wcm9kIiwiaWF0IjoxNzk0Mjk4NDkxLCJleHAiOjE3OTQ5MDMyOTEsIm1vZGVscyI6WyJjbGF1ZGUtc29ubmV0LSoiXSwibWF4X291dHB1dF90b2tlbnMiOjgwMDB9</span>.<span>BxuvcWPp2fNBJfOdGvqU0xr21plza5IoRLFfAB2vBH-Ow-D5jq1wyPosImHORVXo8H_RxJScrQOG4WCY1p2kCA</span></pre><pre class="claims">{
   &quot;iss&quot;: &quot;wye&quot;, &quot;sub&quot;: &quot;alice&quot;, &quot;aud&quot;: &quot;wye-prod&quot;,
   &quot;iat&quot;: 1794298491, &quot;exp&quot;: 1794903291,
@@ -105,7 +105,7 @@
 
       <section class="part" id="model" aria-labelledby="model-h">
         <h2 id="model-h"><a href="#model"><span class="hash" aria-hidden="true">#</span> model</a></h2>
-        {{item README.md|What it does|Changes models}}
+        {{item README.md|What it does|Change models}}
         <figure class="check">
           <figcaption>What claude-sonnet-5-5 would reject in this request; Wye forwards it unchanged.</figcaption>
           <div class="lines" tabindex="0"><code>{</code><span class="n"></span><code>  "model": "claude-coding",</code><span class="n">served as claude-sonnet-5 today</span><code>  "max_tokens": 2048,</code><span class="n"></span><code>  "thinking": {</code><span class="n"></span><code>    "type": <span class="accent">"disabled"</span></code><span class="n">thinking_disabled: use effort</span><code>  },</code><span class="n"></span><code>  "tool_choice": {</code><span class="n"></span><code>    "type": <span class="accent">"any"</span></code><span class="n">forced_tool_choice: use auto</span><code>  },</code><span class="n"></span><code>  "tools": [{</code><span class="n"></span><code>    "type": <span class="accent">"computer_20250124"</span>,</code><span class="n">computer_tool: use the current toolset</span><code>    "name": "computer",</code><span class="n"></span><code>    "display_width_px": 1280,</code><span class="n"></span><code>    "display_height_px": 800</code><span class="n"></span><code>  }],</code><span class="n"></span><code>  "messages": [{</code><span class="n"></span><code>    "role": "user",</code><span class="n"></span><code>    "content": "Fix it."</code><span class="n"></span><code>  }]</code><span class="n"></span><code>}</code><span class="n"></span></div>
@@ -114,7 +114,7 @@
 
       <section class="part" id="upstream" aria-labelledby="upstream-h">
         <h2 id="upstream-h"><a href="#upstream"><span class="hash" aria-hidden="true">#</span> upstream</a></h2>
-        {{item README.md|What it does|Spreads load}}
+        {{item README.md|What it does|Spread load}}
         <figure class="routes"><div class="shares" role="img" aria-label="Sixteen sessions on anthropic, weight 2, and nine on bedrock-us, weight 1, one of them after anthropic answered 429."><span>anthropic</span><span class="w">weight 2</span><span class="cells"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span>bedrock-us</span><span class="w">weight 1</span><span class="cells"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="sent"></i></span></div><pre class="code" tabindex="0"><code>{
   <span class="k">"upstream"</span>: "{{field docs/operations.md|{|upstream}}",
   <span class="c">…</span>
@@ -127,7 +127,7 @@
 
       <section class="part" id="stream" aria-labelledby="stream-h">
         <h2 id="stream-h"><a href="#stream"><span class="hash" aria-hidden="true">#</span> stream</a></h2>
-        {{paragraph README.md|Performance|Lab results}}
+        {{paragraph README.md|Performance|I benchmarked}}
         <figure class="chart">
           <figcaption>Added latency per request (p50, TLS), in multiples of Wye's, on a log scale. Shorter is better.</figcaption>
           {{ratios README.md|Performance|Added latency (p50)}}
@@ -136,15 +136,15 @@
           <figcaption>Delay per event with 2,000 token-paced streams open (p99), in multiples of Wye's, on a log scale. Shorter is better.</figcaption>
           {{relative docs/benchmarks.md|Results|Delay per event, 2,000 paced streams, p99}}
         </figure>
-        {{paragraph README.md|Performance|Under load}}
-        {{paragraph README.md|Performance|Where others lead}}
+        {{paragraph README.md|Performance|The gap grows}}
+        {{paragraph README.md|Performance|Others win}}
         {{numbers README.md|Performance|What Wye adds}}
-        {{paragraph README.md|Performance|Every commit}}
+        {{paragraph README.md|Performance|Every code change}}
       </section>
 
       <section class="part" id="record" aria-labelledby="record-h">
         <h2 id="record-h"><a href="#record"><span class="hash" aria-hidden="true">#</span> record</a></h2>
-        {{item README.md|What it does|Shows usage}}
+        {{item README.md|What it does|See what you spend}}
         {{fence README.md|$ wye report|$0.0553}}
       </section>
 
@@ -155,12 +155,12 @@
 
       <section class="part" id="config" aria-labelledby="config-h">
         <h2 id="config-h"><a href="#config"><span class="hash" aria-hidden="true">#</span> config</a></h2>
-        {{paragraph README.md|Configuration|A route with}}
+        {{paragraph README.md|Configuration|Here is a config}}
         {{fence README.md|[server]}}
-        {{paragraph README.md|Configuration|Each session stays}}
-        {{item README.md|What it does|Checks decisions}}
+        {{paragraph README.md|Configuration|Each session sticks}}
+        {{item README.md|What it does|Check changes}}
         <div class="long-lines">{{fence README.md|$ wye explain|forward}}</div>
-        {{item README.md|What it does|Runs}}
+        {{item README.md|What it does|Run one or many}}
         {{rest README.md|What it does}}
       </section>
 

@@ -4,7 +4,9 @@
 
 **LLM gateway without bloat.**
 
-One small, stateless binary and one TOML file, under a millisecond per request ([p99 on c7i.4xlarge](#performance)), with the features a gateway needs and no more. It passes Anthropic Messages, OpenAI Responses, and OpenAI Chat Completions through untranslated.
+The gateways I tried were heavy: a database, a dashboard, a translation layer. I wanted one binary that passes the API through and logs what each request cost.
+
+So Wye does less. It sits between Claude Code, Codex, or your app and the model API, and adds about a third of a millisecond. Anthropic Messages, OpenAI Responses, and OpenAI Chat Completions go through as sent. One config file, no database, nothing else to run.
 
 ## Quick start
 
@@ -20,23 +22,23 @@ Or with Rust:
 cargo install --git https://github.com/askrid/wye --tag v0.2.0 wye --locked
 ```
 
-Write a config and run the gateway in the background; neither needs a key, and the service install shows what it sets up before it asks:
+Set it up and run it in the background. Neither step needs a key, and `wye service install` shows what it will change before it asks:
 
 ```bash
 wye init
 wye service install
 ```
 
-Then use Claude Code as usual, and see what went through:
+Use Claude Code as usual, then see what it cost:
 
 ```bash
 wye claude
 wye report
 ```
 
-By default Wye uses your own Claude login or API key, listens only on this machine, and stores no key. Claude Code's docs [describe a claude.ai login through a gateway](https://code.claude.com/docs/en/llm-gateway#subscriptions-and-gateways), with the plan's usage limits and billing unchanged.
+By default Wye uses your own Claude login or API key, listens only on this machine, and keeps no key. Claude Code's docs [cover a claude.ai login through a gateway](https://code.claude.com/docs/en/llm-gateway#subscriptions-and-gateways); your plan's limits and billing stay the same.
 
-Linux and macOS binaries are on the [releases page](https://github.com/askrid/wye/releases) ([verifying one](SECURITY.md#releases)); a shared gateway for a team or an app is in the [guide](docs/guide.md).
+Linux and macOS binaries are on the [releases page](https://github.com/askrid/wye/releases) ([verifying one](SECURITY.md#releases)). For a shared gateway for a team or an app, see the [guide](docs/guide.md).
 
 After a short Claude Code session:
 
@@ -54,17 +56,17 @@ By request class
 
 ## What it does
 
-- **Shows usage and cost.** One JSON line per request records its tokens, cost, and model, and for Claude Code and Codex the session, subagent, request class, and tool calls. `wye report` reads the usage log, no backend needed. With `[telemetry]`, logs, metrics, and one trace per session go to your OpenTelemetry backend. Every prompt-cache miss is recorded with its reason. ([reading the report](docs/guide.md#reading-wye-report), [telemetry](docs/operations.md#usage-records-and-telemetry), [prices](docs/policy.md#price-table))
-- **Gives each caller its own gateway token.** It stands in for the provider key and is signed by Wye or your identity provider (GitHub Actions, or SSO through Claude Code's `apiKeyHelper`). A token names its models and output-token ceiling; anything else is refused before the provider gets the whole request, and Claude Code's model picker can list only those models. ([teams](docs/guide.md#using-it-for-a-team), [apps](docs/guide.md#using-it-from-apps), [tokens](docs/policy.md#gateway-tokens))
-- **Spreads load across keys and providers.** Several Anthropic keys, Claude Platform on AWS, Bedrock, or several OpenAI keys behind one address, split by weight, with failover between them. ([several upstreams](docs/guide.md#several-upstreams))
-- **Changes models in one place.** Aliases map a name to a model, per caller (a person, a repository, or a service). Upgrade checks tell you which Messages requests a newer model would reject, before you switch. Wye never rewrites a request to make it fit. ([aliases and upgrades](docs/guide.md#model-aliases-and-upgrades))
-- **Checks decisions before they ship.** `wye explain` shows what the gateway would do with a request, offline. `wye policy-test` and `wye policy-diff` run in CI and fail when a change widens access. `wye doctor` checks secrets, files, and upstreams without a paid request. ([commands](docs/operations.md#commands))
-- **Works with existing clients.** Point Claude Code, Codex, or any app on the official Anthropic or OpenAI SDK at it by base URL; `wye claude` and `wye codex` do it for you. Messages, Responses, and Chat Completions pass through untranslated; only a model id your config maps changes. Streams are relayed as the provider sends them, never buffered. ([running it](docs/guide.md#running-it), [apps](docs/guide.md#using-it-from-apps))
-- **Runs as one process, or many.** `wye service` installs a macOS LaunchAgent or a systemd user unit. Replicas behind any load balancer never talk to each other, and each sends a session to the same upstream, so prompt caches stay warm without sticky sessions. Each has health checks and a graceful shutdown. ([deployment](docs/operations.md#deployment))
+- **See what you spend.** Every request gets one JSON line with its tokens, cost, and model, and for Claude Code and Codex the session, subagent, and tool calls. When the prompt cache misses, the line says why. `wye report` sums the file up; with `[telemetry]` the same data goes to your OpenTelemetry backend. ([reading the report](docs/guide.md#reading-wye-report), [telemetry](docs/operations.md#usage-records-and-telemetry), [prices](docs/policy.md#price-table))
+- **Give out access, not your key.** Each teammate, CI job, or service gets its own token, signed by Wye or by your identity provider (GitHub Actions, or SSO through Claude Code's `apiKeyHelper`). A token can be limited to certain models and to a maximum output, and Claude Code's model picker then shows only those models. ([teams](docs/guide.md#using-it-for-a-team), [apps](docs/guide.md#using-it-from-apps), [tokens](docs/policy.md#gateway-tokens))
+- **Spread load across keys and providers.** Put several Anthropic keys, Bedrock, Claude Platform on AWS, or several OpenAI keys behind one address. Sessions are split by weight, and a request that is rate-limited or turned away as overloaded moves to the next one. ([several upstreams](docs/guide.md#several-upstreams))
+- **Change models in one place.** An alias maps a name to a model, for everyone or per person, repository, or service. Before you switch, an upgrade check tells you which requests the new model would reject. ([aliases and upgrades](docs/guide.md#model-aliases-and-upgrades))
+- **Check changes before they ship.** `wye explain` shows what the gateway would do with a request, without sending it. `wye policy-test` and `wye policy-diff` run in CI and fail a change that widens access. `wye doctor` checks keys, files, and providers without a paid request. ([commands](docs/operations.md#commands))
+- **Keep your clients as they are.** Claude Code, Codex, and apps on the official Anthropic or OpenAI SDKs only need a base URL, and `wye claude` and `wye codex` set it for you. Requests go through untouched, except a model name you mapped, and streams are passed on as they arrive. ([running it](docs/guide.md#running-it), [apps](docs/guide.md#using-it-from-apps))
+- **Run one or many.** `wye service` runs it in the background on macOS or Linux. Copies behind a load balancer don't talk to each other, yet each sends a session to the same provider, so prompt caches stay warm. ([deployment](docs/operations.md#deployment))
 
 ## Performance
 
-Lab results from three fresh AWS `c7i.4xlarge` hosts, each running Wye and four other gateways in the same session against a mock provider, every gateway at its [documented best case](docs/benchmarks.md#comparison-runs) (LiteLLM with one worker per vCPU) and pinned to the same two physical cores; one command reproduces them ([reference environment](docs/benchmarks.md#reference-environment)). Each cell is the gateway's median divided by Wye's (TLS to the upstream; stream events with 2,000 token-paced streams):
+I benchmarked Wye against four other gateways on three fresh AWS `c7i.4xlarge` machines. Each run used the same mock provider and the same two CPU cores for every gateway, each at its [documented best](docs/benchmarks.md#comparison-runs) (LiteLLM with one worker per vCPU). One command reruns it ([reference environment](docs/benchmarks.md#reference-environment)). Each cell is the other gateway's median divided by Wye's (TLS to the provider; stream numbers at 2,000 token-paced streams):
 
 | Gateway | Added latency (p50) | CPU per request | CPU per streamed event | Memory after load |
 |---|---|---|---|---|
@@ -73,9 +75,9 @@ Lab results from three fresh AWS `c7i.4xlarge` hosts, each running Wye and four 
 | [LiteLLM](https://github.com/BerriAI/litellm) 1.105 (Python) | 330× | 220× | 9.8× | 19× |
 | [KrakenD](https://github.com/krakend/krakend-ce) 3.0 CE (Go) | 1.4× | 1.7× | cannot stream | 1.4× |
 
-Under load the gap widens. With 2,000 token-paced streams, Wye adds 0.28 ms per event at p99; agentgateway adds 1.0 ms, Bifrost 132 ms, LiteLLM 490 ms, and KrakenD, which buffers, 404 ms ([results](docs/benchmarks.md#results)). Under the stress scenarios LiteLLM failed 104-132 requests and streams on every host; Wye failed none, in any scenario ([failures](docs/benchmarks.md#failures)).
+The gap grows with load. At 2,000 streams Wye adds 0.28 ms per event at p99. agentgateway adds 1.0 ms, Bifrost 132 ms, LiteLLM 490 ms, and KrakenD, which buffers whole responses, 404 ms ([results](docs/benchmarks.md#results)). In the stress runs LiteLLM failed 104-132 requests and streams on every machine. Wye failed none ([failures](docs/benchmarks.md#failures)).
 
-Where others lead, it is in three places. KrakenD moves bulk transfers faster (3.7 against 2.4 GB/s) because it buffers responses instead of streaming them. agentgateway does better on cold connections and on memory beside clients that stopped reading, with a delay per event close to Wye's. LiteLLM uses less memory per idle stream over plain HTTP. [The benchmarks](docs/benchmarks.md#what-they-claim-what-i-measured) set each vendor's own claim beside these numbers, with the method and the configs.
+Others win in three places. KrakenD moves big transfers faster (3.7 against 2.4 GB/s) because it buffers instead of streaming. agentgateway is better on cold connections and on memory next to clients that stopped reading, and its delay per event is close to Wye's. LiteLLM uses less memory per idle stream over plain HTTP. [The benchmarks](docs/benchmarks.md#what-they-claim-what-i-measured) put each vendor's own claims next to these numbers, with the method and configs.
 
 | What Wye adds | Plain HTTP/1.1 | TLS + HTTP/2 |
 |---|---|---|
@@ -85,13 +87,13 @@ Where others lead, it is in three places. KrakenD moves bulk transfers faster (3
 | CPU per event and memory per open stream at that load | | 14 µs, 12.6 KB |
 | Memory at idle | 28 MB | 28 MB |
 
-A heavy Claude Code user (five concurrent streams) takes about 0.4% of a vCPU and 270 KB of memory ([sizing](docs/operations.md#sizing-estimate), an estimate). The delay per event doesn't add up over a stream, so tokens per second don't change.
+A heavy Claude Code user, five streams at once, costs about 0.4% of a vCPU and 270 KB of memory ([sizing](docs/operations.md#sizing-estimate), an estimate). The delay per event doesn't add up over a stream, so tokens per second stay the same.
 
-Every commit that changes code is benchmarked against its parent, in alternating rounds on the same machine (`scripts/check.sh`). If it makes Wye slower or heavier beyond the commit gate's tolerances, it doesn't get in.
+Every code change is benchmarked against the commit before it, on the same machine, in alternating rounds (`scripts/check.sh`). If it makes Wye slower or heavier beyond a set tolerance, it doesn't go in.
 
 ## How it compares
 
-Most rows follow from two choices, passing native APIs through and keeping nothing between requests.
+Most of this follows from two decisions. Wye passes each provider's own API through, and it remembers nothing between requests.
 
 | Teams usually want | Wye |
 |---|---|
@@ -106,15 +108,15 @@ Most rows follow from two choices, passing native APIs through and keeping nothi
 | Guardrails, redaction, response caching | No. [What Wye will not do](#what-wye-will-not-do) says why |
 | Scale out by adding replicas | Yes. Behind any load balancer. The provider keys' rate limits are the ceiling; more keys raise it |
 
-[agentgateway](https://agentgateway.dev), a Linux Foundation project in Rust, is the closest in kind and does more. Pick it to proxy MCP or A2A traffic, to run as a Kubernetes Gateway API implementation, or for budgets, rate limits, guardrails, or Gemini; since 1.7 it also records Claude Code's session. Wye's records also name each request's subagent, request class, and tool time without extra config, and give the reason for every prompt-cache miss. `wye policy-test` and `wye policy-diff` check its one TOML file in CI.
+If you need more, look at [agentgateway](https://agentgateway.dev). It's a Linux Foundation project in Rust, the closest thing to Wye, and it does more: MCP and A2A traffic, the Kubernetes Gateway API, budgets, rate limits, guardrails, and Gemini. Since 1.7 it also records Claude Code's session. Wye goes further on agents without extra setup (subagent, request class, tool time, a reason for each cache miss), and `wye policy-test` and `wye policy-diff` check its one config file in CI.
 
-A team that runs only Claude Code with SSO may prefer Anthropic's own self-hosted gateway for Claude Code, which follows every Claude Code release.
+If your team runs only Claude Code and has SSO, Anthropic's own self-hosted gateway for Claude Code may suit you better. It keeps up with every Claude Code release.
 
-Wye passes native APIs through because provider APIs keep changing. Within one year on Anthropic's API, `thinking.budget_tokens`, sampling parameters, assistant prefill, forced `tool_choice`, and `output_format` all broke on newer models. A gateway that translates everything into one format is always catching up ([what Wye changes](docs/architecture.md#forwarding-contract)).
+Why no translation? Provider APIs keep changing. Within one year on Anthropic's API, `thinking.budget_tokens`, sampling parameters, assistant prefill, forced `tool_choice`, and `output_format` all broke on newer models. A gateway that translates everything into one format is always catching up ([what Wye changes](docs/architecture.md#forwarding-contract)).
 
 ## Configuration
 
-A route with two upstreams, which fail over to each other, and a price table:
+Here is a config with two providers that fail over to each other, and a price table:
 
 ```toml
 [server]
@@ -142,9 +144,9 @@ cache_write_5m = "5.00"
 cache_write_1h = "8.00"
 ```
 
-Each session stays on one upstream. A rejected request moves to the other; two keys of one provider work the same way, and `standby = true` keeps an upstream for failover only ([details](docs/guide.md#several-upstreams)). Upstreams of `provider` `anthropic` (the default), `bedrock`, and `claude-platform-aws` serve Claude's API; `openai` serves OpenAI's. Secrets come from environment variables or files, never the config. An unknown field stops startup. [examples/wye.toml](examples/wye.toml) has every field with its default and limits, and a test keeps it valid.
+Each session sticks to one provider, so its prompt cache stays warm. A rejected request moves to the other one; two keys of one provider work the same way, and `standby = true` keeps one for failover only ([details](docs/guide.md#several-upstreams)). `provider` picks the API: `anthropic` (the default), `bedrock`, and `claude-platform-aws` speak Claude's, `openai` speaks OpenAI's. Secrets come from environment variables or files, never from the config, and an unknown field stops startup. [examples/wye.toml](examples/wye.toml) lists every field with its default and limits, and a test keeps it valid.
 
-`wye explain` shows what this config decides for one request, offline, through the gateway's own functions:
+`wye explain` tells you what this config would do with a request, without sending it:
 
 ```console
 $ wye explain -c wye.toml --session session-a request.json
@@ -164,23 +166,23 @@ decision: forward
 
 ## Status
 
-Everything under [What it does](#what-it-does) is built and covered by tests. I've run Claude Code through Wye on a claude.ai subscription since 2026-10-30.
+Everything under [What it does](#what-it-does) is built and tested. I've used Claude Code through Wye on a claude.ai subscription since October 30, 2026.
 
-Claude Code with an API key, Codex, Bedrock, and Claude Platform on AWS are tested only against mocks so far. `wye service` has run under systemd on Ubuntu 24.04.
+Claude Code with an API key, Codex, Bedrock, and Claude Platform on AWS have only been tested against mocks so far. `wye service` has run under systemd on Ubuntu 24.04.
 
-Next comes a report of which tokens were wasted and what each fix would save, and a smaller model for small background requests, then provider-held budgets per team. Vertex AI and AWS SigV4 are not built. Details in [docs/roadmap.md](docs/roadmap.md#status).
+Next comes a report of which tokens were wasted and what each fix would save, a smaller model for small background requests, and then budgets per team, held by the provider. Vertex AI and AWS SigV4 aren't built yet. The [roadmap](docs/roadmap.md#status) has the details.
 
 ## What Wye will not do
 
-- Keep global rate limits, spending budgets, or quotas. They need shared state, and providers already enforce them per key or workspace.
-- Break circuits, cool down upstreams, or balance by measured latency. Each remembers across requests. Failover handles a rejection within the request.
-- Translate between provider APIs, rewrite prompts, swap in another model when one fails, or cache responses.
-- Filter content (guardrails, redaction) or store prompts.
-- Terminate TLS. A load balancer, an ingress, or Caddy in front does it, and renews the certificate.
+- Keep rate limits, budgets, or quotas across requests. They need shared state, and providers already enforce them per key.
+- Break circuits or balance by measured latency. Both remember things between requests; failover handles a rejection within one.
+- Translate between APIs, rewrite prompts, switch models when one fails, or cache responses.
+- Filter content or store prompts.
+- Terminate TLS. Put a load balancer, an ingress, or Caddy in front.
 - Run agents or tools.
-- Protect a public endpoint from abuse. Per-user authentication and quotas stay in your backend.
-- Grow a dashboard or an admin API. Config changes go through Git and a restart or rolling deploy.
+- Protect a public endpoint from abuse. Per-user sign-in and quotas belong in your backend.
+- Grow a dashboard or an admin API. Config lives in Git, and changes go out with a restart or a rolling deploy.
 
 ## Documentation
 
-[docs/README.md](docs/README.md) maps each question to the document that answers it, and [docs/glossary.md](docs/glossary.md) defines the terms. To change Wye, read [docs/development.md](docs/development.md); tests run against local mock upstreams and never call a paid API. License: [MIT](LICENSE).
+[docs/README.md](docs/README.md) points each question to the page that answers it, and [docs/glossary.md](docs/glossary.md) defines the terms. To work on Wye, start with [docs/development.md](docs/development.md). Tests run against local mock providers and never call a paid API. License: [MIT](LICENSE).
