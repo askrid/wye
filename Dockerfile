@@ -28,7 +28,7 @@
 # Where /wye comes from: `source` or `prebuilt`, the stages below.
 ARG BINARY=source
 
-FROM rust:1.99.1-slim-bookworm@sha256:ed2c95ca377d6571b124b05e75e01207973ded639dce7d5542eb7bcd797e32aa AS source
+FROM rust:1.100.1-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS source
 WORKDIR /src
 COPY . .
 # target/ is a cache mount, gone after this RUN, so the binary is copied out
