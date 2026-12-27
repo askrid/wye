@@ -73,11 +73,11 @@ I benchmarked Wye against four other gateways on three fresh AWS `c7i.4xlarge` m
 | [agentgateway](https://github.com/agentgateway/agentgateway) 1.7 (Rust) | 2.8× | 1.9× | 1.2× | 2.1× |
 | [Bifrost](https://github.com/maximhq/bifrost) 2.3 (Go) | 9.7× | 8.1× | 4.0× | 28× |
 | [LiteLLM](https://github.com/BerriAI/litellm) 1.105 (Python) | 330× | 220× | 9.8× | 19× |
-| [KrakenD](https://github.com/krakend/krakend-ce) 3.0 CE (Go) | 1.4× | 1.7× | cannot stream | 1.4× |
+| [KrakenD](https://github.com/krakend/krakend-ce) 3.0 CE (Go) | 1.4× | 1.7× | 1.4× | 1.4× |
 
-The gap grows with load. At 2,000 streams Wye adds 0.28 ms per event at p99. agentgateway adds 1.0 ms, Bifrost 132 ms, LiteLLM 490 ms, and KrakenD, which buffers whole responses, 404 ms ([results](docs/benchmarks.md#results)). In the stress runs LiteLLM failed 104-132 requests and streams on every machine. Wye failed none ([failures](docs/benchmarks.md#failures)).
+The gap grows with load. At 2,000 streams Wye adds 0.28 ms per event at p99. agentgateway adds 1.0 ms, Bifrost 132 ms, LiteLLM 490 ms, and KrakenD, which passes a response on 4 KB at a time, 404 ms ([results](docs/benchmarks.md#results)). In the stress runs LiteLLM failed 104-132 requests and streams on every machine. Wye failed none ([failures](docs/benchmarks.md#failures)).
 
-Others win in three places. KrakenD moves big transfers faster (3.7 against 2.4 GB/s) because it buffers instead of streaming. agentgateway is better on cold connections and on memory next to clients that stopped reading, and its delay per event is close to Wye's. LiteLLM uses less memory per idle stream over plain HTTP. [The benchmarks](docs/benchmarks.md#what-they-claim-what-i-measured) put each vendor's own claims next to these numbers, with the method and configs.
+Others win in three places. KrakenD moves big transfers faster (3.7 against 2.4 GB/s) because it gathers small writes into larger ones. agentgateway is better on cold connections and on memory next to clients that stopped reading, and its delay per event is close to Wye's. LiteLLM uses less memory per idle stream over plain HTTP. [The benchmarks](docs/benchmarks.md#what-they-claim-what-i-measured) put each vendor's own claims next to these numbers, with the method and configs.
 
 | What Wye adds | Plain HTTP/1.1 | TLS + HTTP/2 |
 |---|---|---|
