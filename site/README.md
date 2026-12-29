@@ -21,9 +21,11 @@ python3 -m http.server --directory site/out 8000   # then open http://localhost:
 
 ## Where the facts come from
 
-`README.md` gives the page its opening, the report, the config, and the benchmark table, and `docs/operations.md` the sample record. The other sentences are written for the page. Where one repeats a fact, `{{check FILE|PHRASE}}` above it names the words it relies on, and the build fails once that file no longer has them. Then the sentence has to be read again, not only the check.
+`README.md` gives the page its opening, the config, and the benchmark table. The other sentences are written for the page. Where one repeats a fact, `{{check FILE|PHRASE}}` above it names the words it relies on, and the build fails once that file no longer has them. Then the sentence has to be read again, not only the check.
 
-Some sentences have no check: the five expensive requests under The log ([research.md](../docs/research.md#where-the-tokens-go)), the 2 ms for a megabyte ([benchmarks.md](../docs/benchmarks.md#current-harness-and-baseline)), Remote Control ([Claude Code's docs](https://code.claude.com/docs/en/remote-control#requirements)), and the lines under News, written by hand at a release (0.2.0's sleep is in [architecture.md](../docs/architecture.md#upstream-connections)). Read them again when their source changes.
+The record and the report are real, from one usage log of Claude Code through Wye, October 30 to December 27, 2026: 19,934 requests. The record's ids and its time are cut. The 102 requests are the `main` ones that came more than an hour after the last `main` one of their session and read nothing from the cache; they wrote 52,295,528 of the 141,326,484 tokens written to it. Counted from the last request of any kind they are 63, because Claude Code often sends a small one of its own just before. Two checks fail the build when the record's format or the report's columns change, and then both are taken again.
+
+Some sentences have no check: the 2 ms for a megabyte ([benchmarks.md](../docs/benchmarks.md#current-harness-and-baseline)), Remote Control ([Claude Code's docs](https://code.claude.com/docs/en/remote-control#requirements)), and the lines under News, written by hand at a release (0.2.0's sleep is in [architecture.md](../docs/architecture.md#upstream-connections)). Read them again when their source changes.
 
 The build also fails when a source is missing, when a local link, anchor, or fragment does not resolve, when a link into the repository names a file it does not have, or when a page or a script would load anything from another origin.
 

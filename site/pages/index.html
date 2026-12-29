@@ -65,11 +65,24 @@
 <h2>The log</h2>
 {{check docs/guide.md|`~/.wye/usage.jsonl`}}
 {{check docs/operations.md|Records never contain prompts, completions, or credentials}}
-<p>Every request gets a line in <code>~/.wye/usage.jsonl</code>. They look like this, without any prompts or answers:</p>
-<pre class="line">{{fence docs/operations.md|{}}</pre>
-<p><code>wye report</code> adds them up:</p>
-<pre tabindex="0" role="region" aria-label="What wye report prints">{{fence README.md|$ wye report}}</pre>
-<p>In a log of 595 requests, five were 19% of the cost at API prices. One opened a session with 879,000 tokens. The other four came 7 to 16 hours after the last one in their session. By then the prompt cache is gone and Claude Code writes the whole conversation into it again, which in one case was almost 500,000 tokens.</p>
+{{check docs/operations.md|`v`: the record format's version, `3`}}
+<p>Every request gets a line in <code>~/.wye/usage.jsonl</code>, without any prompts or answers. This one came nine hours after the last one in its session:</p>
+<pre class="line">{"event":"request",<wbr>"v":3,<wbr>"unix_ms":…,<wbr>"endpoint":"/v1/messages",<wbr>"status":200,<wbr>"outcome":"completed",<wbr>"duration_ms":12576.8,<wbr>"response_headers_ms":3440.83,<wbr>"upstream":"anthropic",<wbr>"session_id":"…",<wbr>"request_class":"main",<wbr>"prompt_id":"…",<wbr>"model":"claude-opus-5-6",<wbr>"usage_status":"complete",<wbr>"input_tokens":2,<wbr>"output_tokens":1346,<wbr>"cache_creation_input_tokens":859119,<wbr>"cache_read_input_tokens":0,<wbr>"tool_calls":{"Bash":1},<wbr>"cache_miss":"unexplained"}</pre>
+{{check README.md|class           reqs  input output   read  write    hit}}
+<p>By then the prompt cache is gone, so Claude Code writes the whole conversation into it again, here 859,119 tokens. <code>wye report</code> adds the lines up. This is two months of Claude Code:</p>
+<pre tabindex="0" role="region" aria-label="What wye report prints">$ wye report
+...
+By request class
+                                      cache  cache         time  time
+  class           reqs  input output   read  write    hit model tools
+  all            19934    13M    20M   6.2G   141M  97.6% 55h58m  304h
+  main            7520    18K   8.5M   3.6G    90M  97.6% 24h13m  235h
+  subagent        7101    14K   8.2M   1.8G    44M  97.6% 21h43m 69h38m
+  auxiliary       5064    13M   1.7M   719M   4.7M  97.6% 6h05m     -
+  compaction        82   592K   1.2M    35M   883K  95.9% 2h33m     -
+  (unclassified)   167   143K   574K   229K   1.1M  15.9% 1h21m     -
+...</pre>
+<p>102 of the 7,520 main requests found the cache gone after a break of more than an hour. They wrote 52M of the 141M tokens under cache write.</p>
 {{check docs/guide.md|`wye init` writes no prices}}
 {{check docs/guide.md|## Seeing costs}}
 {{check README.md|the same data goes to your OpenTelemetry backend}}

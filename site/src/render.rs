@@ -10,9 +10,8 @@
 //!   so the page draws without waiting for a second file.
 //! - `{{opening FILE|PART}}`: how FILE opens: its bold `tagline`, or the
 //!   paragraph after it, rendered (`lede`) or as plain `text`.
-//! - `{{fence FILE|START}}`: the code of the first fenced block whose first
-//!   line starts with START. `{{fence FILE|START|END}}` leaves out the first
-//!   line that starts with END and all after it.
+//! - `{{fence FILE|START|END}}`: the code of the first fenced block whose
+//!   first line starts with START, up to the first line that starts with END.
 //! - `{{table FILE|HEADING|FIRST}}`: the table under `## HEADING` whose first
 //!   column is headed FIRST.
 //! - `{{check FILE|PHRASE}}`: nothing on the page, but the build fails unless
@@ -44,12 +43,9 @@ impl Sources {
                     _ => Err("the part is not tagline, lede, or text".to_owned()),
                 }
             }
-            ("fence", [file, start, end @ ..]) if end.len() < 2 => {
+            ("fence", [file, start, end]) => {
                 let code = markdown::fence(self.document(file)?, start)
                     .ok_or_else(|| format!("{file}: no fenced block starts with {start:?}"))?;
-                let Some(end) = end.first() else {
-                    return Ok(markdown::escape(&code));
-                };
                 let (kept, _) = code
                     .split_once(&format!("\n{end}"))
                     .ok_or_else(|| format!("{file}: no line of that block starts with {end:?}"))?;
@@ -161,11 +157,7 @@ mod tests {
     }
 
     #[test]
-    fn prints_a_block_of_code_whole_or_in_part() {
-        assert_eq!(
-            page("{{fence README.md|[server]}}"),
-            "[server]\nurl = &quot;a&quot;\n\n[pricing]\nx = 1"
-        );
+    fn prints_a_block_of_code_up_to_a_line() {
         assert_eq!(
             page("{{fence README.md|[server]|[pricing]}}"),
             "[server]\nurl = &quot;a&quot;"
@@ -197,7 +189,7 @@ mod tests {
     fn refuses_what_it_cannot_fill() {
         for (template, reason) in [
             ("{{opening README.md|title}}", "not tagline, lede, or text"),
-            ("{{fence README.md|no}}", "no fenced block starts with"),
+            ("{{fence README.md|no|[no]}}", "no fenced block starts with"),
             ("{{fence README.md|[server]|[no]}}", "no line of that block"),
             ("{{table README.md|No|Gateway}}", "no section \"## No\""),
             ("{{table README.md|Performance|No}}", "has a first column"),
