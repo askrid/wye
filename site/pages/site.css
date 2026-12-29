@@ -1,591 +1,122 @@
-/* The Wye site: one request's path through Wye, drawn as a terminal draws it. */
+/* Black on white, beside an old engraving of a wye. */
 
-/* Wye Mono: IBM Plex Mono, subset to Latin, box drawing, and block
-   elements, and renamed, since "Plex" is a Reserved Font Name under its
-   license (fonts/OFL-Plex.txt). */
 @font-face {
-  font-family: "Wye Mono";
-  src: url("assets/fonts/wye-mono-regular.woff2") format("woff2");
+  font-family: "Libre Franklin";
+  src: url("assets/fonts/libre-franklin.woff2") format("woff2");
+  font-weight: 400 800;
+  font-display: swap;
+}
+/* Arial at Libre Franklin's measure, so few lines break anew when the font
+   arrives. */
+@font-face {
+  font-family: "Franklin Arial";
+  src: local("Arial");
   font-weight: 400;
-  font-display: swap;
+  size-adjust: 103.9%;
+  ascent-override: 93%;
+  descent-override: 23.7%;
 }
 @font-face {
-  font-family: "Wye Mono";
-  src: url("assets/fonts/wye-mono-semibold.woff2") format("woff2");
-  font-weight: 600;
-  font-display: swap;
-}
-/* Wye Text: iA Writer Quattro S Regular, subset to Latin and punctuation, and
-   renamed, since "iA Writer" and "Plex" are Reserved Font Names under its
-   license (fonts/OFL-iA-Writer.txt). Running text only; bold is Wye Mono. */
-@font-face {
-  font-family: "Wye Text";
-  src: url("assets/fonts/wye-text-regular.woff2") format("woff2");
-  font-weight: 400;
-  font-display: swap;
-}
-/* Menlo scaled to Plex Mono's metrics (measured from the font files), so
-   text keeps its place when the web font arrives. The other systems'
-   monospace faces share Menlo's 0.6 em advance, so the same scaling fits. */
-@font-face {
-  font-family: "Wye Mono fallback";
-  src: local("Menlo"), local("Menlo-Regular"), local("DejaVu Sans Mono"), local("Liberation Mono"), local("Droid Sans Mono"), local("Courier New");
-  size-adjust: 99.65%;
-  ascent-override: 102.86%;
-  descent-override: 27.6%;
-  line-gap-override: 0%;
-}
-/* Menlo scaled so the page's prose takes Wye Text's width (0.5485 em a
-   character against Menlo's 0.6021), with Wye Text's vertical metrics. */
-@font-face {
-  font-family: "Wye Text fallback";
-  src: local("Menlo"), local("Menlo-Regular"), local("DejaVu Sans Mono"), local("Liberation Mono"), local("Droid Sans Mono"), local("Courier New");
-  size-adjust: 91.11%;
-  ascent-override: 112.5%;
-  descent-override: 30.18%;
-  line-gap-override: 0%;
+  font-family: "Franklin Arial";
+  src: local("Arial Bold");
+  font-weight: 600 800;
+  size-adjust: 101.3%;
+  ascent-override: 95.4%;
+  descent-override: 24.3%;
 }
 
-/* Dark only: the page is one terminal, whatever the system's theme.
-   Three colours: black, white (and greys between them), and one orange
-   accent for emphasis: at most one thing per figure, the one its section's
-   lead claims, a value or a key, never a block: the hero's one thread, a
-   token's limits, the fields a newer model rejects, the failover, Wye's
-   bars, the cost, the decision. A figure that is its own point gets none. */
-:root {
-  color-scheme: dark;
-  --paper: #070707;
-  /* Code and output: a step off the page, so the install block reads as a
-     block of its own. */
-  --ground: #151515;
-  --rule: #2a2a2a;
-  --edge: #3a3a3a;
-  --ink: #ededed;
-  --text: #c9c9c9;
-  --graphite: #8f8f8f;
-  --accent: #f2b544;
-
-  --mono: "Wye Mono", "Wye Mono fallback", Menlo, Consolas, monospace;
-  --display: var(--mono);
-  --text-face: "Wye Text", "Wye Text fallback", Menlo, Consolas, monospace;
-  /* Type roles, in rem so a reader's text size scales them all: body text;
-     each stop's bold lead; section headings; output (code, charts,
-     tables); captions (facts, footer, chart captions, the version,
-     buttons); the rail. */
-  --body: 1.0625rem;
-  --h2: 1.875rem;
-  --output: 0.9375rem;
-  --caption: 0.8125rem;
-  --rail: 1.15625rem;
-  /* The headline is README's tagline, wrapped and balanced: "LLM
-     gateway" over "without bloat.". The longer line is 13 advances of
-     0.58 em (0.6 less the tracking) and the 0.3 em period, 7.84 em: / 11.3
-     sets it across about 69% of the column. On a phone (below) it is set as large but on three
-     lines, "LLM gateway", "without", "bloat.", so the dot sits short of
-     the edge and its threads fan out on the screen: no line over 7 em
-     takes "without bloat." (7.84 em) apart, and "LLM gateway", 6.38 em, spans about
-     74%. */
-  --h1: min(5.25rem, 100cqi / 11.3);
-  /* The one column every section's blocks share, prose, panels, figures,
-     and tables, so their edges line up down the page: about 80 characters
-     of Wye Text, and as wide as the widest config line and report row. */
-  --column: 47.5rem;
-  --gutter: clamp(1rem, 4vw, 2.5rem);
-}
-@media (max-width: 40rem) {
-  :root { --body: 1rem; }
-}
-
-/* Base */
+:root { --wye: min(100vw - 4.5rem, 24rem); }
 * { box-sizing: border-box; }
-html {
-  background: var(--paper);
-  color: var(--ink);
-  font-family: var(--text-face);
-  -webkit-text-size-adjust: 100%;
-  text-size-adjust: 100%;
-  /* Light text on a dark ground renders heavy with subpixel smoothing. */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  margin: 0;
+  padding: 0 1.25rem;
+  background: #fff;
+  color: #000;
+  font: 400 1.0625rem/1.55 "Libre Franklin", "Franklin Arial", Helvetica, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
-body { margin: 0; color: var(--text); font-size: var(--body); line-height: 1.68; }
-h1, h2, h3 { margin: 0; color: var(--ink); font-family: var(--display); font-weight: 600; text-wrap: balance; }
-strong { color: var(--ink); font-family: var(--mono); font-weight: 600; }
-p, ul, ol { margin: 0; }
-p, li { text-wrap: pretty; }
-a {
-  color: var(--ink);
-  text-decoration-thickness: 1px;
-  text-underline-offset: 0.2em;
-}
-:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
-::selection { background: var(--ink); color: var(--paper); }
-/* Read by screen readers, not shown. */
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-/* The first stop for the keyboard: hidden until focused. */
-.skip {
-  position: absolute;
-  top: 0.5rem;
-  left: 0.5rem;
-  z-index: 1;
-  padding: 0.25rem 0.5rem;
-  background: var(--ink);
-  color: var(--paper);
-  font: var(--caption) var(--mono);
-  transform: translateY(-200%);
-}
-.skip:focus { transform: none; }
-/* Wye Mono beside Wye Text: a touch smaller, so the two share an x-height. */
-code { font-family: var(--mono); font-size: 0.94em; color: var(--ink); }
-.wrap {
-  max-width: 78rem;
-  margin-inline: auto;
-  padding-inline: max(var(--gutter), env(safe-area-inset-left, 0px)) max(var(--gutter), env(safe-area-inset-right, 0px));
-}
+a { text-underline-offset: 0.16em; text-decoration-thickness: from-font; }
+a:link { color: #0a3fd6; }
+a:visited { color: #6b2fa0; }
+a:hover { text-decoration-thickness: 2px; }
+p { margin: 0 0 1em; text-wrap: pretty; }
+h2 { margin: 2.6em 0 0.5em; font-size: 1.375rem; font-weight: 700; line-height: 1.25; letter-spacing: -0.01em; }
 
-/* Header */
-.bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem 2rem;
-  padding-block: 1.375rem;
-  /* The rule spans the content, as the one above the sections does. */
-  background: linear-gradient(var(--rule), var(--rule)) center bottom / calc(100% - 2 * var(--gutter)) 1px no-repeat var(--paper);
-}
-.mark {
-  display: flex;
-  align-items: baseline;
-  gap: 0.6rem;
-  color: var(--ink);
-  font-family: var(--display);
-  font-size: 1.25rem;
-  font-weight: 600;
-  text-decoration: none;
-}
-/* The mark: a Y in one-bit dither, the way a terminal fakes grey, its
-   right arm in the accent, on a tile. assets/icon-dither.svg, the favicon,
-   is the same drawing; browsers keep a favicon long after it changes, so a
-   new mark takes a new file name. */
-.mark svg { width: 1.75rem; height: 1.75rem; align-self: center; }
-.mark .version { color: var(--graphite); font-size: var(--caption); font-weight: 400; }
-.mark .tile { fill: var(--ground); stroke: var(--edge); stroke-width: 1.5; }
-.mark .ink { fill: var(--ink); }
-.mark .accent { fill: var(--accent); }
-:is(.bar, .foot) nav { display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; font-family: var(--mono); }
-:is(.bar, .foot) nav a { color: var(--graphite); text-decoration: none; }
-:is(.bar, .foot) nav a:hover { color: var(--ink); text-decoration: underline; }
+pre, code { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; }
+code { font-size: 0.875em; overflow-wrap: anywhere; }
+pre { margin: 0 0 1.4em; overflow-x: auto; font-size: 0.75rem; line-height: 1.55; }
+/* The commands to install and start wrap, each under itself. */
+.run { font-size: 0.875rem; white-space: pre-wrap; }
+.run span { display: block; padding-left: 3ch; text-indent: -3ch; }
+.run i { font-style: normal; white-space: nowrap; }
+/* A line of the log is one line. It is printed in the docs over many. */
+.line { white-space: normal; overflow-wrap: anywhere; }
 
-/* First screen, in source order: what Wye is, then how to start it. The
-   drawing is the headline's period (below). Its own stacking context: the
-   text over the strings' canvas is then composited as a layer the size of
-   the hero, not of the whole page. */
-.hero {
-  isolation: isolate;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2.5rem;
-  padding-block: clamp(2rem, 4vw, 3.5rem) clamp(2.5rem, 5vw, 4rem);
-}
-.hero-copy { display: grid; gap: 1.625rem; min-width: 0; container-type: inline-size; }
-.hero-install { display: grid; gap: 0.875rem; min-width: 0; }
-/* Grids whose single column must never grow past the page to fit a long
-   word or line: their content wraps or scrolls inside it instead. */
-.hero-copy, .hero-install, .part, .prose { grid-template-columns: minmax(0, 1fr); }
-h1 { font-size: var(--h1); line-height: 1.08; letter-spacing: -0.02em; }
-/* README's line under the headline. */
-.lede p { max-width: 54ch; line-height: 1.6; }
-/* README's Quick start blocks, install then set up then use, one task to a
-   block so each copies on its own; stacked tight, they read as one. */
-.steps { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; width: fit-content; max-width: 100%; min-width: 0; }
-/* As wide as the widest, each copy button beside its commands, not above. */
-.steps .code-wrap, .steps pre.code { width: auto; }
-.steps pre.code[data-copy] { padding-top: 1.1875rem; padding-right: 6.5rem; }
-@media (scripting: none) {
-  .steps pre.code[data-copy] { padding-right: 1.4375rem; }
-}
-.steps .copy { top: 50%; transform: translateY(-50%); }
-/* One line of facts, the changelog last. */
-.facts { color: var(--graphite); font-family: var(--mono); font-size: var(--caption); }
-.facts a { color: var(--text); }
-@media (max-width: 40rem) {
-  :root { --h1: min(3.25rem, 100cqi / 8.6); }
-  h1 { max-width: 7em; }
-}
-/* The install lines wrap where the column is narrower than they are,
-   "anywhere", so the installer's URL, one 69-character word, can break
-   and the blocks fit the screen; a shell word (.w, kept whole elsewhere)
-   may break here too, as the URL is one. */
-.hero pre.code { white-space: pre-wrap; overflow-wrap: anywhere; }
-.hero pre.code .w { white-space: inherit; }
+nav { display: flex; flex-wrap: wrap; gap: 0.3em min(1.5em, 4vw); padding-top: 1.4rem; }
 
-/* The drawing is the headline's period: a hundred threads meet at the dot
-   and part into ten streams, as thick as their weights; one thread leaves
-   in the accent. It fades out from the dot, so it has no edges. It is one
-   image in one-bit dither, as the mark is (assets/strings.png, drawn by
-   share/strings.html): a pixel per 2-unit cell of the drawing, scaled
-   without smoothing. Sized in em, so it scales with the headline and stays
-   on its period; behind the text, and clipped at the window's edges (html).
-   It reaches past the headline, over the header's links; no layer of it
-   takes the pointer, so what lies under it stays clickable. */
-html, body { overflow-x: clip; }
-.period { position: relative; display: inline-block; width: 0.26em; height: 0.26em; margin-left: 0.04em; }
-.period :is(img, canvas) {
-  position: absolute;
-  z-index: -1;
-  left: calc(0.13em - 10.714em);
-  top: calc(0.13em - 3.571em);
-  width: 17.857em;
-  height: 7.143em;
-  pointer-events: none;
-  image-rendering: pixelated;
-}
-/* The paths the image was drawn from stay in the page, unseen: the worker
-   that draws what moves reads them (assets/strings.js). Nothing here moves
-   by itself. A string the reader plucks rings on the canvas over the image,
-   drawn only while it moves, on the image's own cells. */
-.period svg { display: none; }
-/* Where the headline takes three lines, the strings out fall across the
-   lede under it. From there down they are dimmed to the grey of the strings
-   in, which the words stand clear of; left of the dot, and above the lede
-   (61% of the way down), the drawing is whole. */
-@media (max-width: 40rem) {
-  .period :is(img, canvas) {
-    -webkit-mask: linear-gradient(#000, #000) left / 60% 100% no-repeat, linear-gradient(#000 61%, rgb(0 0 0 / 0.36) 66%) right / 40.1% 100% no-repeat;
-    mask: linear-gradient(#000, #000) left / 60% 100% no-repeat, linear-gradient(#000 61%, rgb(0 0 0 / 0.36) 66%) right / 40.1% 100% no-repeat;
-  }
-}
-
-/* A request's path: the stops, the sections in the order a request meets
-   them; on wide screens the rail beside them is the table of contents,
-   plain names in two groups set apart by space (the hero's drawing is the
-   page's one picture). */
-.path {
-  display: grid;
-  grid-template-columns: 13rem minmax(0, 1fr);
-  column-gap: clamp(2rem, 4vw, 4rem);
-  border-top: 1px solid var(--rule);
-  timeline-scope: --client, --access, --model, --upstream, --stream, --record, --compare, --config, --status, --limits;
-}
-.stops { min-width: 0; max-width: var(--column); }
-.rail { position: sticky; top: 0; align-self: start; padding-block: clamp(2rem, 5vw, 3.5rem); }
-.contents {
-  list-style: none;
-  padding: 0;
-  font-family: var(--display);
-  /* With the line height below, a row is 24 px, WCAG 2.2's minimum target. */
-  font-size: var(--rail);
-  line-height: 1.3;
-}
-/* Two groups, each a list of its own, so a screen reader announces the
-   stops as one list of six; a row's height apart, twice the space
-   inside a group. */
-.contents ol, .contents ul { list-style: none; padding: 0; }
-.contents > li + li { margin-top: 1.5rem; }
-.contents a { display: block; color: var(--graphite); text-decoration: none; }
-.contents a:hover .name { color: var(--ink); text-decoration: underline; }
-.contents .name { padding-inline: 0.15em; }
-
-/* The stop being read is selected, as in a terminal list: inverse video.
-   Each section is a view timeline narrowed to a band a fifth of the way
-   down the screen, so one stop at a time is current, and a stop the rail
-   jumped to, now at the top, is the one marked. Browsers without
-   scroll-driven animations keep a plain table of contents. It follows the
-   reader's scrolling and moves nothing by itself. */
-@supports (animation-timeline: view()) {
-  .stops > section { view-timeline-inset: 20% 79%; }
-  #client { view-timeline-name: --client; }
-  #access { view-timeline-name: --access; }
-  #model { view-timeline-name: --model; }
-  #upstream { view-timeline-name: --upstream; }
-  #stream { view-timeline-name: --stream; }
-  #record { view-timeline-name: --record; }
-  #compare { view-timeline-name: --compare; }
-  #config { view-timeline-name: --config; }
-  #status { view-timeline-name: --status; }
-  #limits { view-timeline-name: --limits; }
-  .to-client { --stop: --client; }
-  .to-access { --stop: --access; }
-  .to-model { --stop: --model; }
-  .to-upstream { --stop: --upstream; }
-  .to-stream { --stop: --stream; }
-  .to-record { --stop: --record; }
-  .to-compare { --stop: --compare; }
-  .to-config { --stop: --config; }
-  .to-status { --stop: --status; }
-  .to-limits { --stop: --limits; }
-  .contents .name {
-    animation: wye-selected linear;
-    animation-timeline: var(--stop);
-    animation-range: cover 0% cover 100%;
-  }
-}
-@keyframes wye-selected { from, to { background: var(--ink); color: var(--paper); } }
-
-/* A figure in a stop: a real artifact, still, in the page's three colours.
-   A gateway token as wye token issue writes it, its claims (bright) between
-   header and signature, then decoded; a request read against the next
-   model; the config's two upstreams sharing sessions by weight, one session
-   failing over. */
-.token, .routes, .check { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; min-width: 0; }
-/* Literal data sits in a panel, as code does; drawings stand bare. */
-.token, .lines, pre.code { padding: 1.1875rem 1.4375rem; background: var(--ground); border-left: 2px solid var(--rule); }
-/* Lines that must keep their shape scroll in their own box on a phone. */
-.jwt, .claims { margin: 0; font-family: var(--mono); font-size: var(--output); line-height: 1.6; }
-.jwt { color: var(--graphite); white-space: pre-wrap; word-break: break-all; max-width: 62ch; }
-.jwt .claims-part, .claims { color: var(--ink); }
-/* The claims wrap on a phone rather than scroll out of a keyboard's reach. */
-.claims { white-space: pre-wrap; overflow-wrap: anywhere; }
-/* A request beside what the next model would say to it: the fields it
-   would reject in the accent, each beside its rule and the end of its fix
-   in wye explain's words. On a phone each fix goes under its line. */
-.check figcaption { color: var(--graphite); font-size: var(--caption); }
-.lines {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  column-gap: 2.5rem;
-  font-family: var(--mono);
-  font-size: var(--output);
-  line-height: 1.65;
-}
-.lines code { font: inherit; white-space: pre; }
-.lines .n { color: var(--graphite); }
-@media (max-width: 40rem) {
-  .lines { grid-template-columns: minmax(0, 1fr); overflow-x: auto; padding-inline: 1rem; }
-  .lines .n:empty { display: none; }
-  .lines .n { padding-left: 4ch; }
-}
-/* The APIs that pass through, each beside the clients that send it. */
-.apis { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: var(--output); }
-.apis td { padding: 0.6rem 1.5rem 0.6rem 0; border-bottom: 1px dashed var(--rule); color: var(--graphite); vertical-align: baseline; }
-.apis tr:first-child td { border-top: 1px dashed var(--rule); }
-.apis td:first-child { width: 1%; white-space: nowrap; }
-.apis code { font-size: 1em; }
-/* On a phone each endpoint stands over its clients. */
-@media (max-width: 40rem) {
-  .apis tr { display: grid; padding-block: 0.6rem; border-bottom: 1px dashed var(--rule); }
-  .apis tr:first-child { border-top: 1px dashed var(--rule); }
-  .apis td, .apis td:first-child, .apis tr:first-child td { padding: 0; border: 0; width: auto; }
-}
-/* Sessions per upstream, one square each, and the record of the one that
-   failed over, the section's point, in the accent. */
-.shares {
-  display: grid;
-  grid-template-columns: max-content max-content 1fr;
-  align-items: center;
-  gap: 0.5rem 1.5rem;
-  font-family: var(--mono);
-  font-size: var(--output);
-  color: var(--ink);
-}
-.shares .w { color: var(--graphite); }
-.shares .cells { display: flex; gap: 3px; }
-.shares i { width: 9px; height: 9px; background: var(--ink); }
-.shares .sent { background: var(--accent); }
-/* On a phone each upstream's sessions go under its name, at full size. */
-@media (max-width: 40rem) {
-  .shares { grid-template-columns: max-content 1fr; row-gap: 0.375rem; }
-  .shares .cells { grid-column: 1 / -1; margin-bottom: 0.5rem; }
-}
-
-/* Sections and stops */
-.part { display: grid; gap: 1.375rem; padding-block: clamp(2rem, 5vw, 3.75rem); }
-/* A block of code, output, or numbers stands a little apart from the text
-   around it, and further from what follows than from what leads into it. */
-.part > :is(.code-wrap, pre.code, .table-scroll, .long-lines, .chart) { margin-top: 0.125rem; }
-.part > :is(.code-wrap, pre.code, .table-scroll, .long-lines, .chart):not(:last-child) { margin-bottom: 0.5rem; }
-.stops > section + section { border-top: 1px dashed var(--rule); }
-.part h2 { font-size: var(--h2); line-height: 1.2; }
-/* The heading is the link to itself; its "#" is shown, not read. */
-.part h2 a { color: inherit; text-decoration: none; }
-.hash { color: var(--graphite); }
-.part h2 a:is(:hover, :focus-visible) .hash { color: var(--ink); }
-.prose { display: grid; gap: 1.375rem; }
-.prose ul { padding-left: 2ch; display: grid; gap: 0.4rem; list-style: "- "; }
-/* A README table, such as "How it compares": rules, no boxes. */
-.prose table { width: 100%; border-collapse: collapse; font-size: var(--output); }
-.prose th, .prose td {
-  padding: 0.6rem 1.5rem 0.6rem 0;
-  border-bottom: 1px dashed var(--rule);
-  text-align: left;
-  vertical-align: baseline;
-}
-.prose thead th { color: var(--graphite); font-weight: 400; border-bottom-style: solid; }
-/* The first column names a need in a few words; it gets a third of the
-   width, so it wraps once at most and the answer beside it keeps a measure. */
-.prose th:first-child, .prose td:first-child { width: 32%; }
-.prose td:first-child { color: var(--ink); }
-/* On a phone each row stacks: the need, then the answer under it. */
-@media (max-width: 40rem) {
-  .prose thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .prose tbody tr {
-    display: grid;
-    gap: 0.25rem;
-    padding-block: 0.75rem;
-    border-bottom: 1px dashed var(--rule);
-  }
-  .prose tbody td, .prose td:first-child { width: auto; padding: 0; border: 0; }
-}
-
-/* Narrow screens: no rail; every section on the same edge. */
-@media (max-width: 64rem) {
-  .path { display: block; }
-  .rail { display: none; }
-}
-
-/* Code and output, as the repository has them */
-pre.code {
-  width: 100%;
+h1 {
   margin: 0;
-  overflow-x: auto;
-  font-family: var(--mono);
-  font-size: var(--output);
-  line-height: 1.65;
-  tab-size: 4;
+  padding-top: 2.2rem;
+  font-size: 4rem;
+  font-weight: 700;
+  line-height: 0.9;
+  letter-spacing: -0.04em;
+  text-indent: -0.03em;
 }
-pre.code code { font: inherit; }
-.code .c { color: var(--graphite); }
-.code .t { color: var(--ink); font-weight: 600; }
-/* Config and JSON keys recede, so the values lead. */
-.code .k { color: var(--graphite); }
-/* The one line of a block its section is about (the palette, above). */
-.accent { color: var(--accent); }
-/* A shell word with a hyphen (site/src/markdown.rs): wrapped lines break
-   between words, never after the hyphen. */
-.code .w { white-space: nowrap; }
-/* Log-style output whose long lines carry content: wrap instead of hiding it. */
-.long-lines { min-width: 0; }
-.long-lines pre.code { white-space: pre-wrap; overflow-wrap: break-word; }
-/* Copy buttons, added by assets/site.js; without it the text stays
-   selectable. The button takes a line of its own above the first line (in
-   the hero it sits beside the commands, in room kept for it), so it never
-   covers a command, and the room is kept before the script runs, so
-   nothing moves when it arrives. It is given back only where the browser
-   says scripts are off, so one that cannot say keeps it. */
-.code-wrap { position: relative; width: 100%; }
-pre.code[data-copy] { padding-top: 2.5rem; }
-@media (scripting: none) {
-  pre.code[data-copy] { padding-top: 1.1875rem; }
-}
-.copy {
-  position: absolute;
-  top: 0.45rem;
-  right: 0.45rem;
-  padding: 0.25rem 0.5rem;
-  border: 0;
-  background: none;
-  color: var(--ink);
-  font: var(--caption) var(--mono);
-  cursor: pointer;
-}
-.copy:hover { text-decoration: underline; }
-
-/* Numbers */
-.table-scroll { overflow-x: auto; }
-.numbers { width: 100%; border-collapse: collapse; font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: var(--output); }
-/* A cell with no measurement: a dash, read as "not measured". */
-.numbers .na { color: var(--graphite); }
-.numbers th, .numbers td {
-  padding: 0.55rem 0.75rem 0.55rem 0;
-  border-bottom: 1px dashed var(--rule);
-  text-align: left;
-  vertical-align: baseline;
-}
-.numbers thead th { color: var(--graphite); font-weight: 400; border-bottom-style: solid; }
-.numbers .n { text-align: right; white-space: nowrap; padding-left: 1.5rem; padding-right: 0; }
-.numbers tbody th { font-weight: 400; }
-/* On a phone each row stacks: the measurement, then its values by path. */
-@media (max-width: 40rem) {
-  .numbers thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .numbers tbody tr {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.35rem 1rem;
-    padding-block: 0.75rem;
-    border-bottom: 1px dashed var(--rule);
-  }
-  .numbers tbody th { grid-column: 1 / -1; padding: 0; border: 0; }
-  .numbers td, .numbers .n { padding: 0; border: 0; text-align: left; }
-  /* Not shown, but still read, so each value keeps its column's header. */
-  .numbers td.na { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  /* The column's name, shown, and not read twice: its header reads it. */
-  .numbers td::before {
-    content: attr(data-path);
-    content: attr(data-path) / "";
-    display: block;
-    color: var(--graphite);
-    font-size: var(--caption);
-    font-weight: 400;
-  }
+h1 span {
+  display: block;
+  margin: 1.1rem 0 1.5rem;
+  font-size: 1.5rem;
+  font-weight: 400;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  text-indent: 0;
 }
 
-/* Footer: what this is and where it came from, then where to go next. */
-.foot {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 0.75rem 1.5rem;
-  padding-block: 2.25rem 3.5rem;
-  background: linear-gradient(var(--rule), var(--rule)) center top / calc(100% - 2 * var(--gutter)) 1px no-repeat;
-  color: var(--graphite);
-  font-family: var(--mono);
-  font-size: var(--caption);
-  line-height: 1.6;
-}
-.foot a { color: var(--text); }
+/* The wye. turn.js draws it over itself once it turns. */
+.wye { position: relative; width: var(--wye); height: calc(var(--wye) * 76 / 65); margin: 0 auto 2rem; }
+.wye img, .wye canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.wye canvas { visibility: hidden; }
+.turns { cursor: grab; touch-action: pan-y pinch-zoom; -webkit-user-select: none; user-select: none; }
+.turns:active { cursor: grabbing; }
+.drawn canvas { visibility: visible; }
 
-/* Bar charts as tables, the bars sized by CSS (site/src/chart.rs): names
-   and values are text, the bars hidden from screen readers; Wye's line in
-   ink and its bar in the accent, the other bars in graphite. */
-.chart { margin: 0; display: grid; gap: 0.75rem; min-width: 0; }
-.chart figcaption { color: var(--graphite); font-size: var(--caption); }
-.bars {
-  width: 100%;
-  table-layout: fixed;
-  border-collapse: collapse;
-  color: var(--text);
-  font-family: var(--mono);
-  font-size: var(--output);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.75;
-}
-.bars th { width: 14ch; padding: 0 1rem 0 0; font-weight: 400; text-align: left; white-space: nowrap; }
-/* Names and values in fixed columns (the longest name, agentgateway, and
-   the widest value, 1,738×), so stacked charts start their bars at one place. */
-.bars .v { width: 8ch; padding: 0 1rem 0 0; text-align: right; white-space: nowrap; }
-/* The bar takes what the name and value leave, so the chart fits any width. */
-.bars .t { padding: 0; }
-.bars tbody .t span { display: block; width: calc(var(--w) * 100%); min-width: 2px; height: 0.8em; background: var(--graphite); }
-.bars .us { color: var(--ink); }
-.bars .us .t span { background: var(--accent); }
-/* Past the scale's end: cut, and marked. */
-.bars .cut { position: relative; }
-.bars .cut::after { content: "»"; position: absolute; left: 100%; top: -0.45em; padding-left: 0.25ch; color: var(--graphite); }
-.bars .axis .t { position: relative; height: 1.75em; }
-.bars .axis .t span { position: absolute; left: calc(var(--at) * 100%); transform: translateX(-50%); color: var(--graphite); font-size: var(--caption); white-space: nowrap; }
-.bars .axis .t span:first-child { transform: none; }
-.bars .axis .t span:last-child { transform: translateX(-100%); }
-/* On a phone the axis keeps its ends; the caption says the scale is log. */
-@media (max-width: 40rem) {
-  .bars .axis .t span:not(:first-child, :last-child) { display: none; }
+.table { overflow-x: auto; margin: 0 0 1.2em; }
+table { border-collapse: collapse; font-size: 0.8125rem; line-height: 1.3; }
+th, td { padding: 0.35em 0.7em 0.35em 0; text-align: right; font-variant-numeric: tabular-nums; }
+th { font-weight: 600; vertical-align: bottom; }
+tbody th { font-weight: 400; }
+th:first-child { text-align: left; }
+th:last-child, td:last-child { padding-right: 0; }
+
+footer { margin: 4rem 0; }
+
+@media (max-width: 22rem) {
+  table { font-size: 0.6875rem; }
 }
 
-/* A forced contrast theme (Windows) paints backgrounds in its own colour,
-   which would erase the drawings made of them: the chart bars, the session
-   squares, and the rail's current stop keep the theme's text and highlight
-   colours instead. */
-@media (forced-colors: active) {
-  .bars tbody .t span, .shares i { forced-color-adjust: none; background: CanvasText; }
-  .bars .us .t span, .shares .sent { background: Highlight; }
-  .contents .name { forced-color-adjust: none; color: LinkText; }
-  @keyframes wye-selected { from, to { background: Highlight; color: HighlightText; } }
+@media (min-width: 40rem) {
+  body { padding: 0 2.5rem; }
+  nav, h1, .words { max-width: 40rem; margin-inline: auto; }
+  code { white-space: nowrap; }
+  h1 { font-size: 4.5rem; }
+  table { font-size: 0.9375rem; }
+  th, td { padding-right: 1.7em; }
+  tbody th { white-space: nowrap; }
+}
+
+/* The wye stands beside the words. */
+@media (min-width: 62rem) {
+  :root { --wye: min(37vw, 64vh, 35rem); }
+  body { max-width: 84rem; margin: 0 auto; padding-right: calc(var(--wye) + 5rem); }
+  .wye { position: fixed; inset: 0 max(2.5rem, 50% - 39.5rem) 0 auto; margin: auto 0; }
+}
+@media (min-width: 75rem) {
+  pre { font-size: 0.8125rem; }
+}
+
+@media print {
+  .wye canvas { display: none; }
 }

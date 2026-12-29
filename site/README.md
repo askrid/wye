@@ -1,13 +1,16 @@
 # Site
 
-The Wye website: a landing page built from the repository's own files and published to GitHub Pages.
+The Wye website is a landing page and a 404 page, built from the repository's own files and published to GitHub Pages.
 
-- `pages/`: HTML pages whose directives pull from the repository (`src/render/directive.rs` lists them), and `site.css`, which the build writes into each page, minified.
-- `assets/`: files copied into `out/`, scripts without their comments (`src/main.rs`): `site.js` (the copy buttons, and the hero's start), `strings.js` (the worker that draws the hero's strings when they move), `strings.png` (the hero's strings at rest), the mark (`icon-dither.svg`, a Y in one-bit dither with one amber arm, and PNG copies, each a Chromium screenshot of the SVG: 32 px on transparency, the favicon every browser uses, as browsers take the last icon link they can draw and Safari 26 and later did not show the SVG; and 180 px on the tile's colour for iOS; a new mark takes a new file name, since browsers keep an icon long after it changes), and the fonts: Wye Text (iA Writer Quattro S) and Wye Mono (IBM Plex Mono), each subset and renamed, under the SIL Open Font License in `assets/fonts/`. The subset keeps printable ASCII and `U+A0 B5 B7 D7 AB BB B0 B1 A9 2013 2014 2018 2019 201C 201D 2022 2026 2192 2248 2264 2265`, no hinting, and only the `kern` feature: `pyftsubset FONT.woff2 --flavor=woff2 --unicodes=... --layout-features=kern --no-hinting --name-IDs='*'`. A character outside it falls back to the next font for that character only.
-- `share/card.html`: the source of `assets/share.png`, the image a link preview shows, and the repository's social preview on GitHub (uploaded in its settings). To redraw it, serve `site/` (`python3 -m http.server --directory site`) and screenshot `share/card.html` with any Chromium: `--headless --screenshot --window-size=1280,640`.
-- `share/strings.html`: the source of `assets/strings.png`, the hero's drawing in one-bit dither, 750 by 300, a pixel per 2-unit cell. It paints the paths in `pages/index.html` as thin fading lines and reduces them to cells on a 4 by 4 Bayer grid; `assets/strings.js` draws what moves on the same cells and grid, so the two change together. To redraw it after the paths change, serve `site/`, open `share/strings.html` in any Chromium, and save the file its link offers, a four-colour PNG.
-- `src/`: the generator: renders `pages/` into `out/`, copies `assets/`, and checks the result.
-- `check.sh`: `cargo fmt --check`, clippy, tests, the build, and the page budget.
+- `pages/` holds the two pages and `site.css`, which the build writes into each of them, minified. They pull text from the repository with the directives that `src/render.rs` lists.
+- `assets/` is copied into `out/`, scripts without their comments (`src/main.rs`):
+  - `wye.avif` is the [engraving](#the-engraving) beside the words.
+  - `turn.js` draws it again with WebGL 2, as a solid. As the reader scrolls, the fitting turns once around. Below 62rem, where it stands above the words and scrolls away with them, it turns about a fifth of the way. A hand can turn it too. Without WebGL 2 or scripts it stays a picture, and with reduced motion the scroll leaves it alone.
+  - `icon-dither.svg` is the mark, a Y in one-bit dither with one amber arm. Its PNG copies are Chromium screenshots of it, 32 px on transparency and 180 px on the tile's colour for iOS. The page links the 32 px one last, because browsers take the last icon link they can draw and Safari 26 and later did not show the SVG. Browsers keep an icon long after it changes, so a changed one needs a new address, which is what `?v=2` on the PNG links is.
+  - `fonts/` has [Libre Franklin](https://github.com/googlefonts/Libre-Franklin), under the SIL Open Font License, [subset](#font).
+- `share/card.html` is the source of `assets/share.jpg`, the image a link preview shows. GitHub's own preview of the repository needs it uploaded by hand, in the repository's settings. To redraw it, serve `site/`, take a 1280 by 640 screenshot of `share/card.html` in any Chromium, and save it with `magick card.png -strip -sampling-factor 4:4:4 -quality 84 assets/share.jpg`.
+- `src/` is the generator. It renders `pages/` into `out/`, copies `assets/`, and checks the result.
+- `check.sh` runs `cargo fmt --check`, clippy, the tests, the build, and the page budget.
 
 Build it and look at it:
 
@@ -16,15 +19,40 @@ site/check.sh
 python3 -m http.server --directory site/out 8000   # then open http://localhost:8000
 ```
 
-A page holds no second copy of text the repository already says: benchmark numbers come from the tables in `README.md` and `docs/benchmarks.md`, the version and license from the manifests, and commands, output, and status from `README.md` and `docs/operations.md`. The figures that are drawings (the client APIs, the token, the upgrade check, the upstream sessions) are written by hand from real output and checked against the code when it changes. The build fails when a source is missing, when a local link, anchor, or fragment does not resolve, when a link into the repository names a file it does not have, or when a page or a script would load anything from another origin.
+## Where the facts come from
 
-The site is its own Cargo workspace, so its dependencies stay out of the gateway's lockfile and a site change never runs the gateway's commit gate. The pre-commit hook runs `site/check.sh` instead for a commit that touches the site, and also for one that changes a file the site reads. `.github/workflows/site.yml` runs the same check on pull requests and deploys `site/out` to GitHub Pages from `main` ([development.md](../docs/development.md#continuous-integration)).
+`README.md` gives the page its opening, the report, the config, and the benchmark table, and `docs/operations.md` the sample record. The other sentences are written for the page. Where one repeats a fact, `{{check FILE|PHRASE}}` above it names the words it relies on, and the build fails once that file no longer has them. Then the sentence has to be read again, not only the check.
+
+Some sentences have no check: the five expensive requests under The log ([research.md](../docs/research.md#where-the-tokens-go)), the 2 ms for a megabyte ([benchmarks.md](../docs/benchmarks.md#current-harness-and-baseline)), Remote Control ([Claude Code's docs](https://code.claude.com/docs/en/remote-control#requirements)), and the lines under News, written by hand at a release (0.2.0's sleep is in [architecture.md](../docs/architecture.md#upstream-connections)). Read them again when their source changes.
+
+The build also fails when a source is missing, when a local link, anchor, or fragment does not resolve, when a link into the repository names a file it does not have, or when a page or a script would load anything from another origin.
+
+## The engraving
+
+It is Fig. 407, Double Y Branches, on page 102 of the [illustrated catalogue of the Walworth Manufacturing Company](https://archive.org/details/illustratedcatal00walw), printed in Boston in 1878, in the public domain, and scanned by the Internet Archive from Boston College Libraries' copy. Plumbers call the fitting a double wye.
+
+`wye.avif` is the 650 by 760 pixels at (1333, 655) of the archive's scan (`illustratedcatal00walw_0106.jp2`), with the tone of the paper divided out and all but the figure cleared. It is enlarged twice, its greys are stretched to run from 12% to 84% of the scan's, and it is saved with `avifenc -y 400 -s 3 -q 50`. Lower quality blurs the finest lines of the upper branch.
+
+The print shows one side of the fitting. `turn.js` has its three pipes as a solid, measured on the scan, and a point on the solid takes its ink from where the engraver drew that part of that pipe. Turned as it was printed, it is the print itself. The other sides are made up from the same lines, and the open mouths are drawn by the script. Its comments say how. Another picture needs `WIDTH` and `HEIGHT` changed and the pipes measured again.
+
+## Font
+
+Libre Franklin is cut to weights 400 to 800, then to the characters the page may use:
+
+```bash
+fonttools varLib.instancer FONT.ttf wght=400:800
+pyftsubset FONT.ttf --flavor=woff2 --layout-features=kern,liga,tnum,lnum \
+  --unicodes=U+20-7E,A0,B5,D7,2013,2014,2018,2019,201C,201D,2026
+```
+
+A character outside that list falls back to the next font for that character alone. `site.css` sizes Arial to Libre Franklin's measure, so few lines break anew when the font arrives. Code is in the reader's own monospace font.
+
+## Checks and deploys
+
+The site is its own Cargo workspace, so its dependencies stay out of the gateway's lockfile and a site change never runs the gateway's commit gate. The pre-commit hook runs `site/check.sh` instead, for a commit that changes more of the site than its Markdown and for one that changes a file the hook lists as read by the site. `.github/workflows/site.yml` runs the same check on pull requests and deploys `site/out` to GitHub Pages from `main` ([development.md](../docs/development.md#continuous-integration)).
 
 ## Open findings
 
-Found in the review round of 2026-11-10 and not fixed, with why, so the next round starts here:
+Known and not fixed, with why:
 
-- `src/check.rs` reads only double-quoted `href` and `src`, and `url(…)` in CSS: a single-quoted or unquoted attribute, `srcset`, `ping`, or `@import` would pass. The page has none; raw HTML in a rendered README section could.
-- Code blocks that only wrap (the hero's, `.long-lines`) are still focusable, and the ones that scroll have no accessible name. Fixing it needs `{{fence}}` to know where its block is placed.
-- The worker's messages are told apart by which field they carry, not a `type`; the anchors map is keyed by a `FILE#slug` string; the page builds `{{repo}}/blob/{{commit}}/…` URLs itself, which `Sources::files_url` already knows. Small, and nothing has gone wrong yet.
-- Not checked in a browser: whether Safari fires `pointerleave` on the root when the mouse leaves the window, and whether a Windows tap moves the hidden mouse position (both would make one stray sweep of plucks).
+- `src/check.rs` reads double-quoted `href` and `src`, `url(…)` in a page's `<style>`, and the calls in a script that load a URL (`fetch(…)`, `import(…)`, workers, sockets). A single-quoted or unquoted attribute, `srcset`, `ping`, `@import`, a stylesheet of its own, a static `import`, `img.src`, or an `XMLHttpRequest` would pass. The site has none.

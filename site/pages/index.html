@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Wye: {{opening README.md|tagline}}</title>
 <meta name="description" content="{{opening README.md|text}}">
 <link rel="canonical" href="{{homepage}}">
@@ -11,175 +11,108 @@
 <meta property="og:url" content="{{homepage}}">
 <meta property="og:title" content="Wye: {{opening README.md|tagline}}">
 <meta property="og:description" content="{{opening README.md|text}}">
-<meta property="og:image" content="{{homepage}}assets/share.png">
+<meta property="og:image" content="{{homepage}}assets/share.jpg">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
-<meta property="og:image:alt" content="Wye's mark, a Y in one-bit dither with one amber arm, beside its name">
+<meta property="og:image:alt" content="Wye, LLM gateway without bloat, beside an old engraving of a double wye, a pipe that splits into three">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#070707">
-<link rel="preload" href="assets/fonts/wye-text-regular.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="assets/fonts/wye-mono-regular.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="assets/fonts/wye-mono-semibold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/libre-franklin.woff2" as="font" type="font/woff2" crossorigin>
 <style>{{stylesheet}}</style>
 <link rel="icon" href="assets/icon-dither.svg" type="image/svg+xml">
 <link rel="icon" href="assets/icon-dither-32.png?v=2" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="assets/icon-dither-180.png?v=2">
-<script src="assets/site.js" defer></script>
+<script src="assets/turn.js" type="module"></script>
 </head>
 <body>
-<a class="skip" href="#content">Skip to content</a>
-<header class="wrap bar">
-  <a class="mark" href="./">
-    <svg viewBox="0 0 64 64" aria-hidden="true"><rect class="tile" x="0.75" y="0.75" width="62.5" height="62.5" rx="14"/><path class="ink" d="M13.75 4.55 h2 v2 h-2 Z M16.05 6.85 h2 v2 h-2 Z M9.15 9.15 h2 v2 h-2 Z M11.45 9.15 h2 v2 h-2 Z M13.75 9.15 h2 v2 h-2 Z M18.35 9.15 h2 v2 h-2 Z M11.45 11.45 h2 v2 h-2 Z M13.75 11.45 h2 v2 h-2 Z M16.05 11.45 h2 v2 h-2 Z M20.65 11.45 h2 v2 h-2 Z M9.15 13.75 h2 v2 h-2 Z M11.45 13.75 h2 v2 h-2 Z M13.75 13.75 h2 v2 h-2 Z M16.05 13.75 h2 v2 h-2 Z M18.35 13.75 h2 v2 h-2 Z M22.95 13.75 h2 v2 h-2 Z M11.45 16.05 h2 v2 h-2 Z M13.75 16.05 h2 v2 h-2 Z M16.05 16.05 h2 v2 h-2 Z M18.35 16.05 h2 v2 h-2 Z M20.65 16.05 h2 v2 h-2 Z M25.25 16.05 h2 v2 h-2 Z M9.15 18.35 h2 v2 h-2 Z M13.75 18.35 h2 v2 h-2 Z M16.05 18.35 h2 v2 h-2 Z M18.35 18.35 h2 v2 h-2 Z M20.65 18.35 h2 v2 h-2 Z M22.95 18.35 h2 v2 h-2 Z M27.55 18.35 h2 v2 h-2 Z M16.05 20.65 h2 v2 h-2 Z M20.65 20.65 h2 v2 h-2 Z M22.95 20.65 h2 v2 h-2 Z M25.25 20.65 h2 v2 h-2 Z M29.85 20.65 h2 v2 h-2 Z M13.75 22.95 h2 v2 h-2 Z M18.35 22.95 h2 v2 h-2 Z M20.65 22.95 h2 v2 h-2 Z M22.95 22.95 h2 v2 h-2 Z M25.25 22.95 h2 v2 h-2 Z M27.55 22.95 h2 v2 h-2 Z M20.65 25.25 h2 v2 h-2 Z M22.95 25.25 h2 v2 h-2 Z M25.25 25.25 h2 v2 h-2 Z M27.55 25.25 h2 v2 h-2 Z M29.85 25.25 h2 v2 h-2 Z M18.35 27.55 h2 v2 h-2 Z M22.95 27.55 h2 v2 h-2 Z M25.25 27.55 h2 v2 h-2 Z M27.55 27.55 h2 v2 h-2 Z M29.85 27.55 h2 v2 h-2 Z M25.25 29.85 h2 v2 h-2 Z M29.85 29.85 h2 v2 h-2 Z M22.95 32.15 h2 v2 h-2 Z M27.55 32.15 h2 v2 h-2 Z M29.85 32.15 h2 v2 h-2 Z M32.15 32.15 h2 v2 h-2 Z M34.45 32.15 h2 v2 h-2 Z M25.25 34.45 h2 v2 h-2 Z M29.85 34.45 h2 v2 h-2 Z M32.15 34.45 h2 v2 h-2 Z M34.45 34.45 h2 v2 h-2 Z M27.55 36.75 h2 v2 h-2 Z M29.85 36.75 h2 v2 h-2 Z M32.15 36.75 h2 v2 h-2 Z M36.75 36.75 h2 v2 h-2 Z M29.85 39.05 h2 v2 h-2 Z M32.15 39.05 h2 v2 h-2 Z M34.45 39.05 h2 v2 h-2 Z M22.95 41.35 h2 v2 h-2 Z M27.55 41.35 h2 v2 h-2 Z M29.85 41.35 h2 v2 h-2 Z M32.15 41.35 h2 v2 h-2 Z M34.45 41.35 h2 v2 h-2 Z M36.75 41.35 h2 v2 h-2 Z M25.25 43.65 h2 v2 h-2 Z M29.85 43.65 h2 v2 h-2 Z M32.15 43.65 h2 v2 h-2 Z M34.45 43.65 h2 v2 h-2 Z M27.55 45.95 h2 v2 h-2 Z M29.85 45.95 h2 v2 h-2 Z M32.15 45.95 h2 v2 h-2 Z M36.75 45.95 h2 v2 h-2 Z M29.85 48.25 h2 v2 h-2 Z M32.15 48.25 h2 v2 h-2 Z M34.45 48.25 h2 v2 h-2 Z M22.95 50.55 h2 v2 h-2 Z M27.55 50.55 h2 v2 h-2 Z M29.85 50.55 h2 v2 h-2 Z M32.15 50.55 h2 v2 h-2 Z M34.45 50.55 h2 v2 h-2 Z M36.75 50.55 h2 v2 h-2 Z M25.25 52.85 h2 v2 h-2 Z M29.85 52.85 h2 v2 h-2 Z M32.15 52.85 h2 v2 h-2 Z M34.45 52.85 h2 v2 h-2 Z M27.55 55.15 h2 v2 h-2 Z M29.85 55.15 h2 v2 h-2 Z M32.15 55.15 h2 v2 h-2 Z M36.75 55.15 h2 v2 h-2 Z M29.85 57.45 h2 v2 h-2 Z"/><path class="accent" d="M50.55 4.55 h2 v2 h-2 Z M48.25 6.85 h2 v2 h-2 Z M45.95 9.15 h2 v2 h-2 Z M48.25 9.15 h2 v2 h-2 Z M50.55 9.15 h2 v2 h-2 Z M55.15 9.15 h2 v2 h-2 Z M43.65 11.45 h2 v2 h-2 Z M48.25 11.45 h2 v2 h-2 Z M52.85 11.45 h2 v2 h-2 Z M36.75 13.75 h2 v2 h-2 Z M41.35 13.75 h2 v2 h-2 Z M43.65 13.75 h2 v2 h-2 Z M45.95 13.75 h2 v2 h-2 Z M48.25 13.75 h2 v2 h-2 Z M50.55 13.75 h2 v2 h-2 Z M52.85 13.75 h2 v2 h-2 Z M55.15 13.75 h2 v2 h-2 Z M39.05 16.05 h2 v2 h-2 Z M41.35 16.05 h2 v2 h-2 Z M43.65 16.05 h2 v2 h-2 Z M45.95 16.05 h2 v2 h-2 Z M48.25 16.05 h2 v2 h-2 Z M52.85 16.05 h2 v2 h-2 Z M36.75 18.35 h2 v2 h-2 Z M39.05 18.35 h2 v2 h-2 Z M41.35 18.35 h2 v2 h-2 Z M43.65 18.35 h2 v2 h-2 Z M45.95 18.35 h2 v2 h-2 Z M48.25 18.35 h2 v2 h-2 Z M50.55 18.35 h2 v2 h-2 Z M34.45 20.65 h2 v2 h-2 Z M39.05 20.65 h2 v2 h-2 Z M41.35 20.65 h2 v2 h-2 Z M43.65 20.65 h2 v2 h-2 Z M48.25 20.65 h2 v2 h-2 Z M32.15 22.95 h2 v2 h-2 Z M34.45 22.95 h2 v2 h-2 Z M36.75 22.95 h2 v2 h-2 Z M39.05 22.95 h2 v2 h-2 Z M41.35 22.95 h2 v2 h-2 Z M43.65 22.95 h2 v2 h-2 Z M45.95 22.95 h2 v2 h-2 Z M32.15 25.25 h2 v2 h-2 Z M34.45 25.25 h2 v2 h-2 Z M36.75 25.25 h2 v2 h-2 Z M39.05 25.25 h2 v2 h-2 Z M43.65 25.25 h2 v2 h-2 Z M32.15 27.55 h2 v2 h-2 Z M34.45 27.55 h2 v2 h-2 Z M36.75 27.55 h2 v2 h-2 Z M39.05 27.55 h2 v2 h-2 Z M41.35 27.55 h2 v2 h-2 Z M32.15 29.85 h2 v2 h-2 Z M34.45 29.85 h2 v2 h-2 Z M39.05 29.85 h2 v2 h-2 Z M36.75 32.15 h2 v2 h-2 Z"/></svg>
-    <span>wye</span> <span class="version">{{version}}</span>
-  </a>
-  <nav aria-label="Project">
-    <a href="{{repo}}/blob/{{commit}}/docs/guide.md">guide</a>
-    <a href="{{repo}}/blob/{{commit}}/examples/wye.toml">wye.toml</a>
-    <a href="{{repo}}">github</a>
-  </nav>
-</header>
+<nav>
+  <a href="{{files}}/docs/guide.md">Guide</a>
+  <a href="{{files}}/examples/wye.toml">Config</a>
+  <a href="{{files}}/docs/benchmarks.md">Benchmarks</a>
+  <a href="{{repo}}">GitHub</a>
+</nav>
 
-<main class="wrap" id="content">
-  <section class="hero" aria-labelledby="top">
-    <div class="hero-copy">
-      <h1 id="top">{{opening README.md|tagline}}<span class="period"><span class="visually-hidden">.</span><svg viewBox="0 0 1500 600" aria-hidden="true"><g class="strands"><path d="M0 10C460 10 700 300 900 300"/><path d="M0 15.9C460 15.9 700 300 900 300"/><path d="M0 21.7C460 21.7 700 300 900 300"/><path d="M0 27.6C460 27.6 700 300 900 300"/><path d="M0 33.4C460 33.4 700 300 900 300"/><path d="M0 39.3C460 39.3 700 300 900 300"/><path d="M0 45.2C460 45.2 700 300 900 300"/><path d="M0 51C460 51 700 300 900 300"/><path d="M0 56.9C460 56.9 700 300 900 300"/><path d="M0 62.7C460 62.7 700 300 900 300"/><path d="M0 68.6C460 68.6 700 300 900 300"/><path d="M0 74.5C460 74.5 700 300 900 300"/><path d="M0 80.3C460 80.3 700 300 900 300"/><path d="M0 86.2C460 86.2 700 300 900 300"/><path d="M0 92C460 92 700 300 900 300"/><path d="M0 97.9C460 97.9 700 300 900 300"/><path d="M0 103.8C460 103.8 700 300 900 300"/><path d="M0 109.6C460 109.6 700 300 900 300"/><path d="M0 115.5C460 115.5 700 300 900 300"/><path d="M0 121.3C460 121.3 700 300 900 300"/><path d="M0 127.2C460 127.2 700 300 900 300"/><path d="M0 133.1C460 133.1 700 300 900 300"/><path d="M0 138.9C460 138.9 700 300 900 300"/><path d="M0 144.8C460 144.8 700 300 900 300"/><path d="M0 150.6C460 150.6 700 300 900 300"/><path d="M0 156.5C460 156.5 700 300 900 300"/><path d="M0 162.4C460 162.4 700 300 900 300"/><path d="M0 168.2C460 168.2 700 300 900 300"/><path d="M0 174.1C460 174.1 700 300 900 300"/><path d="M0 179.9C460 179.9 700 300 900 300"/><path d="M0 185.8C460 185.8 700 300 900 300"/><path d="M0 191.7C460 191.7 700 300 900 300"/><path d="M0 197.5C460 197.5 700 300 900 300"/><path d="M0 203.4C460 203.4 700 300 900 300"/><path d="M0 209.2C460 209.2 700 300 900 300"/><path d="M0 215.1C460 215.1 700 300 900 300"/><path d="M0 221C460 221 700 300 900 300"/><path d="M0 226.8C460 226.8 700 300 900 300"/><path d="M0 232.7C460 232.7 700 300 900 300"/><path d="M0 238.5C460 238.5 700 300 900 300"/><path d="M0 244.4C460 244.4 700 300 900 300"/><path d="M0 250.3C460 250.3 700 300 900 300"/><path d="M0 256.1C460 256.1 700 300 900 300"/><path d="M0 262C460 262 700 300 900 300"/><path d="M0 267.8C460 267.8 700 300 900 300"/><path d="M0 273.7C460 273.7 700 300 900 300"/><path d="M0 279.6C460 279.6 700 300 900 300"/><path d="M0 285.4C460 285.4 700 300 900 300"/><path d="M0 291.3C460 291.3 700 300 900 300"/><path d="M0 297.1C460 297.1 700 300 900 300"/><path d="M0 303C460 303 700 300 900 300"/><path d="M0 308.9C460 308.9 700 300 900 300"/><path d="M0 314.7C460 314.7 700 300 900 300"/><path d="M0 320.6C460 320.6 700 300 900 300"/><path d="M0 326.4C460 326.4 700 300 900 300"/><path d="M0 332.3C460 332.3 700 300 900 300"/><path d="M0 338.2C460 338.2 700 300 900 300"/><path d="M0 344C460 344 700 300 900 300"/><path d="M0 349.9C460 349.9 700 300 900 300"/><path d="M0 355.7C460 355.7 700 300 900 300"/><path d="M0 361.6C460 361.6 700 300 900 300"/><path d="M0 367.5C460 367.5 700 300 900 300"/><path d="M0 373.3C460 373.3 700 300 900 300"/><path d="M0 379.2C460 379.2 700 300 900 300"/><path d="M0 385C460 385 700 300 900 300"/><path d="M0 390.9C460 390.9 700 300 900 300"/><path d="M0 396.8C460 396.8 700 300 900 300"/><path d="M0 402.6C460 402.6 700 300 900 300"/><path d="M0 408.5C460 408.5 700 300 900 300"/><path d="M0 414.3C460 414.3 700 300 900 300"/><path d="M0 420.2C460 420.2 700 300 900 300"/><path d="M0 426.1C460 426.1 700 300 900 300"/><path d="M0 431.9C460 431.9 700 300 900 300"/><path d="M0 437.8C460 437.8 700 300 900 300"/><path d="M0 443.6C460 443.6 700 300 900 300"/><path d="M0 449.5C460 449.5 700 300 900 300"/><path d="M0 455.4C460 455.4 700 300 900 300"/><path d="M0 461.2C460 461.2 700 300 900 300"/><path d="M0 467.1C460 467.1 700 300 900 300"/><path d="M0 472.9C460 472.9 700 300 900 300"/><path d="M0 478.8C460 478.8 700 300 900 300"/><path d="M0 484.7C460 484.7 700 300 900 300"/><path d="M0 490.5C460 490.5 700 300 900 300"/><path d="M0 496.4C460 496.4 700 300 900 300"/><path d="M0 502.2C460 502.2 700 300 900 300"/><path d="M0 508.1C460 508.1 700 300 900 300"/><path d="M0 514C460 514 700 300 900 300"/><path d="M0 519.8C460 519.8 700 300 900 300"/><path d="M0 525.7C460 525.7 700 300 900 300"/><path d="M0 531.5C460 531.5 700 300 900 300"/><path d="M0 537.4C460 537.4 700 300 900 300"/><path d="M0 543.3C460 543.3 700 300 900 300"/><path d="M0 549.1C460 549.1 700 300 900 300"/><path d="M0 555C460 555 700 300 900 300"/><path d="M0 560.8C460 560.8 700 300 900 300"/><path d="M0 566.7C460 566.7 700 300 900 300"/><path d="M0 572.6C460 572.6 700 300 900 300"/><path d="M0 578.4C460 578.4 700 300 900 300"/><path d="M0 584.3C460 584.3 700 300 900 300"/><path d="M0 590.1C460 590.1 700 300 900 300"/></g></svg><svg viewBox="0 0 1500 600" aria-hidden="true"><g class="strands"><path d="M900 300C1080 300 1220 274.2 1400 274.2H1500"/><path d="M900 300C1080 300 1220 361.4 1400 361.4H1500"/><path d="M900 300C1080 300 1220 449.8 1400 449.8H1500"/><path d="M900 300C1080 300 1220 498.5 1400 498.5H1500"/><path d="M900 300C1080 300 1220 143.6 1400 143.6H1500"/><path d="M900 300C1080 300 1220 494.6 1400 494.6H1500"/><path d="M900 300C1080 300 1220 323.1 1400 323.1H1500"/><path d="M900 300C1080 300 1220 322.3 1400 322.3H1500"/><path d="M900 300C1080 300 1220 499.5 1400 499.5H1500"/><path d="M900 300C1080 300 1220 498.5 1400 498.5H1500"/><path d="M900 300C1080 300 1220 191.1 1400 191.1H1500"/><path d="M900 300C1080 300 1220 452.6 1400 452.6H1500"/><path d="M900 300C1080 300 1220 102.7 1400 102.7H1500"/><path d="M900 300C1080 300 1220 365.4 1400 365.4H1500"/><path d="M900 300C1080 300 1220 493.9 1400 493.9H1500"/><path d="M900 300C1080 300 1220 145.5 1400 145.5H1500"/><path d="M900 300C1080 300 1220 100.1 1400 100.1H1500"/><path d="M900 300C1080 300 1220 361.6 1400 361.6H1500"/><path d="M900 300C1080 300 1220 317.5 1400 317.5H1500"/><path d="M900 300C1080 300 1220 362 1400 362H1500"/><path d="M900 300C1080 300 1220 229.4 1400 229.4H1500"/><path d="M900 300C1080 300 1220 454.9 1400 454.9H1500"/><path d="M900 300C1080 300 1220 364.7 1400 364.7H1500"/><path d="M900 300C1080 300 1220 409.2 1400 409.2H1500"/><path d="M900 300C1080 300 1220 408.1 1400 408.1H1500"/><path d="M900 300C1080 300 1220 101.4 1400 101.4H1500"/><path d="M900 300C1080 300 1220 229 1400 229H1500"/><path d="M900 300C1080 300 1220 366.2 1400 366.2H1500"/><path d="M900 300C1080 300 1220 98.9 1400 98.9H1500"/><path d="M900 300C1080 300 1220 279.5 1400 279.5H1500"/><path d="M900 300C1080 300 1220 232.4 1400 232.4H1500"/><path d="M900 300C1080 300 1220 101.6 1400 101.6H1500"/><path d="M900 300C1080 300 1220 102.1 1400 102.1H1500"/><path d="M900 300C1080 300 1220 496.5 1400 496.5H1500"/><path d="M900 300C1080 300 1220 276.4 1400 276.4H1500"/><path d="M900 300C1080 300 1220 453.1 1400 453.1H1500"/><path d="M900 300C1080 300 1220 140.9 1400 140.9H1500"/><path d="M900 300C1080 300 1220 455.5 1400 455.5H1500"/><path d="M900 300C1080 300 1220 316.6 1400 316.6H1500"/><path d="M900 300C1080 300 1220 99.6 1400 99.6H1500"/><path d="M900 300C1080 300 1220 409.7 1400 409.7H1500"/><path d="M900 300C1080 300 1220 147.2 1400 147.2H1500"/><path d="M900 300C1080 300 1220 498.2 1400 498.2H1500"/><path d="M900 300C1080 300 1220 362.5 1400 362.5H1500"/><path d="M900 300C1080 300 1220 363.1 1400 363.1H1500"/><path d="M900 300C1080 300 1220 365.4 1400 365.4H1500"/><path d="M900 300C1080 300 1220 408.5 1400 408.5H1500"/><path d="M900 300C1080 300 1220 453.2 1400 453.2H1500"/><path d="M900 300C1080 300 1220 273.1 1400 273.1H1500"/><path d="M900 300C1080 300 1220 361.9 1400 361.9H1500"/><path d="M900 300C1080 300 1220 405.9 1400 405.9H1500"/><path d="M900 300C1080 300 1220 186.3 1400 186.3H1500"/><path d="M900 300C1080 300 1220 101.5 1400 101.5H1500"/><path d="M900 300C1080 300 1220 98.7 1400 98.7H1500"/><path d="M900 300C1080 300 1220 452.6 1400 452.6H1500"/><path d="M900 300C1080 300 1220 229.3 1400 229.3H1500"/><path d="M900 300C1080 300 1220 449.8 1400 449.8H1500"/><path d="M900 300C1080 300 1220 101.4 1400 101.4H1500"/><path d="M900 300C1080 300 1220 365.9 1400 365.9H1500"/><path d="M900 300C1080 300 1220 453.2 1400 453.2H1500"/><path d="M900 300C1080 300 1220 275.2 1400 275.2H1500"/><path d="M900 300C1080 300 1220 97.7 1400 97.7H1500"/><path d="M900 300C1080 300 1220 364.8 1400 364.8H1500"/><path d="M900 300C1080 300 1220 229.8 1400 229.8H1500"/><path d="M900 300C1080 300 1220 143.4 1400 143.4H1500"/><path d="M900 300C1080 300 1220 495.9 1400 495.9H1500"/><path d="M900 300C1080 300 1220 322.8 1400 322.8H1500"/><path d="M900 300C1080 300 1220 96.5 1400 96.5H1500"/><path d="M900 300C1080 300 1220 99 1400 99H1500"/><path d="M900 300C1080 300 1220 453.4 1400 453.4H1500"/><path d="M900 300C1080 300 1220 233.5 1400 233.5H1500"/><path d="M900 300C1080 300 1220 100.2 1400 100.2H1500"/><path d="M900 300C1080 300 1220 410.2 1400 410.2H1500"/><path d="M900 300C1080 300 1220 279.4 1400 279.4H1500"/><path d="M900 300C1080 300 1220 363.6 1400 363.6H1500"/><path d="M900 300C1080 300 1220 98.7 1400 98.7H1500"/><path d="M900 300C1080 300 1220 100.5 1400 100.5H1500"/><path d="M900 300C1080 300 1220 404.9 1400 404.9H1500"/><path d="M900 300C1080 300 1220 495.6 1400 495.6H1500"/><path d="M900 300C1080 300 1220 97.8 1400 97.8H1500"/><path d="M900 300C1080 300 1220 410.2 1400 410.2H1500"/><path d="M900 300C1080 300 1220 186.7 1400 186.7H1500"/><path d="M900 300C1080 300 1220 451.7 1400 451.7H1500"/><path d="M900 300C1080 300 1220 454.6 1400 454.6H1500"/><path d="M900 300C1080 300 1220 452.9 1400 452.9H1500"/><path d="M900 300C1080 300 1220 190.6 1400 190.6H1500"/><path d="M900 300C1080 300 1220 98.4 1400 98.4H1500"/><path d="M900 300C1080 300 1220 495.8 1400 495.8H1500"/><path d="M900 300C1080 300 1220 185.8 1400 185.8H1500"/><path d="M900 300C1080 300 1220 455 1400 455H1500"/><path d="M900 300C1080 300 1220 233.2 1400 233.2H1500"/><path d="M900 300C1080 300 1220 367.4 1400 367.4H1500"/><path d="M900 300C1080 300 1220 100.3 1400 100.3H1500"/><path d="M900 300C1080 300 1220 147.1 1400 147.1H1500"/><path d="M900 300C1080 300 1220 451.2 1400 451.2H1500"/><path d="M900 300C1080 300 1220 323.2 1400 323.2H1500"/><path d="M900 300C1080 300 1220 101.8 1400 101.8H1500"/><path d="M900 300C1080 300 1220 96.8 1400 96.8H1500"/><path d="M900 300C1080 300 1220 409.4 1400 409.4H1500"/></g><path class="thread" d="M900 300C1080 300 1220 364 1400 364H1500"/></svg><img src="assets/strings.png" alt="" width="750" height="300" decoding="async"></span></h1>
-      <div class="lede">{{opening README.md|lede}}</div>
-    </div>
+<main>
+<h1>Wye <span>{{opening README.md|tagline}}</span></h1>
 
-    <div class="hero-install">
-      <div class="steps">
-        {{fence README.md|curl -LsSf}}
-        {{fence README.md|wye init}}
-        {{fence README.md|wye claude}}
-      </div>
-      <p class="facts">{{release}} · {{license}} · <a href="#status">status</a> · <a href="{{repo}}/blob/{{commit}}/CHANGELOG.md">changelog</a></p>
-    </div>
-  </section>
+<div class="wye"><img src="assets/wye.avif" width="1300" height="1520" alt="An old engraving of a double wye, a wide pipe that splits into three." fetchpriority="high" draggable="false"></div>
 
-  <div class="path">
-    <nav class="rail" aria-label="On this page">
-      <ul class="contents">
-        <li>
-          <ol>
-            <li class="to-client"><a href="#client"><span class="name">client</span></a></li>
-            <li class="to-access"><a href="#access"><span class="name">access</span></a></li>
-            <li class="to-model"><a href="#model"><span class="name">model</span></a></li>
-            <li class="to-upstream"><a href="#upstream"><span class="name">upstream</span></a></li>
-            <li class="to-stream"><a href="#stream"><span class="name">stream</span></a></li>
-            <li class="to-record"><a href="#record"><span class="name">record</span></a></li>
-          </ol>
-        </li>
-        <li>
-          <ul>
-            <li class="to-compare"><a href="#compare"><span class="name">compare</span></a></li>
-            <li class="to-config"><a href="#config"><span class="name">config</span></a></li>
-            <li class="to-status"><a href="#status"><span class="name">status</span></a></li>
-            <li class="to-limits"><a href="#limits"><span class="name">will not do</span></a></li>
-          </ul>
-        </li>
-      </ul>
-    </nav>
+<div class="words">
+{{opening README.md|lede}}
+<p>It’s named after the pipe fitting.</p>
+{{check README.md|curl -LsSf https://github.com/askrid/wye/releases/latest/download/wye-installer.sh}}
+{{check README.md|wye service install}}
+{{check README.md|wye claude}}
+<pre class="run"><span>curl -LsSf https://github.com/askrid/wye/<wbr>releases/<wbr>latest/<wbr>download/<wbr><i>wye-installer.sh</i> | sh
+</span><span>wye init
+</span><span>wye service install
+</span><span>wye claude</span></pre>
+{{check docs/guide.md|Both set the agent's base URL and leave its other settings alone}}
+{{check README.md|uses your own Claude login or API key, listens only on this machine, and keeps no key}}
+{{check README.md|I've used Claude Code through Wye on a claude.ai subscription since October 30}}
+{{check README.md|Linux and macOS binaries}}
+<p><code>wye claude</code> is your normal Claude Code with your normal login, only the requests go through Wye, which by then is running on your own machine (Mac or Linux). <a href="https://code.claude.com/docs/en/remote-control#requirements">Remote Control</a> won’t work, Claude Code turns it off behind any gateway. A subscription is fine, I’m on one.</p>
+{{check docs/guide.md|The official SDKs read their base URL and key from the environment, so an app needs no code change}}
+{{check README.md|listen = "127.0.0.1:8080"}}
+{{check docs/guide.md|`--openai` adds an OpenAI upstream for Codex and the OpenAI SDKs}}
+{{check docs/guide.md|A ChatGPT sign-in talks to another service and cannot pass through a gateway}}
+<p>For your own code, set <code>ANTHROPIC_BASE_URL</code> to <code>http://127.0.0.1:8080</code>. If you want OpenAI too, run <code>wye init --openai</code> instead of plain <code>wye init</code>, and set <code>OPENAI_BASE_URL</code> to the same with <code>/v1</code>. Codex starts with <code>wye codex</code> and needs an API key, because a ChatGPT login doesn’t go through gateways.</p>
+{{check README.md|Translate between APIs, rewrite prompts, switch models when one fails, or cache responses}}
+{{check README.md|Keep rate limits, budgets, or quotas across requests}}
+{{check README.md|For many providers behind one API, LiteLLM or OpenRouter fit better}}
+{{check README.md|MCP and A2A traffic, the Kubernetes Gateway API, budgets, rate limits, guardrails, and Gemini}}
+<p>It doesn’t translate between APIs, so to use Claude through the OpenAI one you want <a href="https://github.com/BerriAI/litellm">LiteLLM</a>, and for budgets and rate limits there’s <a href="https://agentgateway.dev">agentgateway</a> (also Rust).</p>
 
-    <div class="stops">
-      <section class="part" id="client" aria-labelledby="client-h">
-        <h2 id="client-h"><a href="#client"><span class="hash" aria-hidden="true">#</span> client</a></h2>
-        {{item README.md|What it does|Keep your clients}}
-        <table class="apis">
-          <tr><td><code>POST /v1/messages</code></td><td>Claude Code, Anthropic SDKs</td></tr>
-          <tr><td><code>POST /v1/responses</code></td><td>Codex, OpenAI SDKs</td></tr>
-          <tr><td><code>POST /v1/chat/completions</code></td><td>OpenAI SDKs, compatible agents</td></tr>
-        </table>
-      </section>
+<h2>The log</h2>
+{{check docs/guide.md|`~/.wye/usage.jsonl`}}
+{{check docs/operations.md|Records never contain prompts, completions, or credentials}}
+<p>Every request gets a line in <code>~/.wye/usage.jsonl</code>. They look like this, without any prompts or answers:</p>
+<pre class="line">{{fence docs/operations.md|{}}</pre>
+<p><code>wye report</code> adds them up:</p>
+<pre tabindex="0" role="region" aria-label="What wye report prints">{{fence README.md|$ wye report}}</pre>
+<p>In a log of 595 requests, five were 19% of the cost at API prices. One opened a session with 879,000 tokens. The other four came 7 to 16 hours after the last one in their session. By then the prompt cache is gone and Claude Code writes the whole conversation into it again, which in one case was almost 500,000 tokens.</p>
+{{check docs/guide.md|`wye init` writes no prices}}
+{{check docs/guide.md|## Seeing costs}}
+{{check README.md|the same data goes to your OpenTelemetry backend}}
+{{check docs/guide.md|## Sending usage to your OpenTelemetry backend}}
+<p>Dollars only show up once you <a href="{{files}}/docs/guide.md#seeing-costs">put prices in the config</a>. The same data can go <a href="{{files}}/docs/guide.md#sending-usage-to-your-opentelemetry-backend">to OpenTelemetry</a> if you already have that running.</p>
 
-      <section class="part" id="access" aria-labelledby="access-h">
-        <h2 id="access-h"><a href="#access"><span class="hash" aria-hidden="true">#</span> access</a></h2>
-        {{item README.md|What it does|Give out access}}
-        <figure class="token" aria-label="A gateway token as wye token issue writes it, and its claims decoded"><pre class="jwt" aria-hidden="true"><span>eyJhbGciOiJFZERTQSIsImtpZCI6IkpCS2Y1dHlIMmNmMFlleWRkYm1vU2JieVJ4a0hxMW9SQm0yRzM2OG5pN00iLCJ0eXAiOiJKV1QifQ</span>.<span class="claims-part">eyJpc3MiOiJ3eWUiLCJzdWIiOiJhbGljZSIsImF1ZCI6Ind5ZS1wcm9kIiwiaWF0IjoxNzk0Mjk4NDkxLCJleHAiOjE3OTQ5MDMyOTEsIm1vZGVscyI6WyJjbGF1ZGUtc29ubmV0LSoiXSwibWF4X291dHB1dF90b2tlbnMiOjgwMDB9</span>.<span>BxuvcWPp2fNBJfOdGvqU0xr21plza5IoRLFfAB2vBH-Ow-D5jq1wyPosImHORVXo8H_RxJScrQOG4WCY1p2kCA</span></pre><pre class="claims">{
-  &quot;iss&quot;: &quot;wye&quot;, &quot;sub&quot;: &quot;alice&quot;, &quot;aud&quot;: &quot;wye-prod&quot;,
-  &quot;iat&quot;: 1794298491, &quot;exp&quot;: 1794903291,
-  &quot;models&quot;: <span class="accent">[&quot;claude-sonnet-*&quot;]</span>, &quot;max_output_tokens&quot;: 8000
-}</pre></figure>
-      </section>
+<h2>Several keys</h2>
+{{check README.md|Each session sticks to one provider, so its prompt cache stays warm}}
+{{check README.md|failover: on 429, 529}}
+{{check README.md|A rejected request moves to the other one; two keys of one provider work the same way}}
+{{check README.md|twice the sessions of the other}}
+<p>This sends about two out of three sessions to Anthropic and the rest to Bedrock:</p>
+<pre tabindex="0" role="region" aria-label="A config with two providers">{{fence README.md|[server]|[pricing]}}</pre>
+{{check docs/guide.md|it refuses a config that reads secrets from environment variables}}
+<p>If you ran <code>wye service install</code>, put each key in a file next to the config and use <code>{ file = "anthropic.key" }</code> there, because a service doesn’t see your environment.</p>
+{{check README.md|`wye explain` shows what the gateway would do with a request, without sending it}}
+<p>A session stays where it started because that’s where its prompt cache is. When that side answers 429 or 529 or can’t be reached, the request goes to the other one, and the next request tries the first again. Two keys from Anthropic work the same way, and <code>wye explain</code> tells you where a request would go without sending it.</p>
+{{check README.md|Claude Code with an API key, Codex, Bedrock, and Claude Platform on AWS have only been tested against mocks so far}}
+<p>Bedrock, Codex and plain API keys I’ve only run against mocks so far, so if you try one, please <a href="{{repo}}/issues">tell me how it goes</a>.</p>
+{{check docs/guide.md|wye init --shared -c wye.toml}}
+{{check README.md|Terminate TLS. Put a load balancer, an ingress, or Caddy in front}}
+{{check docs/guide.md|## Using it for a team}}
+<p>If other people should use it too, <a href="{{files}}/docs/guide.md#using-it-for-a-team">run one on a server</a>. <code>wye init --shared</code> writes the config for that, everyone gets a token, and the API key stays on the server. (Put Caddy or something in front for TLS.)</p>
 
-      <section class="part" id="model" aria-labelledby="model-h">
-        <h2 id="model-h"><a href="#model"><span class="hash" aria-hidden="true">#</span> model</a></h2>
-        {{item README.md|What it does|Change models}}
-        <figure class="check">
-          <figcaption>What claude-sonnet-5-5 would reject in this request; Wye forwards it unchanged.</figcaption>
-          <div class="lines" tabindex="0"><code>{</code><span class="n"></span><code>  "model": "claude-coding",</code><span class="n">served as claude-sonnet-5 today</span><code>  "max_tokens": 2048,</code><span class="n"></span><code>  "thinking": {</code><span class="n"></span><code>    "type": <span class="accent">"disabled"</span></code><span class="n">thinking_disabled: use effort</span><code>  },</code><span class="n"></span><code>  "tool_choice": {</code><span class="n"></span><code>    "type": <span class="accent">"any"</span></code><span class="n">forced_tool_choice: use auto</span><code>  },</code><span class="n"></span><code>  "tools": [{</code><span class="n"></span><code>    "type": <span class="accent">"computer_20250124"</span>,</code><span class="n">computer_tool: use the current toolset</span><code>    "name": "computer",</code><span class="n"></span><code>    "display_width_px": 1280,</code><span class="n"></span><code>    "display_height_px": 800</code><span class="n"></span><code>  }],</code><span class="n"></span><code>  "messages": [{</code><span class="n"></span><code>    "role": "user",</code><span class="n"></span><code>    "content": "Fix it."</code><span class="n"></span><code>  }]</code><span class="n"></span><code>}</code><span class="n"></span></div>
-        </figure>
-      </section>
+<h2>Speed</h2>
+{{check README.md|adds about a third of a millisecond}}
+{{check README.md|four other gateways on three fresh AWS}}
+{{check README.md|the same mock provider and the same two CPU cores}}
+<p>Wye adds about a third of a millisecond to a small request and about 2 ms to a megabyte one. I ran four other gateways on the same kind of AWS machine, same two cores, same fake provider, and divided their numbers by Wye’s:</p>
+<div class="table">{{table README.md|Performance|Gateway}}</div>
+{{check README.md|KrakenD moves big transfers faster (3.7 against 2.4 GB/s)}}
+{{check README.md|agentgateway is better on cold connections}}
+{{check README.md|One command reruns it}}
+<p>KrakenD is faster on big transfers, 3.7 GB/s where Wye does 2.4, and agentgateway on cold connections. The rest is in <a href="{{files}}/docs/benchmarks.md">benchmarks.md</a>, with the command to run it all yourself if you have an AWS account for it.</p>
 
-      <section class="part" id="upstream" aria-labelledby="upstream-h">
-        <h2 id="upstream-h"><a href="#upstream"><span class="hash" aria-hidden="true">#</span> upstream</a></h2>
-        {{item README.md|What it does|Spread load}}
-        <figure class="routes"><div class="shares" role="img" aria-label="Sixteen sessions on anthropic, weight 2, and nine on bedrock-us, weight 1, one of them after anthropic answered 429."><span>anthropic</span><span class="w">weight 2</span><span class="cells"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span>bedrock-us</span><span class="w">weight 1</span><span class="cells"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="sent"></i></span></div><pre class="code" tabindex="0"><code>{
-  <span class="k">"upstream"</span>: "{{field docs/operations.md|{|upstream}}",
-  <span class="c">…</span>
-  <span class="k">"failovers"</span>: [{
-    <span class="k">"upstream"</span>: "{{field docs/operations.md|{|failovers.0.upstream}}",
-    <span class="k">"reason"</span>: "{{field docs/operations.md|{|failovers.0.reason}}"
-  }]
-}</code></pre></figure>
-      </section>
+<h2>News</h2>
+<p>December 15, 2026: <a href="{{repo}}/releases/tag/v0.2.0">0.2.0</a>. I’ve had Claude Code going through Wye since October 30, and most of the 502s I got were right after opening the laptop, because the connections to Anthropic had died in its sleep and Wye kept using them. Now it opens new ones.</p>
+<p>November 12, 2026: <a href="{{repo}}/releases/tag/v0.1.0">0.1.0</a>, the first release.</p>
 
-      <section class="part" id="stream" aria-labelledby="stream-h">
-        <h2 id="stream-h"><a href="#stream"><span class="hash" aria-hidden="true">#</span> stream</a></h2>
-        {{paragraph README.md|Performance|I benchmarked}}
-        <figure class="chart">
-          <figcaption>Added latency per request (p50, TLS), in multiples of Wye's, on a log scale. Shorter is better.</figcaption>
-          {{ratios README.md|Performance|Added latency (p50)}}
-        </figure>
-        <figure class="chart">
-          <figcaption>Delay per event with 2,000 token-paced streams open (p99), in multiples of Wye's, on a log scale. Shorter is better.</figcaption>
-          {{relative docs/benchmarks.md|Results|Delay per event, 2,000 paced streams, p99}}
-        </figure>
-        {{paragraph README.md|Performance|The gap grows}}
-        {{paragraph README.md|Performance|Others win}}
-        {{numbers README.md|Performance|What Wye adds}}
-        {{paragraph README.md|Performance|Every code change}}
-      </section>
-
-      <section class="part" id="record" aria-labelledby="record-h">
-        <h2 id="record-h"><a href="#record"><span class="hash" aria-hidden="true">#</span> record</a></h2>
-        {{item README.md|What it does|See what you spend}}
-        {{fence README.md|$ wye report|$0.0553}}
-      </section>
-
-      <section class="part" id="compare" aria-labelledby="compare-h">
-        <h2 id="compare-h"><a href="#compare"><span class="hash" aria-hidden="true">#</span> compare</a></h2>
-        <div class="prose">{{section README.md|How it compares}}</div>
-      </section>
-
-      <section class="part" id="config" aria-labelledby="config-h">
-        <h2 id="config-h"><a href="#config"><span class="hash" aria-hidden="true">#</span> config</a></h2>
-        {{paragraph README.md|Configuration|Here is a config}}
-        {{fence README.md|[server]}}
-        {{paragraph README.md|Configuration|Each session sticks}}
-        {{item README.md|What it does|Check changes}}
-        <div class="long-lines">{{fence README.md|$ wye explain|forward}}</div>
-        {{item README.md|What it does|Run one or many}}
-        {{rest README.md|What it does}}
-      </section>
-
-      <section class="part" id="status" aria-labelledby="status-h">
-        <h2 id="status-h"><a href="#status"><span class="hash" aria-hidden="true">#</span> status</a></h2>
-        <div class="prose">{{section README.md|Status}}</div>
-      </section>
-
-      <section class="part" id="limits" aria-labelledby="limits-h">
-        <h2 id="limits-h"><a href="#limits"><span class="hash" aria-hidden="true">#</span> will not do</a></h2>
-        <div class="prose">{{section README.md|What Wye will not do}}</div>
-      </section>
-    </div>
-  </div>
-</main>
-
-<footer class="wrap foot">
-  <p>wye {{version}} · {{license}} · built from <a href="{{repo}}/commit/{{commit}}">{{commit}}</a></p>
-  <nav aria-label="Repository"><a href="{{repo}}/blob/{{commit}}/CHANGELOG.md">changelog</a> <a href="{{repo}}/blob/{{commit}}/SECURITY.md">security</a> <a href="{{repo}}">github</a></nav>
+<footer>
+<p>Wye is by <a href="https://github.com/askrid">askrid</a>, <a href="{{files}}/LICENSE">MIT license</a>. The engraving is from an <a href="https://archive.org/details/illustratedcatal00walw">1878 catalogue</a>.</p>
 </footer>
+</div>
+</main>
 </body>
 </html>

@@ -1,43 +1,26 @@
 <!doctype html>
-<!-- The share image, assets/share.png: a screenshot of this file at
-     1280x640 (see site/README.md). It carries no facts, only the mark and
-     the name, so it never goes stale; the title and description beside it
-     in a link preview come from README.md. -->
+<!-- The share image, assets/share.jpg: a screenshot of this file at
+     1280x640 (see site/README.md). site/check.sh compares its tagline with
+     README's. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <style>
 @font-face {
-  font-family: "Wye Mono";
-  src: url("../assets/fonts/wye-mono-semibold.woff2") format("woff2");
-  font-weight: 600;
+  font-family: "Libre Franklin";
+  src: url("../assets/fonts/libre-franklin.woff2") format("woff2");
+  font-weight: 400 800;
 }
-html, body { margin: 0; }
-body {
-  width: 1280px;
-  height: 640px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 56px;
-  background: #070707;
-}
-svg { width: 196px; height: 196px; flex: none; }
-.tile { fill: #151515; stroke: #3a3a3a; stroke-width: 1.5; }
-.ink { fill: #ededed; }
-.accent { fill: #f2b544; }
-span {
-  color: #ededed;
-  font: 600 208px/1 "Wye Mono", monospace;
-  letter-spacing: -0.02em;
-  /* The letters' x-height band, not the line box, centred on the tile. */
-  position: relative;
-  top: -24px;
-}
+body { position: relative; width: 1280px; height: 640px; margin: 0; overflow: hidden; background: #fff; color: #000; font-family: "Libre Franklin"; }
+h1, p { position: absolute; left: 76px; margin: 0; }
+h1 { top: 214px; font-size: 200px; font-weight: 800; line-height: 0.8; letter-spacing: -0.045em; text-indent: -0.03em; }
+p { top: 428px; font-size: 44px; line-height: 1.2; letter-spacing: -0.01em; }
+img { position: absolute; right: 64px; top: 38px; width: 482px; }
 </style>
 </head>
 <body>
-<svg viewBox="0 0 64 64" aria-hidden="true"><rect class="tile" x="0.75" y="0.75" width="62.5" height="62.5" rx="14"/><path class="ink" d="M13.75 4.55 h2 v2 h-2 Z M16.05 6.85 h2 v2 h-2 Z M9.15 9.15 h2 v2 h-2 Z M11.45 9.15 h2 v2 h-2 Z M13.75 9.15 h2 v2 h-2 Z M18.35 9.15 h2 v2 h-2 Z M11.45 11.45 h2 v2 h-2 Z M13.75 11.45 h2 v2 h-2 Z M16.05 11.45 h2 v2 h-2 Z M20.65 11.45 h2 v2 h-2 Z M9.15 13.75 h2 v2 h-2 Z M11.45 13.75 h2 v2 h-2 Z M13.75 13.75 h2 v2 h-2 Z M16.05 13.75 h2 v2 h-2 Z M18.35 13.75 h2 v2 h-2 Z M22.95 13.75 h2 v2 h-2 Z M11.45 16.05 h2 v2 h-2 Z M13.75 16.05 h2 v2 h-2 Z M16.05 16.05 h2 v2 h-2 Z M18.35 16.05 h2 v2 h-2 Z M20.65 16.05 h2 v2 h-2 Z M25.25 16.05 h2 v2 h-2 Z M9.15 18.35 h2 v2 h-2 Z M13.75 18.35 h2 v2 h-2 Z M16.05 18.35 h2 v2 h-2 Z M18.35 18.35 h2 v2 h-2 Z M20.65 18.35 h2 v2 h-2 Z M22.95 18.35 h2 v2 h-2 Z M27.55 18.35 h2 v2 h-2 Z M16.05 20.65 h2 v2 h-2 Z M20.65 20.65 h2 v2 h-2 Z M22.95 20.65 h2 v2 h-2 Z M25.25 20.65 h2 v2 h-2 Z M29.85 20.65 h2 v2 h-2 Z M13.75 22.95 h2 v2 h-2 Z M18.35 22.95 h2 v2 h-2 Z M20.65 22.95 h2 v2 h-2 Z M22.95 22.95 h2 v2 h-2 Z M25.25 22.95 h2 v2 h-2 Z M27.55 22.95 h2 v2 h-2 Z M20.65 25.25 h2 v2 h-2 Z M22.95 25.25 h2 v2 h-2 Z M25.25 25.25 h2 v2 h-2 Z M27.55 25.25 h2 v2 h-2 Z M29.85 25.25 h2 v2 h-2 Z M18.35 27.55 h2 v2 h-2 Z M22.95 27.55 h2 v2 h-2 Z M25.25 27.55 h2 v2 h-2 Z M27.55 27.55 h2 v2 h-2 Z M29.85 27.55 h2 v2 h-2 Z M25.25 29.85 h2 v2 h-2 Z M29.85 29.85 h2 v2 h-2 Z M22.95 32.15 h2 v2 h-2 Z M27.55 32.15 h2 v2 h-2 Z M29.85 32.15 h2 v2 h-2 Z M32.15 32.15 h2 v2 h-2 Z M34.45 32.15 h2 v2 h-2 Z M25.25 34.45 h2 v2 h-2 Z M29.85 34.45 h2 v2 h-2 Z M32.15 34.45 h2 v2 h-2 Z M34.45 34.45 h2 v2 h-2 Z M27.55 36.75 h2 v2 h-2 Z M29.85 36.75 h2 v2 h-2 Z M32.15 36.75 h2 v2 h-2 Z M36.75 36.75 h2 v2 h-2 Z M29.85 39.05 h2 v2 h-2 Z M32.15 39.05 h2 v2 h-2 Z M34.45 39.05 h2 v2 h-2 Z M22.95 41.35 h2 v2 h-2 Z M27.55 41.35 h2 v2 h-2 Z M29.85 41.35 h2 v2 h-2 Z M32.15 41.35 h2 v2 h-2 Z M34.45 41.35 h2 v2 h-2 Z M36.75 41.35 h2 v2 h-2 Z M25.25 43.65 h2 v2 h-2 Z M29.85 43.65 h2 v2 h-2 Z M32.15 43.65 h2 v2 h-2 Z M34.45 43.65 h2 v2 h-2 Z M27.55 45.95 h2 v2 h-2 Z M29.85 45.95 h2 v2 h-2 Z M32.15 45.95 h2 v2 h-2 Z M36.75 45.95 h2 v2 h-2 Z M29.85 48.25 h2 v2 h-2 Z M32.15 48.25 h2 v2 h-2 Z M34.45 48.25 h2 v2 h-2 Z M22.95 50.55 h2 v2 h-2 Z M27.55 50.55 h2 v2 h-2 Z M29.85 50.55 h2 v2 h-2 Z M32.15 50.55 h2 v2 h-2 Z M34.45 50.55 h2 v2 h-2 Z M36.75 50.55 h2 v2 h-2 Z M25.25 52.85 h2 v2 h-2 Z M29.85 52.85 h2 v2 h-2 Z M32.15 52.85 h2 v2 h-2 Z M34.45 52.85 h2 v2 h-2 Z M27.55 55.15 h2 v2 h-2 Z M29.85 55.15 h2 v2 h-2 Z M32.15 55.15 h2 v2 h-2 Z M36.75 55.15 h2 v2 h-2 Z M29.85 57.45 h2 v2 h-2 Z"/><path class="accent" d="M50.55 4.55 h2 v2 h-2 Z M48.25 6.85 h2 v2 h-2 Z M45.95 9.15 h2 v2 h-2 Z M48.25 9.15 h2 v2 h-2 Z M50.55 9.15 h2 v2 h-2 Z M55.15 9.15 h2 v2 h-2 Z M43.65 11.45 h2 v2 h-2 Z M48.25 11.45 h2 v2 h-2 Z M52.85 11.45 h2 v2 h-2 Z M36.75 13.75 h2 v2 h-2 Z M41.35 13.75 h2 v2 h-2 Z M43.65 13.75 h2 v2 h-2 Z M45.95 13.75 h2 v2 h-2 Z M48.25 13.75 h2 v2 h-2 Z M50.55 13.75 h2 v2 h-2 Z M52.85 13.75 h2 v2 h-2 Z M55.15 13.75 h2 v2 h-2 Z M39.05 16.05 h2 v2 h-2 Z M41.35 16.05 h2 v2 h-2 Z M43.65 16.05 h2 v2 h-2 Z M45.95 16.05 h2 v2 h-2 Z M48.25 16.05 h2 v2 h-2 Z M52.85 16.05 h2 v2 h-2 Z M36.75 18.35 h2 v2 h-2 Z M39.05 18.35 h2 v2 h-2 Z M41.35 18.35 h2 v2 h-2 Z M43.65 18.35 h2 v2 h-2 Z M45.95 18.35 h2 v2 h-2 Z M48.25 18.35 h2 v2 h-2 Z M50.55 18.35 h2 v2 h-2 Z M34.45 20.65 h2 v2 h-2 Z M39.05 20.65 h2 v2 h-2 Z M41.35 20.65 h2 v2 h-2 Z M43.65 20.65 h2 v2 h-2 Z M48.25 20.65 h2 v2 h-2 Z M32.15 22.95 h2 v2 h-2 Z M34.45 22.95 h2 v2 h-2 Z M36.75 22.95 h2 v2 h-2 Z M39.05 22.95 h2 v2 h-2 Z M41.35 22.95 h2 v2 h-2 Z M43.65 22.95 h2 v2 h-2 Z M45.95 22.95 h2 v2 h-2 Z M32.15 25.25 h2 v2 h-2 Z M34.45 25.25 h2 v2 h-2 Z M36.75 25.25 h2 v2 h-2 Z M39.05 25.25 h2 v2 h-2 Z M43.65 25.25 h2 v2 h-2 Z M32.15 27.55 h2 v2 h-2 Z M34.45 27.55 h2 v2 h-2 Z M36.75 27.55 h2 v2 h-2 Z M39.05 27.55 h2 v2 h-2 Z M41.35 27.55 h2 v2 h-2 Z M32.15 29.85 h2 v2 h-2 Z M34.45 29.85 h2 v2 h-2 Z M39.05 29.85 h2 v2 h-2 Z M36.75 32.15 h2 v2 h-2 Z"/></svg>
-<span>wye</span>
+<h1>Wye</h1>
+<p>LLM gateway without bloat.</p>
+<img src="../assets/wye.avif" alt="">
 </body>
 </html>

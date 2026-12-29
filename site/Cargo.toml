@@ -16,7 +16,6 @@ description = "Builds the Wye website from the repository's own files"
 
 [dependencies]
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
-serde_json = { version = "1.0", default-features = false, features = ["std"] }
 
 [lints.rust]
 unsafe_code = "forbid"

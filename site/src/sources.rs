@@ -5,7 +5,16 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use super::{DOCUMENTS, Sources};
+/// The documents directives may read, relative to the repository root.
+const DOCUMENTS: [&str; 3] = ["README.md", "docs/guide.md", "docs/operations.md"];
+
+pub struct Sources {
+    pub commit: String,
+    pub repo_url: String,
+    pub homepage: String,
+    pub stylesheet: String,
+    pub documents: HashMap<&'static str, String>,
+}
 
 impl Sources {
     /// Reads every source a directive may use from the repository at `repo`.
@@ -14,20 +23,14 @@ impl Sources {
             let path = repo.join(relative);
             fs::read_to_string(&path).map_err(|e| crate::io_error(&path, e))
         };
-        let crate_manifest = read("crates/wye/Cargo.toml")?;
-        let workspace_manifest = read("Cargo.toml")?;
         let mut documents = HashMap::new();
         for name in DOCUMENTS {
             // Windows line ends would hide paragraph and section breaks.
             documents.insert(name, read(name)?.replace("\r\n", "\n"));
         }
         Ok(Self {
-            version: manifest_field(&crate_manifest, "version")
-                .ok_or("crates/wye/Cargo.toml: no version")?,
             commit: commit(repo)?,
-            license: manifest_field(&workspace_manifest, "license")
-                .ok_or("Cargo.toml: no license")?,
-            repo_url: manifest_field(&workspace_manifest, "repository")
+            repo_url: manifest_field(&read("Cargo.toml")?, "repository")
                 .ok_or("Cargo.toml: no repository")?,
             // The site's own manifest, read when the generator is built.
             homepage: env!("CARGO_PKG_HOMEPAGE").to_owned(),
@@ -35,12 +38,25 @@ impl Sources {
             documents,
         })
     }
+
+    /// Where the repository's files are at the page's commit.
+    pub fn files_url(&self) -> String {
+        format!("{}/blob/{}", self.repo_url, self.commit)
+    }
+
+    pub fn document(&self, file: &str) -> Result<&str, String> {
+        self.documents.get(file).map(String::as_str).ok_or_else(|| {
+            format!(
+                "{file} is not a site source (one of {})",
+                DOCUMENTS.join(", ")
+            )
+        })
+    }
 }
 
 /// The stylesheet as a browser needs it: no comments, and no whitespace
-/// beyond one space where CSS needs one. Its strings (font names, attribute
-/// selectors, list-style and content text) hold none of the punctuation
-/// trimmed here.
+/// beyond one space where CSS needs one. Its strings hold none of the
+/// punctuation trimmed here.
 fn minify_css(css: &str) -> String {
     let mut text = String::with_capacity(css.len());
     let mut rest = css;

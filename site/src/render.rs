@@ -1,274 +1,103 @@
 //! Page rendering: each `{{name ARG|ARG}}` in a page becomes text drawn from
-//! the repository (`render/sources.rs` reads it; `render/directive.rs` lists
-//! the directives). One that cannot be filled fails the build, and the error
-//! names the directive as written.
+//! the repository (`sources.rs` reads it). One that cannot be filled fails
+//! the build, and the error names the directive as written.
+//!
+//! - `{{repo}}`: the repository's address.
+//! - `{{files}}`: where its files are on GitHub, at the page's commit.
+//! - `{{homepage}}`: the site's own address, `homepage` in site/Cargo.toml, so
+//!   a move changes one line.
+//! - `{{stylesheet}}`: site/pages/site.css minified, for a `<style>` element,
+//!   so the page draws without waiting for a second file.
+//! - `{{opening FILE|PART}}`: how FILE opens: its bold `tagline`, or the
+//!   paragraph after it, rendered (`lede`) or as plain `text`.
+//! - `{{fence FILE|START}}`: the code of the first fenced block whose first
+//!   line starts with START. `{{fence FILE|START|END}}` leaves out the first
+//!   line that starts with END and all after it.
+//! - `{{table FILE|HEADING|FIRST}}`: the table under `## HEADING` whose first
+//!   column is headed FIRST.
+//! - `{{check FILE|PHRASE}}`: nothing on the page, but the build fails unless
+//!   FILE says PHRASE. The page's own sentences restate what the documents
+//!   say; a check beside one has it read again when its source changes.
 
-use std::collections::{BTreeSet, HashMap};
-
-use crate::{chart, highlight, markdown};
-
-mod directive;
-mod sources;
-
-use directive::{Directive, Heading, Part};
-
-/// The documents directives may read, relative to the repository root.
-const DOCUMENTS: [&str; 3] = ["README.md", "docs/operations.md", "docs/benchmarks.md"];
-
-/// Everything a page may draw from the repository, read once per build.
-pub struct Sources {
-    version: String,
-    commit: String,
-    license: String,
-    repo_url: String,
-    homepage: String,
-    stylesheet: String,
-    documents: HashMap<&'static str, String>,
-}
-
-/// What expanding one page carries from directive to directive.
-struct Page {
-    /// The list items rendered so far.
-    placed: BTreeSet<String>,
-    anchors: markdown::Anchors,
-}
+use crate::markdown;
+use crate::sources::Sources;
 
 impl Sources {
-    fn expand(&self, directive: &str, page: &mut Page) -> Result<String, String> {
-        match Directive::parse(directive)? {
-            Directive::Version => Ok(markdown::escape(&self.version)),
-            Directive::Release => Ok(if self.version.contains('-') {
-                "prerelease"
-            } else {
-                "stable"
-            }
-            .to_owned()),
-            Directive::Commit => Ok(markdown::escape(&self.commit)),
-            Directive::License => Ok(markdown::escape(&self.license)),
-            Directive::Repo => Ok(markdown::escape(&self.repo_url)),
-            Directive::Homepage => Ok(markdown::escape(&self.homepage)),
-            Directive::Stylesheet => Ok(self.stylesheet.clone()),
-            Directive::Fence { file, prefix, mark } => {
-                let (lang, code) = self.fence(file, prefix)?;
-                let mut html = highlight::highlight(lang, &code);
-                // A third argument marks that word in the block's text (the
-                // accent), never inside the highlighting's own tags; every
-                // occurrence in the source must be marked.
-                if let Some(mark) = mark {
-                    let (marked, count) = highlight::mark(&html, &markdown::escape(mark));
-                    let wanted = code.matches(mark).count();
-                    if count == 0 || count != wanted {
-                        return Err(format!(
-                            "{file}: {mark:?} occurs {wanted} times in the block starting with \
-                             {prefix:?}, and {count} can be marked"
-                        ));
-                    }
-                    html = marked;
+    fn expand(&self, directive: &str) -> Result<String, String> {
+        let (name, args) = directive.split_once(' ').unwrap_or((directive, ""));
+        let args: Vec<&str> = match args.trim() {
+            "" => Vec::new(),
+            args => args.split('|').map(str::trim).collect(),
+        };
+        match (name, args.as_slice()) {
+            ("repo", []) => Ok(markdown::escape(&self.repo_url)),
+            ("files", []) => Ok(markdown::escape(&self.files_url())),
+            ("homepage", []) => Ok(markdown::escape(&self.homepage)),
+            ("stylesheet", []) => Ok(self.stylesheet.clone()),
+            ("opening", [file, part]) => {
+                let (tagline, lede) = markdown::opening(self.document(file)?)
+                    .ok_or_else(|| format!("{file}: no bold tagline with a paragraph after it"))?;
+                match *part {
+                    "tagline" => Ok(markdown::escape(tagline)),
+                    "lede" => Ok(markdown::to_html(lede, &self.files_url(), file)),
+                    "text" => Ok(markdown::escape(&markdown::plain(lede))),
+                    _ => Err("the part is not tagline, lede, or text".to_owned()),
                 }
-                // Commands and config get a copy button (assets/site.js); a
-                // shell block is copied without its comments.
-                let copy = match lang {
-                    "bash" | "sh" => " data-copy=\"shell\"",
-                    "toml" => " data-copy=\"text\"",
-                    _ => "",
+            }
+            ("fence", [file, start, end @ ..]) if end.len() < 2 => {
+                let code = markdown::fence(self.document(file)?, start)
+                    .ok_or_else(|| format!("{file}: no fenced block starts with {start:?}"))?;
+                let Some(end) = end.first() else {
+                    return Ok(markdown::escape(&code));
                 };
-                Ok(format!(
-                    // Focusable, so a keyboard can scroll a block wider
-                    // than the page.
-                    "<pre class=\"code\" data-lang=\"{}\"{copy} tabindex=\"0\"><code>{html}</code></pre>",
-                    markdown::escape(lang)
+                let (kept, _) = code
+                    .split_once(&format!("\n{end}"))
+                    .ok_or_else(|| format!("{file}: no line of that block starts with {end:?}"))?;
+                Ok(markdown::escape(kept.trim_end()))
+            }
+            ("table", [file, heading, first]) => {
+                let section = markdown::section(self.document(file)?, heading)
+                    .ok_or_else(|| format!("{file}: no section \"## {heading}\""))?;
+                markdown::table(section, first, |name| {
+                    markdown::to_html(name, &self.files_url(), file)
+                })
+                .ok_or_else(|| {
+                    format!("{file}: no table under \"## {heading}\" has a first column {first:?}")
+                })
+            }
+            ("check", [file, phrase]) => {
+                if self.document(file)?.contains(phrase) {
+                    return Ok(String::new());
+                }
+                Err(format!(
+                    "{file} no longer says this: change the page to match it, then the check"
                 ))
             }
-            Directive::Field { file, prefix, key } => {
-                let (_, code) = self.fence(file, prefix)?;
-                let object: serde_json::Value = serde_json::from_str(&code).map_err(|e| {
-                    format!("{file}: the block starting with {prefix:?} is not JSON: {e}")
-                })?;
-                // A dotted path reaches inside: "failovers.0.reason".
-                let value = key
-                    .split('.')
-                    .try_fold(&object, |value, step| match step.parse::<usize>() {
-                        Ok(index) => value.get(index),
-                        Err(_) => value.get(step),
-                    })
-                    .ok_or_else(|| {
-                        format!("{file}: the block starting with {prefix:?} has no {key:?}")
-                    })?;
-                Ok(markdown::escape(&match value {
-                    serde_json::Value::String(text) => text.clone(),
-                    other => other.to_string(),
-                }))
-            }
-            Directive::Opening { file, part } => {
-                let (tagline, lede) = markdown::opening(self.document(file)?).ok_or_else(|| {
-                    format!(
-                        "{file}: no opening paragraph with a bold tagline before its first section"
-                    )
-                })?;
-                let lede = || lede.ok_or_else(|| format!("{file}: no paragraph after the tagline"));
-                match part {
-                    Part::Tagline => Ok(markdown::escape(tagline.trim_end_matches('.'))),
-                    Part::Lede => Ok(self.html(lede()?, file, &page.anchors)),
-                    Part::Text => Ok(markdown::escape(&markdown::plain(lede()?))),
-                }
-            }
-            Directive::Section(at) => Ok(self.html(self.section(at)?, at.file, &page.anchors)),
-            Directive::Item(at, prefix) => {
-                let items = self.items(at)?;
-                let item = items
-                    .iter()
-                    .find(|item| markdown::lead(item).is_some_and(|lead| lead.starts_with(prefix)))
-                    .ok_or_else(|| {
-                        format!(
-                            "{}: no item under \"## {}\" opens with {prefix:?}",
-                            at.file, at.heading
-                        )
-                    })?;
-                if !page.placed.insert(item_key(at, item)) {
-                    return Err(format!("{}: the item {prefix:?} is placed twice", at.file));
-                }
-                Ok(self.item_html(item, at.file, &page.anchors))
-            }
-            Directive::Rest(at) => {
-                let mut out = String::new();
-                for item in self.items(at)? {
-                    if page.placed.insert(item_key(at, &item)) {
-                        out.push_str(&self.item_html(&item, at.file, &page.anchors));
-                    }
-                }
-                Ok(out)
-            }
-            Directive::Paragraph(at, start) => {
-                let paragraph = markdown::paragraph(self.section(at)?, start).ok_or_else(|| {
-                    format!(
-                        "{}: no paragraph under \"## {}\" starts with {start:?}",
-                        at.file, at.heading
-                    )
-                })?;
-                Ok(self.html(paragraph, at.file, &page.anchors))
-            }
-            Directive::Numbers(at, first) => markdown::numbers(self.section(at)?, first)
-                .ok_or_else(|| {
-                    format!(
-                        "{}: no table under \"## {}\" has a first column {first:?}",
-                        at.file, at.heading
-                    )
-                }),
-            Directive::Relative(at, row) => chart::relative(self.section(at)?, row),
-            Directive::Ratios(at, column) => chart::ratios(self.section(at)?, column),
+            _ => Err("no such directive with these arguments".to_owned()),
         }
-    }
-
-    fn items(&self, at: Heading) -> Result<Vec<String>, String> {
-        Ok(markdown::list_items(self.section(at)?))
-    }
-
-    fn fence(&self, file: &str, prefix: &str) -> Result<(&str, String), String> {
-        markdown::fence(self.document(file)?, prefix)
-            .ok_or_else(|| format!("{file}: no fenced block starts with {prefix:?}"))
-    }
-
-    fn section(&self, at: Heading) -> Result<&str, String> {
-        markdown::section(self.document(at.file)?, at.heading)
-            .ok_or_else(|| format!("{}: no section \"## {}\"", at.file, at.heading))
-    }
-
-    fn item_html(&self, item: &str, file: &str, anchors: &markdown::Anchors) -> String {
-        format!(
-            "<div class=\"item\">{}</div>",
-            self.html(item, file, anchors)
-        )
-    }
-
-    /// Markdown from `file`, rendered, its links resolved for this page.
-    fn html(&self, text: &str, file: &str, anchors: &markdown::Anchors) -> String {
-        markdown::to_html(text, &self.files_url(), file, anchors)
-    }
-
-    /// Where the repository's files are at the page's commit.
-    pub fn files_url(&self) -> String {
-        format!("{}/blob/{}", self.repo_url, self.commit)
-    }
-
-    fn document(&self, file: &str) -> Result<&str, String> {
-        self.documents.get(file).map(String::as_str).ok_or_else(|| {
-            format!(
-                "{file} is not a site source (one of {})",
-                DOCUMENTS.join(", ")
-            )
-        })
     }
 }
 
 /// Expands every `{{directive}}` in a page.
 pub fn render(template: &str, sources: &Sources) -> Result<String, String> {
     let mut out = String::with_capacity(template.len() * 2);
-    let mut page = Page {
-        placed: BTreeSet::new(),
-        anchors: anchors(template),
-    };
     let mut rest = template;
     while let Some((before, open)) = rest.split_once("{{") {
         out.push_str(before);
         let (directive, after) = open.split_once("}}").ok_or("a {{ without its }}")?;
         let directive = directive.trim();
-        out.push_str(
-            &sources
-                .expand(directive, &mut page)
-                .map_err(|e| format!("{{{{{directive}}}}}: {e}"))?,
-        );
-        rest = after;
+        let text = sources
+            .expand(directive)
+            .map_err(|e| format!("{{{{{directive}}}}}: {e}"))?;
+        out.push_str(&text);
+        // A line that only checks leaves none behind.
+        rest = match after.strip_prefix('\n') {
+            Some(next) if text.is_empty() => next,
+            _ => after,
+        };
     }
     out.push_str(rest);
     Ok(out)
-}
-
-/// Headings the page renders in exactly one of its `<section id="…">`
-/// elements, by `FILE#slug`; a directive belongs to the last section opened
-/// before it. A heading spread over several sections, such as a list placed
-/// item by item, keeps its links on GitHub.
-fn anchors(template: &str) -> markdown::Anchors {
-    let mut found: HashMap<String, BTreeSet<Option<&str>>> = HashMap::new();
-    for (i, chunk) in template.split("<section").enumerate() {
-        let id = (i > 0)
-            .then(|| chunk.split_once('>'))
-            .flatten()
-            .and_then(|(tag, _)| tag.split_once(" id=\""))
-            .and_then(|(_, rest)| rest.split_once('"'))
-            .map(|(id, _)| id);
-        for opened in chunk.split("{{").skip(1) {
-            let Some((directive, _)) = opened.split_once("}}") else {
-                continue;
-            };
-            if let Some(at) = Directive::parse(directive.trim())
-                .ok()
-                .and_then(|directive| directive.heading())
-            {
-                let key = format!("{}#{}", at.file, markdown::slug(at.heading));
-                found.entry(key).or_default().insert(id);
-            }
-        }
-    }
-    found
-        .into_iter()
-        .filter_map(
-            |(key, ids)| match ids.into_iter().collect::<Vec<_>>().as_slice() {
-                [Some(id)] => Some((key, (*id).to_owned())),
-                _ => None,
-            },
-        )
-        .collect()
-}
-
-/// Names a list item by its document, section, and lead (the whole item if it
-/// has no lead).
-fn item_key(at: Heading, item: &str) -> String {
-    format!(
-        "{}|{}|{}",
-        at.file,
-        at.heading,
-        markdown::lead(item).unwrap_or(item)
-    )
 }
 
 #[cfg(test)]
@@ -277,9 +106,7 @@ mod tests {
 
     fn sources() -> Sources {
         Sources {
-            version: "0.1.0-rc.1".into(),
             commit: "81e7951".into(),
-            license: "MIT".into(),
             repo_url: "https://github.com/askrid/wye".into(),
             homepage: "https://askrid.github.io/wye/".into(),
             stylesheet: "nav > a { color: #ededed }".into(),
@@ -287,15 +114,9 @@ mod tests {
                 "README.md",
                 "# Wye\n\n**LLM gateway without bloat.**\n\n\
                  Small and [fast](#performance): one\n`binary`.\n\n\
-                 ```console\n$ wye report\n3 requests\n```\n\n\
-                 ```sh\nwye init  # once\n```\n\n\
-                 ```json\n{\n  \"cost_usd\": \"0.0181\",\n  \"input_tokens\": 12,\n  \"failovers\": [{ \"upstream\": \"a\", \"reason\": \"429\" }]\n}\n```\n\n\
-                 ## Status\n\nBuilt.\n\n\
-                 ## Performance\n\nNumbers.\n\n\
-                 | What Wye adds | Plain | TLS & h2 |\n|---|---|---|\n| Latency | 0.28 ms | |\n\n\
-                 Where others lead: one, on\n[two](docs/b.md).\n\n\
-                 ## What it does\n\n- **Shows usage.** Records.\n- **Gives access.** Tokens.\n\
-                 - **Runs.** Anywhere.\n"
+                 ```toml\n[server]\nurl = \"a\"\n\n[pricing]\nx = 1\n```\n\n\
+                 ## Performance\n\n\
+                 | Gateway | Plain | TLS & h2 |\n|---|---|---|\n| [Other](docs/b.md) 1.7 | 2.8× | |\n"
                     .to_owned(),
             )]
             .into_iter()
@@ -303,37 +124,36 @@ mod tests {
         }
     }
 
-    #[test]
-    fn expands_values() {
-        assert_eq!(render("v{{ version }}", &sources()).unwrap(), "v0.1.0-rc.1");
-        // The stylesheet goes in as written: escaping would break `>`.
-        assert_eq!(
-            render("<style>{{stylesheet}}</style>", &sources()).unwrap(),
-            "<style>nav > a { color: #ededed }</style>"
-        );
-        assert_eq!(
-            render("{{release}} at {{commit}}", &sources()).unwrap(),
-            "prerelease at 81e7951"
-        );
-        let mut stable = sources();
-        stable.version = "1.0.0".into();
-        assert_eq!(render("{{release}}", &stable).unwrap(), "stable");
+    fn page(template: &str) -> String {
+        render(template, &sources()).unwrap()
+    }
+
+    fn error(template: &str) -> String {
+        render(template, &sources()).unwrap_err()
     }
 
     #[test]
-    fn splits_the_opening_paragraph_at_its_tagline() {
-        let page = "{{opening README.md|tagline}}|{{opening README.md|text}}";
+    fn expands_values() {
+        assert_eq!(page("at {{ repo }}"), "at https://github.com/askrid/wye");
+        // The stylesheet goes in as written: escaping would break `>`.
         assert_eq!(
-            render(page, &sources()).unwrap(),
-            "LLM gateway without bloat|Small and fast: one binary."
-        );
-        assert!(
-            render("{{opening README.md|title}}", &sources())
-                .unwrap_err()
-                .contains("\"title\" is not tagline, text, or lede")
+            page("<style>{{stylesheet}}</style>"),
+            "<style>nav > a { color: #ededed }</style>"
         );
         assert_eq!(
-            render("{{opening README.md|lede}}", &sources()).unwrap(),
+            page("{{files}}/a.md"),
+            "https://github.com/askrid/wye/blob/81e7951/a.md"
+        );
+    }
+
+    #[test]
+    fn splits_the_opening_at_its_tagline() {
+        assert_eq!(
+            page("{{opening README.md|tagline}}|{{opening README.md|text}}"),
+            "LLM gateway without bloat.|Small and fast: one binary."
+        );
+        assert_eq!(
+            page("{{opening README.md|lede}}"),
             "<p>Small and \
              <a href=\"https://github.com/askrid/wye/blob/81e7951/README.md#performance\">fast</a>: one\n\
              <code>binary</code>.</p>\n"
@@ -341,190 +161,53 @@ mod tests {
     }
 
     #[test]
-    fn marks_a_word_in_a_block() {
-        let html = render("{{fence README.md|{|0.0181}}", &sources()).unwrap();
-        assert!(html.contains("<span class=\"accent\">0.0181</span>"));
-        // The highlighting's own markup and entities are never marked.
-        let k = render("{{fence README.md|{|k}}", &sources()).unwrap();
-        assert!(
-            k.contains("<span class=\"k\">") && !k.contains("class=\"<span"),
-            "{k}"
+    fn prints_a_block_of_code_whole_or_in_part() {
+        assert_eq!(
+            page("{{fence README.md|[server]}}"),
+            "[server]\nurl = &quot;a&quot;\n\n[pricing]\nx = 1"
         );
-        assert!(render("{{fence README.md|{|quot}}", &sources()).is_err());
-        assert!(
-            render("{{fence README.md|{|0.0182}}", &sources())
-                .unwrap_err()
-                .contains("occurs 0 times")
+        assert_eq!(
+            page("{{fence README.md|[server]|[pricing]}}"),
+            "[server]\nurl = &quot;a&quot;"
         );
     }
 
     #[test]
-    fn reads_a_field_of_a_json_block() {
+    fn prints_a_table() {
         assert_eq!(
-            render(
-                "{{field README.md|{|input_tokens}} in, ${{field README.md|{|cost_usd}}",
-                &sources()
-            )
-            .unwrap(),
-            "12 in, $0.0181"
-        );
-        assert_eq!(
-            render("{{field README.md|{|failovers.0.reason}}", &sources()).unwrap(),
-            "429"
-        );
-        assert!(
-            render("{{field README.md|{|model}}", &sources())
-                .unwrap_err()
-                .contains("has no \"model\"")
-        );
-        assert!(
-            render("{{field README.md|$ wye|model}}", &sources())
-                .unwrap_err()
-                .contains("is not JSON")
+            page("{{table README.md|Performance|Gateway}}"),
+            "<table><thead><tr><th scope=\"col\">Gateway</th><th scope=\"col\">Plain</th>\
+             <th scope=\"col\">TLS &amp; h2</th></tr></thead><tbody><tr><th scope=\"row\">\
+             <a href=\"https://github.com/askrid/wye/blob/81e7951/docs/b.md\">Other</a> 1.7</th>\
+             <td>2.8×</td><td></td></tr></tbody></table>"
         );
     }
 
     #[test]
-    fn renders_a_paragraph_by_how_it_starts() {
+    fn a_check_prints_nothing_and_fails_when_the_phrase_is_gone() {
+        assert_eq!(page("a\n{{check README.md|Small and}}\nb"), "a\nb");
         assert_eq!(
-            render(
-                "{{paragraph README.md|Performance|Where others lead}}",
-                &sources()
-            )
-            .unwrap(),
-            "<p>Where others lead: one, on\n\
-             <a href=\"https://github.com/askrid/wye/blob/81e7951/docs/b.md\">two</a>.</p>\n"
-        );
-        assert!(
-            render("{{paragraph README.md|Performance|Nobody}}", &sources())
-                .unwrap_err()
-                .contains("starts with \"Nobody\"")
-        );
-    }
-
-    #[test]
-    fn keeps_links_to_headings_the_page_renders_whole() {
-        let page = "<section class=\"hero\">{{opening README.md|lede}}</section>\
-                    <section class=\"part\" id=\"compare\">{{section README.md|How it compares}}</section>\
-                    <section id=\"one\">{{item README.md|What it does|Shows}}</section>\
-                    <section id=\"two\">{{ item README.md|What it does|Gives }}</section>";
-        let anchors = anchors(page);
-        assert_eq!(
-            anchors.get("README.md#how-it-compares").map(String::as_str),
-            Some("compare")
-        );
-        assert_eq!(anchors.get("README.md#what-it-does"), None);
-        assert_eq!(anchors.len(), 1);
-    }
-
-    #[test]
-    fn renders_a_table_of_figures() {
-        assert_eq!(
-            render(
-                "{{numbers README.md|Performance|What Wye adds}}",
-                &sources()
-            )
-            .unwrap(),
-            "<div class=\"table-scroll\"><table class=\"numbers\"><thead><tr>\
-             <th scope=\"col\">What Wye adds</th><th scope=\"col\" class=\"n\">Plain</th>\
-             <th scope=\"col\" class=\"n\">TLS &amp; h2</th></tr></thead><tbody><tr>\
-             <th scope=\"row\">Latency</th><td class=\"n\" data-path=\"Plain\">0.28 ms</td>\
-             <td class=\"n na\"><span aria-hidden=\"true\">–</span>\
-             <span class=\"visually-hidden\">not measured</span></td></tr></tbody></table></div>"
-        );
-    }
-
-    #[test]
-    fn expands_fences_and_sections() {
-        let page = render(
-            "{{fence README.md|$ wye report}}{{section README.md|Status}}",
-            &sources(),
-        )
-        .unwrap();
-        assert!(page.starts_with("<pre class=\"code\" data-lang=\"console\" tabindex=\"0\"><code><span class=\"prompt\">$</span> wye report\n3 requests</code></pre>"));
-        assert!(page.ends_with("<p>Built.</p>\n"));
-        // Commands get a copy button, copied without their comments.
-        let shell = render("{{fence README.md|wye init}}", &sources()).unwrap();
-        assert!(
-            shell.starts_with("<pre class=\"code\" data-lang=\"sh\" data-copy=\"shell\""),
-            "{shell}"
-        );
-    }
-
-    #[test]
-    fn places_list_items_and_the_rest() {
-        let s = sources();
-        let page = render(
-            "{{item README.md|What it does|Gives}}|{{rest README.md|What it does}}",
-            &s,
-        )
-        .unwrap();
-        assert_eq!(
-            page,
-            "<div class=\"item\"><p><strong>Gives access.</strong> Tokens.</p>\n</div>|\
-             <div class=\"item\"><p><strong>Shows usage.</strong> Records.</p>\n</div>\
-             <div class=\"item\"><p><strong>Runs.</strong> Anywhere.</p>\n</div>"
-        );
-        // Everything placed: the rest adds nothing.
-        let all = "{{item README.md|What it does|Shows}}{{item README.md|What it does|Gives}}\
-                   {{item README.md|What it does|Runs}}{{rest README.md|What it does}}";
-        assert_eq!(
-            render(all, &s)
-                .unwrap()
-                .matches("<div class=\"item\">")
-                .count(),
-            3
-        );
-        let twice = "{{item README.md|What it does|Runs}}{{item README.md|What it does|Runs}}";
-        assert!(render(twice, &s).unwrap_err().contains("placed twice"));
-        assert!(
-            render("{{item README.md|What it does|Nothing}}", &s)
-                .unwrap_err()
-                .contains("opens with")
+            error("{{ check README.md|Large and }}"),
+            "{{check README.md|Large and}}: README.md no longer says this: \
+             change the page to match it, then the check"
         );
     }
 
     #[test]
     fn refuses_what_it_cannot_fill() {
-        let s = sources();
-        assert!(
-            render("{{numbers README.md|Performance|Speed}}", &s)
-                .unwrap_err()
-                .contains("has a first column \"Speed\"")
-        );
-        assert!(
-            render("{{fence README.md|nothing}}", &s)
-                .unwrap_err()
-                .contains("no fenced block starts with \"nothing\"")
-        );
-        assert!(
-            render("{{section docs/guide.md|Status}}", &s)
-                .unwrap_err()
-                .contains("not a site source")
-        );
-        assert!(
-            render("{{item README.md|What it does}}", &s)
-                .unwrap_err()
-                .contains("item does not take 2 arguments")
-        );
-        assert!(
-            render("{{nonsense}}", &s)
-                .unwrap_err()
-                .contains("unknown directive")
-        );
-        assert_eq!(render("{{version", &s).unwrap_err(), "a {{ without its }}");
-    }
-
-    #[test]
-    fn errors_name_their_directive() {
-        let s = sources();
-        assert_eq!(
-            render("x {{ opening README.md|title }}", &s).unwrap_err(),
-            "{{opening README.md|title}}: \"title\" is not tagline, text, or lede"
-        );
-        assert_eq!(
-            render("{{ratios README.md|Status|Speed}}", &s).unwrap_err(),
-            "{{ratios README.md|Status|Speed}}: no table with a column \"Speed\""
-        );
+        for (template, reason) in [
+            ("{{opening README.md|title}}", "not tagline, lede, or text"),
+            ("{{fence README.md|no}}", "no fenced block starts with"),
+            ("{{fence README.md|[server]|[no]}}", "no line of that block"),
+            ("{{table README.md|No|Gateway}}", "no section \"## No\""),
+            ("{{table README.md|Performance|No}}", "has a first column"),
+            ("{{check docs/no.md|x}}", "not a site source"),
+            ("{{table README.md|Performance}}", "no such directive"),
+            ("{{nonsense}}", "no such directive"),
+            ("{{repo", "a {{ without its }}"),
+        ] {
+            let error = error(template);
+            assert!(error.contains(reason), "{template}: {error}");
+        }
     }
 }

@@ -1,17 +1,15 @@
 //! Builds the Wye website into `site/out/`.
 //!
 //! Each page in `site/pages/` is HTML with directives in double braces that
-//! pull content from the repository, so the site never keeps a second copy
-//! of a number, a version, or a block of real output (`render/directive.rs`
-//! lists the directives). The build fails on an unknown directive or a missing
-//! source, then checks the output (`check.rs`): everything it loads is
-//! local, and every link resolves.
+//! pull content from the repository, or hold the page's own words to it
+//! (`render.rs` lists them). The build fails on an unknown directive or a
+//! missing source, then checks the output (`check.rs`): everything it loads
+//! is local, and every link resolves.
 
-mod chart;
 mod check;
-mod highlight;
 mod markdown;
 mod render;
+mod sources;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -33,7 +31,7 @@ fn main() -> ExitCode {
 fn build() -> Result<usize, String> {
     let site = Path::new(env!("CARGO_MANIFEST_DIR"));
     let repo = site.parent().ok_or("site/ has no parent directory")?;
-    let sources = render::Sources::load(repo)?;
+    let sources = sources::Sources::load(repo)?;
 
     let out = site.join("out");
     if out.exists() {
@@ -87,8 +85,8 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
 
 /// A script as the browser needs it: no comment lines, indentation, or
 /// blank lines. The source keeps its comments on lines of their own, and
-/// its only multi-line template literals are shader source, where
-/// indentation means nothing, so lines are safe to cut this way.
+/// its only template literals over several lines are shaders, which need
+/// none of these either, so lines are safe to cut this way.
 fn compact_script(script: &str) -> String {
     script
         .lines()
@@ -134,6 +132,21 @@ mod tests {
                 "const s = `\n    void main() {\n      // glsl\n      x = 1; // keep\n    }`;\n"
             ),
             "const s = `\nvoid main() {\nx = 1; // keep\n}`;"
+        );
+    }
+
+    /// The share image is a picture of share/card.html, so the tagline on it
+    /// is typed there: when README's changes, both are due again.
+    #[test]
+    fn the_share_card_says_the_tagline() {
+        let site = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let read = |path: &str| fs::read_to_string(site.join(path)).unwrap();
+        let card = read("share/card.html");
+        let (_, rest) = card.split_once("<p>").unwrap();
+        let (tagline, _) = rest.split_once("</p>").unwrap();
+        assert!(
+            read("../README.md").contains(&format!("**{tagline}**")),
+            "{tagline}"
         );
     }
 

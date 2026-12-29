@@ -7,8 +7,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-/// Files by their path under `out/`, with the text of pages, stylesheets,
-/// and scripts.
+/// Files by their path under `out/`, with the text of pages and scripts.
 type Files = BTreeMap<String, Option<String>>;
 
 /// The repository the pages link into: where its files are on GitHub at the
@@ -47,10 +46,7 @@ fn collect(dir: &Path, prefix: &str, files: &mut Files) -> Result<(), String> {
         if path.is_dir() {
             collect(&path, &relative, files)?;
         } else {
-            let text = if [".html", ".css", ".js"]
-                .iter()
-                .any(|kind| relative.ends_with(kind))
-            {
+            let text = if [".html", ".js"].iter().any(|kind| relative.ends_with(kind)) {
                 Some(fs::read_to_string(&path).map_err(|e| crate::io_error(&path, e))?)
             } else {
                 None
@@ -68,12 +64,6 @@ fn problems(files: &Files, repo: &Repo) -> Vec<String> {
     }
     for (path, text) in files {
         let Some(text) = text else { continue };
-        if path.ends_with(".css") {
-            for target in css_urls(text) {
-                check_resource(files, path, target, &mut found);
-            }
-            continue;
-        }
         if path.ends_with(".js") {
             // A script's URLs resolve against the page that runs it, and
             // every page is at the site's root.
@@ -89,6 +79,17 @@ fn problems(files: &Files, repo: &Repo) -> Vec<String> {
         }
         if text.contains("{{") {
             found.push(format!("{path}: an unexpanded directive"));
+        }
+        // A base moves every relative URL, so it can only be the site's own
+        // address, which the front page's canonical link names.
+        let home = files
+            .get("index.html")
+            .and_then(Option::as_deref)
+            .and_then(canonical);
+        for base in bases(text) {
+            if Some(base) != home {
+                found.push(format!("{path}: its base {base} is not the site's address"));
+            }
         }
         // A share card's image is a full URL under the page's own address,
         // which no tag loads; it must still name a file of the site.
@@ -228,10 +229,12 @@ fn references(html: &str) -> Vec<(Reference, &str)> {
             .chars()
             .take_while(char::is_ascii_alphanumeric)
             .collect();
-        if name.is_empty() {
-            continue; // a closing tag, a comment, or the doctype
-        }
         let name = name.to_ascii_lowercase();
+        // A closing tag, a comment, or the doctype has no name here; a base
+        // loads nothing itself (bases).
+        if name.is_empty() || name == "base" {
+            continue;
+        }
         // A canonical link names the page's address; nothing loads it, so it
         // is checked as a link, which may point anywhere.
         let reference = if name == "a"
@@ -267,6 +270,14 @@ fn attribute_values<'a>(text: &'a str, name: &str) -> Vec<&'a str> {
                 .map(|(value, _)| value)
         })
         .collect()
+}
+
+/// What each `<base>` in a page resolves its relative URLs against.
+fn bases(html: &str) -> impl Iterator<Item = &str> {
+    html.split("<base ")
+        .skip(1)
+        .filter_map(|rest| rest.split_once("href=\"")?.1.split_once('"'))
+        .map(|(href, _)| href)
 }
 
 /// The address a page names as its own, its canonical link's `href`.
@@ -365,17 +376,11 @@ mod tests {
     #[test]
     fn a_self_contained_site_passes() {
         let files = site(
-            &[
-                (
-                    "index.html",
-                    "<link rel=\"canonical\" href=\"https://askrid.github.io/wye/\">\n<link rel=\"stylesheet\" href=\"assets/site.css\">\n<h2 id=\"costs\">Costs</h2>\n<a href=\"#costs\">x</a> <a href=\"./\">home</a> <a href=\"https://github.com/askrid/wye\">GitHub</a>",
-                ),
-                (
-                    "assets/site.css",
-                    "@font-face { src: url(\"fonts/o.woff2\") format(\"woff2\"); }",
-                ),
-            ],
-            &["assets/fonts/o.woff2"],
+            &[(
+                "index.html",
+                "<link rel=\"canonical\" href=\"https://askrid.github.io/wye/\">\n<link rel=\"icon\" href=\"assets/icon.svg\">\n<h2 id=\"costs\">Costs</h2>\n<a href=\"#costs\">x</a> <a href=\"./\">home</a> <a href=\"https://github.com/askrid/wye\">GitHub</a>",
+            )],
+            &["assets/icon.svg"],
         );
         assert_eq!(problems(&files), Vec::<String>::new());
     }
@@ -383,22 +388,15 @@ mod tests {
     #[test]
     fn outside_resources_broken_links_and_leftovers_fail() {
         let files = site(
-            &[
-                (
-                    "index.html",
-                    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2\">\n<img src=\"a.png\">\n<a href=\"#nowhere\">x</a> <a href=\"guide.html\">g</a> {{version}}",
-                ),
-                (
-                    "assets/site.css",
-                    "body { background: url(//cdn.example/x.png) }",
-                ),
-            ],
+            &[(
+                "index.html",
+                "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2\">\n<img src=\"a.png\">\n<a href=\"#nowhere\">x</a> <a href=\"guide.html\">g</a> {{version}}",
+            )],
             &[],
         );
         assert_eq!(
             problems(&files),
             [
-                "assets/site.css: loads //cdn.example/x.png from another origin",
                 "index.html: an unexpanded directive",
                 "index.html: loads https://fonts.googleapis.com/css2 from another origin",
                 "index.html: a.png is not in the site",
@@ -415,6 +413,23 @@ mod tests {
         assert_eq!(
             problems(&site(&[("index.html", page)], &["assets/fonts/o.woff2"])),
             ["index.html: loads //cdn.example/x.png from another origin"]
+        );
+    }
+
+    #[test]
+    fn a_base_is_the_sites_own_address() {
+        let front = "<link rel=\"canonical\" href=\"https://askrid.github.io/wye/\">";
+        let lost = |base: &str| format!("<base href=\"{base}\"><a href=\"./\">home</a>");
+        let check = |base: &str| {
+            problems(&site(
+                &[("index.html", front), ("404.html", lost(base).as_str())],
+                &[],
+            ))
+        };
+        assert_eq!(check("https://askrid.github.io/wye/"), Vec::<String>::new());
+        assert_eq!(
+            check("https://t.example/"),
+            ["404.html: its base https://t.example/ is not the site's address"]
         );
     }
 
