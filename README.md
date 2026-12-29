@@ -4,7 +4,7 @@
 
 **LLM gateway without bloat.**
 
-The gateways I tried were heavy: a database, a dashboard, a translation layer. I wanted one binary that passes the API through and logs what each request cost.
+I tried a few gateways and they were heavy, with a database and a dashboard and a translation layer I didn't need. I wanted one binary that passes the API through and logs what each request cost.
 
 So Wye does less. It sits between Claude Code, Codex, or your app and the model API, and adds about a third of a millisecond. Anthropic Messages, OpenAI Responses, and OpenAI Chat Completions go through as sent. One config file, no database, nothing else to run.
 
