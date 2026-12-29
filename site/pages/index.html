@@ -14,14 +14,14 @@
 <meta property="og:image" content="{{homepage}}assets/share.jpg">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
-<meta property="og:image:alt" content="Wye, LLM gateway without bloat, beside an old engraving of a double wye, a pipe that splits into three">
+<meta property="og:image:alt" content="Wye, LLM gateway without bloat, beside a tangle of engraved pipes">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="preload" href="assets/fonts/libre-franklin.woff2" as="font" type="font/woff2" crossorigin>
 <style>{{stylesheet}}</style>
 <link rel="icon" href="assets/icon-dither.svg" type="image/svg+xml">
 <link rel="icon" href="assets/icon-dither-32.png?v=2" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="assets/icon-dither-180.png?v=2">
-<script src="assets/turn.js" type="module"></script>
+<script src="assets/pipes.js" type="module"></script>
 </head>
 <body>
 <nav>
@@ -34,7 +34,7 @@
 <main>
 <h1>Wye <span>{{opening README.md|tagline}}</span></h1>
 
-<div class="wye"><img src="assets/wye.avif" width="1300" height="1520" alt="An old engraving of a double wye, a wide pipe that splits into three." fetchpriority="high" draggable="false"></div>
+<canvas role="img" aria-label="A tangle of pipes, drawn like an old engraving. Scrolling down clears it away until one double wye is left."></canvas>
 
 <div class="words">
 {{opening README.md|lede}}
@@ -123,7 +123,7 @@ By request class
 <p>November 12, 2026: <a href="{{repo}}/releases/tag/v0.1.0">0.1.0</a>, the first release.</p>
 
 <footer>
-<p>Wye is by <a href="https://github.com/askrid">askrid</a>, <a href="{{files}}/LICENSE">MIT license</a>. The engraving is from an <a href="https://archive.org/details/illustratedcatal00walw">1878 catalogue</a>.</p>
+<p>Wye is by <a href="https://github.com/askrid">askrid</a>, <a href="{{files}}/LICENSE">MIT license</a>. The pipes are drawn after the engravings in an <a href="https://archive.org/details/illustratedcatal00walw">1878 catalogue</a>.</p>
 </footer>
 </div>
 </main>

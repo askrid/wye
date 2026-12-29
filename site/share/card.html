@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- The share image, assets/share.jpg: a screenshot of this file at
-     1280x640 (see site/README.md). site/check.sh compares its tagline with
-     README's. -->
+     1280x640, once the pipes are in (see site/README.md). site/check.sh
+     compares its tagline with README's. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -15,12 +15,13 @@ body { position: relative; width: 1280px; height: 640px; margin: 0; overflow: hi
 h1, p { position: absolute; left: 76px; margin: 0; }
 h1 { top: 214px; font-size: 200px; font-weight: 800; line-height: 0.8; letter-spacing: -0.045em; text-indent: -0.03em; }
 p { top: 428px; font-size: 44px; line-height: 1.2; letter-spacing: -0.01em; }
-img { position: absolute; right: 64px; top: 38px; width: 482px; }
+canvas { position: fixed; top: 0; right: -80px; width: 700px; height: 640px; }
 </style>
 </head>
 <body>
 <h1>Wye</h1>
 <p>LLM gateway without bloat.</p>
-<img src="../assets/wye.avif" alt="">
+<canvas></canvas>
+<script src="../assets/pipes.js" type="module"></script>
 </body>
 </html>

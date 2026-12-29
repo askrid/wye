@@ -4,11 +4,10 @@ The Wye website is a landing page and a 404 page, built from the repository's ow
 
 - `pages/` holds the two pages and `site.css`, which the build writes into each of them, minified. They pull text from the repository with the directives that `src/render.rs` lists.
 - `assets/` is copied into `out/`, scripts without their comments (`src/main.rs`):
-  - `wye.avif` is the [engraving](#the-engraving) beside the words.
-  - `turn.js` draws it again with WebGL 2, as a solid. As the reader scrolls, the fitting turns once around. Below 62rem, where it stands above the words and scrolls away with them, it turns about a fifth of the way. A hand can turn it too. Without WebGL 2 or scripts it stays a picture, and with reduced motion the scroll leaves it alone.
+  - `pipes.js` draws [the pipes](#the-pipes).
   - `icon-dither.svg` is the mark, a Y in one-bit dither with one amber arm. Its PNG copies are Chromium screenshots of it, 32 px on transparency and 180 px on the tile's colour for iOS. The page links the 32 px one last, because browsers take the last icon link they can draw and Safari 26 and later did not show the SVG. Browsers keep an icon long after it changes, so a changed one needs a new address, which is what `?v=2` on the PNG links is.
   - `fonts/` has [Libre Franklin](https://github.com/googlefonts/Libre-Franklin), under the SIL Open Font License, [subset](#font).
-- `share/card.html` is the source of `assets/share.jpg`, the image a link preview shows. GitHub's own preview of the repository needs it uploaded by hand, in the repository's settings. To redraw it, serve `site/`, take a 1280 by 640 screenshot of `share/card.html` in any Chromium, and save it with `magick card.png -strip -sampling-factor 4:4:4 -quality 84 assets/share.jpg`.
+- `share/card.html` is the source of `assets/share.jpg`, the image a link preview shows. GitHub's own preview of the repository needs it uploaded by hand, in the repository's settings. To redraw it, serve `site/` and open `share/card.html` in any Chromium, in a window of 1280 by 640 at two pixels to the point. Once the pipes are in, after about three seconds, take a screenshot and save it with `magick card.png -resize 50% -strip -sampling-factor 4:4:4 -quality 84 assets/share.jpg`.
 - `src/` is the generator. It renders `pages/` into `out/`, copies `assets/`, and checks the result.
 - `check.sh` runs `cargo fmt --check`, clippy, the tests, the build, and the page budget.
 
@@ -29,13 +28,15 @@ Some sentences have no check: the 2 ms for a megabyte ([benchmarks.md](../docs/b
 
 The build also fails when a source is missing, when a local link, anchor, or fragment does not resolve, when a link into the repository names a file it does not have, or when a page or a script would load anything from another origin.
 
-## The engraving
+## The pipes
 
-It is Fig. 407, Double Y Branches, on page 102 of the [illustrated catalogue of the Walworth Manufacturing Company](https://archive.org/details/illustratedcatal00walw), printed in Boston in 1878, in the public domain, and scanned by the Internet Archive from Boston College Libraries' copy. Plumbers call the fitting a double wye.
+There is no picture file. `pipes.js` builds the pipes as solids and draws the engraver's lines on them in a WebGL 2 shader, and its comments say how. The wye in the middle and the mouths of the other pipes are modelled on Fig. 407, Double Y Branches, on page 102 of the [illustrated catalogue of the Walworth Manufacturing Company](https://archive.org/details/illustratedcatal00walw), printed in Boston in 1878. Plumbers call the fitting a double wye.
 
-`wye.avif` is the 650 by 760 pixels at (1333, 655) of the archive's scan (`illustratedcatal00walw_0106.jp2`), with the tone of the paper divided out and all but the figure cleared. It is enlarged twice, its greys are stretched to run from 12% to 84% of the scan's, and it is saved with `avifenc -y 400 -s 3 -q 50`. Lower quality blurs the finest lines of the upper branch.
+As the reader scrolls, the 21 pipes around the wye draw back, the nearest first, until it stands alone at the end of the page. Below 62rem, where the picture is above the words and scrolls away with them, it is alone once about a third of the picture has left the window. The lamp follows the mouse. With reduced motion the whole tangle stays and nothing moves. Without WebGL 2 or scripts, and on paper, there are only the words.
 
-The print shows one side of the fitting. `turn.js` has its three pipes as a solid, measured on the scan, and a point on the solid takes its ink from where the engraver drew that part of that pipe. Turned as it was printed, it is the print itself. The other sides are made up from the same lines, and the open mouths are drawn by the script. Its comments say how. Another picture needs `WIDTH` and `HEIGHT` changed and the pipes measured again.
+Each route is a string in `ROUTES`, one letter for each step. A script grew them at random through a grid, so that no two share a cell, and this set was picked by eye. Nothing checks a route that is changed by hand, and two pipes in one cell run through each other.
+
+A frame is drawn only while something moves. It takes about 13 ms on the built-in graphics of a 2019 MacBook Pro (Intel UHD 630) at 1744 by 2240 pixels, and a 60 Hz screen allows 16.7, so measure again after a change to the shader or the shapes.
 
 ## Font
 

@@ -1,4 +1,4 @@
-/* Black on white, beside an old engraving of a wye. */
+/* Black on white, beside a tangle of engraved pipes. */
 
 @font-face {
   font-family: "Libre Franklin";
@@ -25,7 +25,6 @@
   descent-override: 24.3%;
 }
 
-:root { --wye: min(100vw - 4.5rem, 24rem); }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body {
@@ -75,13 +74,8 @@ h1 span {
   text-indent: 0;
 }
 
-/* The wye. turn.js draws it over itself once it turns. */
-.wye { position: relative; width: var(--wye); height: calc(var(--wye) * 76 / 65); margin: 0 auto 2rem; }
-.wye img, .wye canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.wye canvas { visibility: hidden; }
-.turns { cursor: grab; touch-action: pan-y pinch-zoom; -webkit-user-select: none; user-select: none; }
-.turns:active { cursor: grabbing; }
-.drawn canvas { visibility: visible; }
+/* The pipes, drawn by pipes.js, from edge to edge of the page. */
+canvas { display: block; width: calc(100% + 2.5rem); height: min(92vw, 62vh); margin: 0 -1.25rem 1.6rem; }
 
 .table { overflow-x: auto; margin: 0 0 1.2em; }
 table { border-collapse: collapse; font-size: 0.8125rem; line-height: 1.3; }
@@ -102,21 +96,23 @@ footer { margin: 4rem 0; }
   nav, h1, .words { max-width: 40rem; margin-inline: auto; }
   code { white-space: nowrap; }
   h1 { font-size: 4.5rem; }
+  canvas { width: calc(100% + 5rem); margin-inline: -2.5rem; }
   table { font-size: 0.9375rem; }
   th, td { padding-right: 1.7em; }
   tbody th { white-space: nowrap; }
 }
 
-/* The wye stands beside the words. */
+/* The pipes stay beside the words. */
 @media (min-width: 62rem) {
-  :root { --wye: min(37vw, 64vh, 35rem); }
-  body { max-width: 84rem; margin: 0 auto; padding-right: calc(var(--wye) + 5rem); }
-  .wye { position: fixed; inset: 0 max(2.5rem, 50% - 39.5rem) 0 auto; margin: auto 0; }
+  :root { --words: min(40rem, 50%); --left: max(2.5rem, 50% - 41rem); }
+  body { padding: 0; }
+  nav, main { width: var(--words); margin-left: var(--left); }
+  canvas { position: fixed; inset: 0 0 auto auto; width: calc(100% - var(--left) - var(--words) - 2.5rem); height: 100%; margin: 0; }
 }
 @media (min-width: 75rem) {
   pre { font-size: 0.8125rem; }
 }
 
-@media print {
-  .wye canvas { display: none; }
+@media print, (scripting: none) {
+  canvas { display: none; }
 }

@@ -22,15 +22,15 @@ cargo run --locked --quiet
 # What a first visit downloads, compressed as a server sends it: the front
 # page with its stylesheet inline, and every file under out/assets but those
 # a visit never fetches (the share image, the home-screen icon, the font's
-# license), text gzipped, the font and images as they are. A new asset is
+# license), text gzipped, the font and icon as they are. A new asset is
 # counted until it is named here.
-budget=$((110 * 1024))
+budget=$((40 * 1024))
 gz() { gzip -9c "$1" | wc -c; }
 total=$(gz out/index.html)
 while IFS= read -r -d '' asset; do
   case $asset in
     out/assets/share.jpg | out/assets/*-180.png | *.txt) ;;
-    *.woff2 | *.png | *.avif) total=$(( total + $(wc -c <"$asset") )) ;;
+    *.woff2 | *.png) total=$(( total + $(wc -c <"$asset") )) ;;
     *) total=$(( total + $(gz "$asset") )) ;;
   esac
 done < <(find out/assets -type f -print0)
