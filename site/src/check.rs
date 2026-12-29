@@ -1,4 +1,4 @@
-//! Checks on the built site: everything a page or a script loads comes from
+//! Checks on the built site: everything a page or its script loads comes from
 //! the site itself (no request to another origin, so nothing tracks a
 //! reader), every local link and anchor resolves, every link into the
 //! repository names a file it has, and no directive is left unexpanded.
@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-/// Files by their path under `out/`, with the text of pages and scripts.
+/// Files by their path under `out/`, with the text of pages.
 type Files = BTreeMap<String, Option<String>>;
 
 /// The repository the pages link into: where its files are on GitHub at the
@@ -46,7 +46,7 @@ fn collect(dir: &Path, prefix: &str, files: &mut Files) -> Result<(), String> {
         if path.is_dir() {
             collect(&path, &relative, files)?;
         } else {
-            let text = if [".html", ".js"].iter().any(|kind| relative.ends_with(kind)) {
+            let text = if relative.ends_with(".html") {
                 Some(fs::read_to_string(&path).map_err(|e| crate::io_error(&path, e))?)
             } else {
                 None
@@ -63,19 +63,15 @@ fn problems(files: &Files, repo: &Repo) -> Vec<String> {
         found.push("no index.html".to_owned());
     }
     for (path, text) in files {
-        let Some(text) = text else { continue };
         if path.ends_with(".js") {
-            // A script's URLs resolve against the page that runs it, and
-            // every page is at the site's root.
-            for target in script_urls(text) {
-                match target {
-                    Some(target) => {
-                        check_resource_from(files, path, "index.html", target, &mut found)
-                    }
-                    None => found.push(format!("{path}: loads a URL the check cannot read")),
-                }
+            found.push(format!("{path}: only scripts inside a page are checked"));
+        }
+        let Some(text) = text else { continue };
+        for target in elements(text, "script").into_iter().flat_map(script_urls) {
+            match target {
+                Some(target) => check_resource(files, path, target, &mut found),
+                None => found.push(format!("{path}: loads a URL the check cannot read")),
             }
-            continue;
         }
         if text.contains("{{") {
             found.push(format!("{path}: an unexpanded directive"));
@@ -100,7 +96,7 @@ fn problems(files: &Files, repo: &Repo) -> Vec<String> {
                 }
             }
         }
-        for target in styles(text).flat_map(css_urls) {
+        for target in elements(text, "style").into_iter().flat_map(css_urls) {
             check_resource(files, path, target, &mut found);
         }
         for (reference, target) in references(text) {
@@ -115,17 +111,6 @@ fn problems(files: &Files, repo: &Repo) -> Vec<String> {
 
 /// A file the browser fetches on its own: it must be part of the site.
 fn check_resource(files: &Files, from: &str, target: &str, found: &mut Vec<String>) {
-    check_resource_from(files, from, from, target, found);
-}
-
-/// As `check_resource`, `target` resolved against the page `base`.
-fn check_resource_from(
-    files: &Files,
-    from: &str,
-    base: &str,
-    target: &str,
-    found: &mut Vec<String>,
-) {
     if target.starts_with("data:") {
         return;
     }
@@ -135,7 +120,7 @@ fn check_resource_from(
     }
     let (path, anchor) = target.split_once('#').unwrap_or((target, ""));
     let path = path.split('?').next().unwrap_or(path);
-    let Some(page) = resolve(base, path).filter(|page| files.contains_key(page)) else {
+    let Some(page) = resolve(from, path).filter(|page| files.contains_key(page)) else {
         found.push(format!("{from}: {target} is not in the site"));
         return;
     };
@@ -290,11 +275,13 @@ fn canonical(html: &str) -> Option<&str> {
         .copied()
 }
 
-/// The text of each `<style>` element in a page.
-fn styles(html: &str) -> impl Iterator<Item = &str> {
-    html.split("<style>")
+/// The text of each element `name` in a page, a `<style>` or a `<script>`.
+fn elements<'a>(html: &'a str, name: &str) -> Vec<&'a str> {
+    let close = format!("</{name}>");
+    html.split(&format!("<{name}"))
         .skip(1)
-        .filter_map(|rest| rest.split_once("</style>").map(|(css, _)| css))
+        .filter_map(|rest| Some(rest.split_once('>')?.1.split_once(&close)?.0))
+        .collect()
 }
 
 /// The first argument of each call a script makes that loads a URL: the
@@ -325,6 +312,9 @@ fn script_urls(script: &str) -> Vec<Option<&str>> {
                 .get(at + call.len()..)
                 .unwrap_or_default()
                 .trim_start();
+            if argument.starts_with("URL.createObjectURL(") {
+                continue; // text the page already has
+            }
             let literal = argument
                 .chars()
                 .next()
@@ -435,20 +425,19 @@ mod tests {
 
     #[test]
     fn a_scripts_loads_come_from_the_site_too() {
-        let mut files = site(
-            &[("index.html", "<script src=\"assets/site.js\"></script>")],
-            &["assets/strings.js"],
-        );
-        files.insert(
-            "assets/site.js".into(),
-            Some("new Worker(\"assets/strings.js\"); new Worker(\"assets/gone.js\"); fetch(\"https://t.example/p\"); fetch(url); prefetch(x)".into()),
-        );
+        let page = "<script type=\"text/plain\" id=\"w\">importScripts(\"assets/gone.js\")</script>\
+                    <script>new Worker(URL.createObjectURL(new Blob([w]))); fetch(\"assets/a.txt\");\
+                    fetch(\"https://t.example/p\"); fetch(url); prefetch(x)</script>";
         assert_eq!(
-            problems(&files),
+            problems(&site(
+                &[("index.html", page)],
+                &["assets/a.txt", "assets/b.js"]
+            )),
             [
-                "assets/site.js: assets/gone.js is not in the site",
-                "assets/site.js: loads https://t.example/p from another origin",
-                "assets/site.js: loads a URL the check cannot read",
+                "assets/b.js: only scripts inside a page are checked",
+                "index.html: assets/gone.js is not in the site",
+                "index.html: loads https://t.example/p from another origin",
+                "index.html: loads a URL the check cannot read",
             ]
         );
     }
@@ -480,7 +469,7 @@ mod tests {
                 "index.html: #gone names a missing id",
             ]
         );
-        assert_eq!(problems(&site(&[], &["assets/x.js"])), ["no index.html"]);
+        assert_eq!(problems(&site(&[], &["assets/x.png"])), ["no index.html"]);
     }
 
     #[test]

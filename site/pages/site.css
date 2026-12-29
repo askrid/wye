@@ -74,8 +74,9 @@ h1 span {
   text-indent: 0;
 }
 
-/* The pipes, drawn by pipes.js, from edge to edge of the page. */
-canvas { display: block; width: calc(100% + 2.5rem); height: min(92vw, 62vh); margin: 0 -1.25rem 1.6rem; }
+/* The pipes, drawn by pipes.js, from edge to edge of the page. A new size is
+   drawn a frame late, and until then the old picture is cut, not stretched. */
+canvas { display: block; width: calc(100% + 2.5rem); height: min(92vw, 62vh); margin: 0 -1.25rem 1.6rem; object-fit: cover; }
 
 .table { overflow-x: auto; margin: 0 0 1.2em; }
 table { border-collapse: collapse; font-size: 0.8125rem; line-height: 1.3; }

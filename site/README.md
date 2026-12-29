@@ -2,12 +2,11 @@
 
 The Wye website is a landing page and a 404 page, built from the repository's own files and published to GitHub Pages.
 
-- `pages/` holds the two pages and `site.css`, which the build writes into each of them, minified. They pull text from the repository with the directives that `src/render.rs` lists.
-- `assets/` is copied into `out/`, scripts without their comments (`src/main.rs`):
-  - `pipes.js` draws [the pipes](#the-pipes).
+- `pages/` holds the two pages, and what the build writes into them so that a visit loads no second file for it: `site.css`, minified, and the scripts, without their comments. `pipes.js` draws [the pipes](#the-pipes), and `index.js` starts it. The pages pull text from the repository with the directives that `src/render.rs` lists.
+- `assets/` is copied into `out/`:
   - `icon-wye.svg` is the icon, the joint of a wye that runs off a black tile. `icon-wye-32.png` is made from it with `rsvg-convert -w 32 -h 32`. The page links the PNG last, because browsers take the last icon link they can draw and Safari 26 and later did not show an SVG. `icon-wye-180.png`, for iOS home screens, is larger and has more lines, drawn once with the shader of `pipes.js`. Browsers keep an icon long after it changes, so give a changed one a new name.
   - `fonts/` has [Libre Franklin](https://github.com/googlefonts/Libre-Franklin), under the SIL Open Font License, [subset](#font).
-- `share/card.html` is the source of `assets/share.jpg`, the image a link preview shows. GitHub's own preview of the repository needs it uploaded by hand, in the repository's settings. To redraw it, serve `site/` and open `share/card.html` in any Chromium, in a window of 1280 by 640 at two pixels to the point. Once the pipes are in, after about three seconds, take a screenshot and save it with `magick card.png -resize 50% -strip -sampling-factor 4:4:4 -quality 84 assets/share.jpg`.
+- `share/card.html` is the source of `assets/share.jpg`, the image a link preview shows. GitHub's own preview of the repository needs it uploaded by hand, in the repository's settings. To redraw it, serve `site/` and open `share/card.html` in any Chromium, in a window of 1280 by 640 at two pixels to the point. Take a screenshot and save it with `magick card.png -resize 50% -strip -sampling-factor 4:4:4 -quality 84 assets/share.jpg`.
 - `src/` is the generator. It renders `pages/` into `out/`, copies `assets/`, and checks the result.
 - `check.sh` runs `cargo fmt --check`, clippy, the tests, the build, and the page budget.
 
@@ -35,6 +34,8 @@ There is no picture file. `pipes.js` builds the pipes as solids and draws the en
 As the reader scrolls, the 21 pipes around the wye draw back, the nearest first, until it stands alone at the end of the page. Below 62rem, where the picture is above the words and scrolls away with them, it is alone once about a third of the picture has left the window. The lamp follows the mouse. With reduced motion the whole tangle stays and nothing moves. Without WebGL 2 or scripts, and on paper, there are only the words.
 
 Each route is a string in `ROUTES`, one letter for each step. A script grew them at random through a grid, so that no two share a cell, and this set was picked by eye. Nothing checks a route that is changed by hand, and two pipes in one cell run through each other.
+
+The script runs in a worker, and the page only tells it the size of the canvas, how far the reader has scrolled, and where the mouse is. On a first visit the graphics driver compiles the shader, for 0.2 to 0.4 seconds, and whoever asks whether it is done waits for it. Chrome can say without waiting, Firefox and Safari cannot. When the page itself asked, it was blocked for 0.3 to 0.5 seconds before its first paint, and a phone's Lighthouse score was 71. A second visit finds the shader in a cache, so measure this with a number in the shader that is new each time.
 
 A frame is drawn only while something moves. It takes about 13 ms on the built-in graphics of a 2019 MacBook Pro (Intel UHD 630) at 1744 by 2240 pixels, and a 60 Hz screen allows 16.7, so measure again after a change to the shader or the shapes.
 

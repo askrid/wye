@@ -73,27 +73,11 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
         let target = to.join(name);
         if entry.is_dir() {
             copy_dir(&entry, &target)?;
-        } else if entry.extension().is_some_and(|ext| ext == "js") {
-            let script = fs::read_to_string(&entry).map_err(|e| io_error(&entry, e))?;
-            fs::write(&target, compact_script(&script)).map_err(|e| io_error(&target, e))?;
         } else {
             fs::copy(&entry, &target).map_err(|e| io_error(&entry, e))?;
         }
     }
     Ok(())
-}
-
-/// A script as the browser needs it: no comment lines, indentation, or
-/// blank lines. The source keeps its comments on lines of their own, and
-/// its only template literals over several lines are shaders, which need
-/// none of these either, so lines are safe to cut this way.
-fn compact_script(script: &str) -> String {
-    script
-        .lines()
-        .map(str::trim_start)
-        .filter(|line| !line.is_empty() && !line.starts_with("//"))
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 /// A directory's entries in name order, so builds are reproducible.
@@ -115,26 +99,6 @@ fn io_error(path: &Path, error: std::io::Error) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn compacts_a_script() {
-        assert_eq!(
-            compact_script(
-                "// what\nconst a = 1;\n\n  if (a) {\n    // why\n    go(\"//x\");\n  }\n"
-            ),
-            "const a = 1;\nif (a) {\ngo(\"//x\");\n}"
-        );
-    }
-
-    #[test]
-    fn keeps_a_shader_and_a_trailing_comment() {
-        assert_eq!(
-            compact_script(
-                "const s = `\n    void main() {\n      // glsl\n      x = 1; // keep\n    }`;\n"
-            ),
-            "const s = `\nvoid main() {\nx = 1; // keep\n}`;"
-        );
-    }
-
     /// The share image is a picture of share/card.html, so the tagline on it
     /// is typed there: when README's changes, both are due again.
     #[test]
@@ -148,27 +112,5 @@ mod tests {
             read("../README.md").contains(&format!("**{tagline}**")),
             "{tagline}"
         );
-    }
-
-    /// The site's own scripts keep every template literal whole: as many
-    /// backticks and `${` after compaction as before.
-    #[test]
-    fn compacts_the_sites_scripts_without_breaking_literals() {
-        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-        for entry in sorted_entries(&assets).unwrap() {
-            if entry.extension().is_none_or(|ext| ext != "js") {
-                continue;
-            }
-            let script = fs::read_to_string(&entry).unwrap();
-            let compact = compact_script(&script);
-            for mark in ["`", "${"] {
-                assert_eq!(
-                    script.matches(mark).count(),
-                    compact.matches(mark).count(),
-                    "{}: {mark}",
-                    entry.display()
-                );
-            }
-        }
     }
 }

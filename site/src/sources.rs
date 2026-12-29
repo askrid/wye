@@ -13,6 +13,8 @@ pub struct Sources {
     pub repo_url: String,
     pub homepage: String,
     pub stylesheet: String,
+    /// The pages' scripts, compacted, by their file names.
+    pub scripts: HashMap<String, String>,
     pub documents: HashMap<&'static str, String>,
 }
 
@@ -28,6 +30,14 @@ impl Sources {
             // Windows line ends would hide paragraph and section breaks.
             documents.insert(name, read(name)?.replace("\r\n", "\n"));
         }
+        let mut scripts = HashMap::new();
+        for path in crate::sorted_entries(&repo.join("site/pages"))? {
+            if path.extension().is_some_and(|ext| ext == "js") {
+                let script = fs::read_to_string(&path).map_err(|e| crate::io_error(&path, e))?;
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                scripts.insert(name.into_owned(), compact_script(&script));
+            }
+        }
         Ok(Self {
             commit: commit(repo)?,
             repo_url: manifest_field(&read("Cargo.toml")?, "repository")
@@ -35,6 +45,7 @@ impl Sources {
             // The site's own manifest, read when the generator is built.
             homepage: env!("CARGO_PKG_HOMEPAGE").to_owned(),
             stylesheet: minify_css(&read("site/pages/site.css")?),
+            scripts,
             documents,
         })
     }
@@ -74,6 +85,19 @@ fn minify_css(css: &str) -> String {
             .replace(&format!("{mark} "), mark);
     }
     out.replace(": ", ":").replace(";}", "}")
+}
+
+/// A script as the browser needs it: no comment lines, indentation, or
+/// blank lines. The source keeps its comments on lines of their own, and
+/// its only template literals over several lines are shaders, which need
+/// none of these either, so lines are safe to cut this way.
+fn compact_script(script: &str) -> String {
+    script
+        .lines()
+        .map(str::trim_start)
+        .filter(|line| !line.is_empty() && !line.starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The commit a page is built from, abbreviated: `GITHUB_SHA` in a GitHub
@@ -127,6 +151,44 @@ mod tests {
             minify_css(".period :is(svg, canvas) { x: 1 }\n.part > :is(a, b) {}"),
             ".period :is(svg,canvas){x:1}.part>:is(a,b){}"
         );
+    }
+
+    #[test]
+    fn compacts_a_script() {
+        assert_eq!(
+            compact_script(
+                "// what\nconst a = 1;\n\n  if (a) {\n    // why\n    go(\"//x\");\n  }\n"
+            ),
+            "const a = 1;\nif (a) {\ngo(\"//x\");\n}"
+        );
+    }
+
+    #[test]
+    fn keeps_a_shader_and_a_trailing_comment() {
+        assert_eq!(
+            compact_script(
+                "const s = `\n    void main() {\n      // glsl\n      x = 1; // keep\n    }`;\n"
+            ),
+            "const s = `\nvoid main() {\nx = 1; // keep\n}`;"
+        );
+    }
+
+    /// The site's own scripts keep every template literal whole: as many
+    /// backticks and `${` after compaction as before.
+    #[test]
+    fn compacts_the_sites_scripts_without_breaking_literals() {
+        let pages = Path::new(env!("CARGO_MANIFEST_DIR")).join("pages");
+        for name in ["index.js", "pipes.js"] {
+            let script = fs::read_to_string(pages.join(name)).unwrap();
+            let compact = compact_script(&script);
+            for mark in ["`", "${"] {
+                assert_eq!(
+                    script.matches(mark).count(),
+                    compact.matches(mark).count(),
+                    "{name}: {mark}"
+                );
+            }
+        }
     }
 
     #[test]

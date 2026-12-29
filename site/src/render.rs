@@ -8,6 +8,8 @@
 //!   a move changes one line.
 //! - `{{stylesheet}}`: site/pages/site.css minified, for a `<style>` element,
 //!   so the page draws without waiting for a second file.
+//! - `{{script FILE}}`: site/pages/FILE without its comments, for a `<script>`
+//!   element, for the same reason.
 //! - `{{opening FILE|PART}}`: how FILE opens: its bold `tagline`, or the
 //!   paragraph after it, rendered (`lede`) or as plain `text`.
 //! - `{{fence FILE|START|END}}`: the code of the first fenced block whose
@@ -33,6 +35,14 @@ impl Sources {
             ("files", []) => Ok(markdown::escape(&self.files_url())),
             ("homepage", []) => Ok(markdown::escape(&self.homepage)),
             ("stylesheet", []) => Ok(self.stylesheet.clone()),
+            ("script", [file]) => match self.scripts.get(*file) {
+                // Either would end the script, or hide its end, in HTML.
+                Some(script) if ["</script", "<!--"].iter().any(|end| script.contains(end)) => {
+                    Err("the script holds </script or <!--".to_owned())
+                }
+                Some(script) => Ok(script.clone()),
+                None => Err("site/pages has no such script".to_owned()),
+            },
             ("opening", [file, part]) => {
                 let (tagline, lede) = markdown::opening(self.document(file)?)
                     .ok_or_else(|| format!("{file}: no bold tagline with a paragraph after it"))?;
@@ -106,6 +116,9 @@ mod tests {
             repo_url: "https://github.com/askrid/wye".into(),
             homepage: "https://askrid.github.io/wye/".into(),
             stylesheet: "nav > a { color: #ededed }".into(),
+            scripts: [("a.js", "if (1 < 2) go();"), ("b.js", "say(`</script>`)")]
+                .map(|(name, script)| (name.to_owned(), script.to_owned()))
+                .into(),
             documents: [(
                 "README.md",
                 "# Wye\n\n**LLM gateway without bloat.**\n\n\
@@ -131,10 +144,11 @@ mod tests {
     #[test]
     fn expands_values() {
         assert_eq!(page("at {{ repo }}"), "at https://github.com/askrid/wye");
-        // The stylesheet goes in as written: escaping would break `>`.
+        // The stylesheet and scripts go in as written: escaping would break
+        // `>` and `<`.
         assert_eq!(
-            page("<style>{{stylesheet}}</style>"),
-            "<style>nav > a { color: #ededed }</style>"
+            page("<style>{{stylesheet}}</style><script>{{script a.js}}</script>"),
+            "<style>nav > a { color: #ededed }</style><script>if (1 < 2) go();</script>"
         );
         assert_eq!(
             page("{{files}}/a.md"),
@@ -195,6 +209,8 @@ mod tests {
             ("{{table README.md|Performance|No}}", "has a first column"),
             ("{{check docs/no.md|x}}", "not a site source"),
             ("{{table README.md|Performance}}", "no such directive"),
+            ("{{script b.js}}", "holds </script or <!--"),
+            ("{{script c.js}}", "no such script"),
             ("{{nonsense}}", "no such directive"),
             ("{{repo", "a {{ without its }}"),
         ] {

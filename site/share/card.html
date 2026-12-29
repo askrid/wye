@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- The share image, assets/share.jpg: a screenshot of this file at
-     1280x640, once the pipes are in (see site/README.md). site/check.sh
-     compares its tagline with README's. -->
+     1280x640 (see site/README.md). site/check.sh compares its tagline with
+     README's. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -22,6 +22,11 @@ canvas { position: fixed; top: 0; right: -80px; width: 700px; height: 640px; }
 <h1>Wye</h1>
 <p>LLM gateway without bloat.</p>
 <canvas></canvas>
-<script src="../assets/pipes.js" type="module"></script>
+<script>
+const canvas = document.querySelector("canvas");
+const { width, height } = canvas.getBoundingClientRect();
+const stage = canvas.transferControlToOffscreen();
+new Worker("../pages/pipes.js").postMessage({ canvas: stage, width, height, scale: 2, stays: true, still: true, wanted: 0 }, [stage]);
+</script>
 </body>
 </html>

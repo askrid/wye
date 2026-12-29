@@ -4,6 +4,9 @@
 // tangle, and as the reader goes down the page the other pipes draw back, the
 // nearest first, until the wye is alone.
 //
+// index.js runs this in a worker, because a browser can take a third of a
+// second to get the shaders ready and the page would hang for as long.
+//
 // Lengths are in radii of a pipe. x runs right, y up, and z towards the
 // reader, whose eye is this far away.
 const EYE = 60;
@@ -216,10 +219,19 @@ uniform vec3 lamp;
 uniform mat4 lampLens;
 // How many lines a radius has.
 uniform float fine;
-uniform sampler2D grain;
 uniform sampler2DShadow shadows;
 out vec4 color;
-float noise(vec2 p) { return texture(grain, p/64.).r; }
+
+// Unevenness for the lines, always the same: smooth along x, and another one
+// for each whole y. Reading it from a texture takes longer to compile.
+float dice(int x, int y) {
+  uint n = uint(x)*1597334673u ^ uint(y)*3812015801u;
+  return float(n*1597334673u)/4294967296.;
+}
+float noise(vec2 p) {
+  ivec2 at = ivec2(floor(p));
+  return mix(dice(at.x, at.y), dice(at.x + 1, at.y), fract(p.x));
+}
 
 // Lines at whole numbers of 2u, each as thick as the place is dark. Farther
 // away every second one thins out and the others take its share.
@@ -307,7 +319,7 @@ function lampView(lamp, span) {
 const SHADOWS = 2048;
 function drawing(canvas) {
   // On a coarse screen an outline is about a pixel wide, and would break up.
-  const gl = canvas.getContext("webgl2", { alpha: false, antialias: devicePixelRatio < 1.5 });
+  const gl = canvas.getContext("webgl2", { alpha: false, antialias: told.scale < 1.5 });
   if (!gl) return null;
   const program = gl.createProgram();
   for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
@@ -319,7 +331,10 @@ function drawing(canvas) {
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return null;
   gl.useProgram(program);
-  const at = (name) => gl.getUniformLocation(program, name);
+  const at = {};
+  for (const name of ["reach", "lens", "layer", "lamp", "lampLens", "fine"]) {
+    at[name] = gl.getUniformLocation(program, name);
+  }
 
   // Numbers for the attributes from first on, each of which takes some.
   const fill = (list, first, sizes, each) => {
@@ -351,20 +366,6 @@ function drawing(canvas) {
     return { array, seen, cast, count: parts.length };
   });
 
-  // Unevenness for the lines, always the same.
-  const grain = new Uint8Array(64 * 64);
-  let seed = 7;
-  for (let i = 0; i < grain.length; i++) {
-    seed = seed * 48271 % 2147483647;
-    grain[i] = seed >> 8;
-  }
-  gl.activeTexture(gl.TEXTURE1);
-  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 64, 64, 0, gl.RED, gl.UNSIGNED_BYTE, grain);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.uniform1i(at("grain"), 1);
-
-  gl.activeTexture(gl.TEXTURE0);
   const shadows = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, shadows);
   gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, SHADOWS, SHADOWS);
@@ -376,16 +377,16 @@ function drawing(canvas) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, dark);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadows, 0);
 
+  gl.clearColor(1, 1, 1, 1);
   gl.enable(gl.DEPTH_TEST);
   gl.enable(gl.CULL_FACE);
-  gl.clearColor(1, 1, 1, 1);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   // The context may be lost by now.
   if (gl.getError()) return null;
 
   const pass = (layer, lens, unseen, which) => {
-    gl.uniform1i(at("layer"), layer);
-    gl.uniformMatrix4fv(at("lens"), false, lens);
+    gl.uniform1i(at.layer, layer);
+    gl.uniformMatrix4fv(at.lens, false, lens);
     gl.cullFace(unseen);
     for (const shape of shapes) {
       gl.bindVertexArray(shape.array);
@@ -402,11 +403,11 @@ function drawing(canvas) {
     });
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array([...MOUTHS, ...ends].flat()));
     // A pipe ends within its mouth.
-    gl.uniform1fv(at("reach"), [1e9, ...lengths.map((length) => length - 2)]);
-    gl.uniform3fv(at("lamp"), lamp);
-    gl.uniform1f(at("fine"), radius / line);
+    gl.uniform1fv(at.reach, [1e9, ...lengths.map((length) => length - 2)]);
+    gl.uniform3fv(at.lamp, lamp);
+    gl.uniform1f(at.fine, radius / line);
     const lampLens = lampView(lamp, Math.max(46, 0.75 * height / radius));
-    gl.uniformMatrix4fv(at("lampLens"), false, lampLens);
+    gl.uniformMatrix4fv(at.lampLens, false, lampLens);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, dark);
     gl.bindTexture(gl.TEXTURE_2D, null);
@@ -433,101 +434,83 @@ const OPENING = 2600;
 // Where the lamp is unless a mouse takes it along.
 const REST = [-26, 30, 44];
 
-function start(canvas) {
-  let draw = drawing(canvas);
-  // The words stand without it.
-  if (!draw) return canvas.remove();
-  const still = matchMedia("(prefers-reduced-motion: reduce)");
-  // What is shown: how much of the tangle is cleared, 0 to 1, how much of the
-  // opening has passed, and where the lamp is. The last goes after goal.
-  let cleared;
-  let opened;
-  let lamp = REST;
-  let goal = REST;
-  let last = 0;
-  let asked = 0;
-  let size;
+// What index.js last told: the canvas's width and height, how many pixels a
+// point has (scale), whether the picture stays beside the words (stays), how
+// much of the tangle is to be cleared, 0 to 1 (wanted), where the mouse is from
+// the middle, and whether nothing is to move (still).
+let told;
+let canvas;
+let draw;
+// What is shown: how much of the tangle is cleared, how much of the opening
+// has passed, and where the lamp is.
+let cleared;
+let opened;
+let lamp = REST;
+let last = 0;
+let asked = 0;
 
-  const density = () => Math.min(devicePixelRatio, 2);
-  // All is clear at the end of the page. Where the picture scrolls away with
-  // the words, it is clear while the wye is still in view.
-  const wanted = () => {
-    if (still.matches) return 0;
-    const { scrollHeight, clientHeight } = document.documentElement;
-    const { top, height } = canvas.getBoundingClientRect();
-    const way = size.stays ? scrollHeight - clientHeight - 1 : top + scrollY + 0.35 * height;
-    return clamp(scrollY / Math.max(way, 1));
-  };
-  const show = () => {
-    const lengths = PIPES.map(({ length }, i) => {
-      // The nearest is the first to go and the last to come.
-      const place = i / PIPES.length;
-      const gone = clamp((cleared - 0.8 * place) / 0.2);
-      const come = clamp(2 * opened / OPENING - 1 + place);
-      return length * (1 - gone * gone * (3 - 2 * gone)) * (1 - (1 - come) ** 3);
-    });
-    const { radius, scale } = size;
-    draw?.(lengths, lamp, radius * scale, Math.max(scale > 1.4 ? 2 : 2.8, 0.11 * radius) * scale);
-  };
-  const fit = () => {
-    const { width, height } = canvas.getBoundingClientRect();
-    if (!width) return;
-    const scale = density();
-    const stays = getComputedStyle(canvas).position === "fixed";
-    // Beside the words the whole tangle is seen, down to its left edge. Above
-    // them it runs off the page on both sides. The wye always fits.
-    size = { scale, stays, radius: Math.min(width / (stays ? 33.5 : 26), height / 17) };
-    canvas.width = Math.round(width * scale);
-    canvas.height = Math.round(height * scale);
-    // A page opened part way down starts as it is there.
-    cleared ??= wanted();
-    opened ??= still.matches || cleared > 0.05 ? OPENING : 0;
-    show();
-    ask();
-  };
-  const ask = () => {
-    if (!size) return;
-    if (opened < OPENING || cleared !== wanted() || lamp !== goal) asked ||= requestAnimationFrame(step);
-    else last = 0;
-  };
-  const step = (now) => {
-    const ms = last ? Math.min(now - last, 50) : 16;
-    last = now;
-    asked = 0;
-    opened = Math.min(opened + ms, OPENING);
-    const left = wanted() - cleared;
-    cleared += Math.abs(left) < 4e-4 ? left : left * (1 - Math.exp(-ms / 120));
-    const far = add(goal, lamp, -1);
-    lamp = Math.hypot(...far) < 0.05 ? goal : add(lamp, far, 1 - Math.exp(-ms / 300));
-    // The window may have moved to a screen with finer pixels.
-    if (size.scale === density()) show();
-    else fit();
-    ask();
-  };
+// Beside the words the whole tangle is seen, down to its left edge. Above them
+// it runs off the page on both sides. The wye always fits.
+const radius = () => Math.min(told.width / (told.stays ? 33.5 : 26), told.height / 17);
+const goal = () => told.mouse ? [...times(told.mouse, 1.3 / radius()), 30] : REST;
+const size = () => [told.width, told.height].map((length) => Math.round(length * told.scale));
 
-  new ResizeObserver(fit).observe(canvas);
-  addEventListener("scroll", ask, { passive: true });
-  addEventListener("pointermove", ({ pointerType, clientX, clientY }) => {
-    if (!size || still.matches || pointerType !== "mouse") return;
-    const { left, top, width, height } = canvas.getBoundingClientRect();
-    const by = 1.3 / size.radius;
-    goal = [(clientX - left - width / 2) * by, (top + height / 2 - clientY) * by, 30];
-    ask();
-  }, { passive: true });
-  document.documentElement.addEventListener("pointerleave", () => {
-    goal = REST;
-    ask();
+function show() {
+  const [width, height] = size();
+  if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
+  const lengths = PIPES.map(({ length }, i) => {
+    // The nearest is the first to go and the last to come.
+    const place = i / PIPES.length;
+    const gone = clamp((cleared - 0.8 * place) / 0.2);
+    const come = clamp(2 * opened / OPENING - 1 + place);
+    return length * (1 - gone * gone * (3 - 2 * gone)) * (1 - (1 - come) ** 3);
   });
-  // A browser may take the drawing away, as phones do in the background, and
-  // give it back later.
-  canvas.addEventListener("webglcontextlost", (event) => {
-    event.preventDefault();
-    draw = null;
-  });
-  canvas.addEventListener("webglcontextrestored", () => {
-    draw = drawing(canvas);
-    fit();
-  });
+  const { scale } = told;
+  draw?.(lengths, lamp, radius() * scale, Math.max(scale > 1.4 ? 2 : 2.8, 0.11 * radius()) * scale);
 }
 
-start(document.querySelector("canvas"));
+function step(now) {
+  const ms = last ? Math.min(now - last, 50) : 16;
+  last = now;
+  asked = 0;
+  opened = Math.min(opened + ms, OPENING);
+  const left = told.wanted - cleared;
+  cleared += Math.abs(left) < 4e-4 ? left : left * (1 - Math.exp(-ms / 120));
+  const far = add(goal(), lamp, -1);
+  lamp = Math.hypot(...far) < 0.05 ? goal() : add(lamp, far, 1 - Math.exp(-ms / 300));
+  show();
+  ask();
+}
+
+// Asks for a frame unless everything is as told.
+function ask() {
+  const [width, height] = size();
+  const fits = canvas.width === width && canvas.height === height;
+  const lit = goal().every((x, i) => x === lamp[i]);
+  if (fits && lit && opened === OPENING && cleared === told.wanted) last = 0;
+  else asked ||= requestAnimationFrame(step);
+}
+
+onmessage = ({ data }) => {
+  told = data;
+  if (data.canvas) {
+    canvas = data.canvas;
+    draw = drawing(canvas);
+    if (!draw) return postMessage("no drawing");
+    // A page opened part way down starts as it is there.
+    cleared = told.wanted;
+    opened = told.still || cleared > 0.05 ? OPENING : 0;
+    // A browser may take the drawing away, as phones do in the background, and
+    // give it back later.
+    canvas.addEventListener("webglcontextlost", (event) => {
+      event.preventDefault();
+      draw = null;
+    });
+    canvas.addEventListener("webglcontextrestored", () => {
+      draw = drawing(canvas);
+      show();
+    });
+    show();
+  }
+  ask();
+};
