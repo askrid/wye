@@ -35,6 +35,9 @@ pub const REPO_AT_RELEASE: &str = concat!(
     env!("CARGO_PKG_VERSION")
 );
 
+/// How each agent gets the gateway's address in its own settings.
+const AGENTS_PAGE: &str = "https://askrid.github.io/wye/docs/coding-agents/";
+
 /// The environment a command reads: the process's, or a test's stand-in.
 pub trait Env: Fn(&str) -> Option<String> {
     /// The variable `name`, unless it is unset or empty.

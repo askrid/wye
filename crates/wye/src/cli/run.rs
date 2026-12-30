@@ -11,14 +11,11 @@ use gateway_core::config::is_cleartext_remote;
 use serde_json::json;
 
 use super::{
-    Env, Error, Exit,
+    AGENTS_PAGE, Env, Error, Exit,
     args::Parsed,
     files,
     probe::{self, gateway_url, health_url, no_gateway, on_this_machine},
 };
-
-/// How to give each agent the address in its own settings.
-const AGENTS_PAGE: &str = "https://askrid.github.io/wye/docs/coding-agents/";
 
 /// What Claude Code does at another address than Anthropic's only when it is
 /// told to: say what each request is for, and stream a tool's input.

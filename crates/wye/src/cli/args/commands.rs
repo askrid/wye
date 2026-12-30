@@ -158,21 +158,24 @@ pub const COMMANDS: &[Command] = &[
         summary: "Write a starter config and policy tests",
         options: &[
             CONFIG,
-            Opt::flag(
-                "provider-key",
-                "The gateway holds an Anthropic API key, in a file (still this machine only)",
-            ),
+            Opt {
+                repeats: true,
+                ..Opt::value(
+                    "provider-key",
+                    "provider",
+                    "The gateway holds an API key for anthropic or openai, in a file next to \
+                     the config; repeat it for both",
+                )
+            },
             Opt::flag(
                 "shared",
-                "Reachable from other machines: gateway tokens, a signing key, the provider \
-                 key from the environment",
+                "Reachable from other machines: gateway tokens, a signing key, and the keys of \
+                 --provider-key from the environment",
             ),
-            Opt::flag("openai", "Also serve the OpenAI APIs (for Codex)"),
         ],
-        notes: "Two choices: who can reach the gateway (this machine, or --shared) and \
-                whose credential pays (the caller's, or --provider-key). By default, \
-                for you on this machine: Claude Code's login, or any API key a caller \
-                sends, goes through, and the gateway holds no secret. A shared \
+        notes: "By default the config is for you on this machine. It has Anthropic and OpenAI \
+                in it, the login or API key a caller sends goes through, and the gateway \
+                holds none. With --provider-key it has only the providers named. A shared \
                 gateway's config belongs in the repository it is reviewed in: -c wye.toml \
                 there. Sample policy tests go in policy-tests, next to the config, for \
                 `wye policy-test`. Never overwrites a file.",

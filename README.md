@@ -19,11 +19,11 @@ curl -LsSf https://github.com/askrid/wye/releases/latest/download/wye-installer.
 And this runs it in the background. Open a new terminal first if your shell can't find `wye`.
 
 ```bash
-wye init --openai
+wye init
 wye service install
 ```
 
-Then start your agent with `wye run claude`. `aider`, `codex`, `goose`, `kilo`, `opencode` and `qwen` work in place of `claude`. (Wye 0.2 has only `wye claude` and `wye codex`.) For Copilot CLI, Crush, Pi and others, [Coding agents](https://askrid.github.io/wye/docs/coding-agents/) has the lines to copy.
+Then start your agent with `wye run claude`. `aider`, `codex`, `goose`, `kilo`, `opencode` and `qwen` work in place of `claude`. (Wye 0.2 needs `wye init --openai` for OpenAI's models, and has only `wye claude` and `wye codex`.) For Copilot CLI, Crush, Pi and others, [Coding agents](https://askrid.github.io/wye/docs/coding-agents/) has the lines to copy.
 
 Your API key or Claude login goes through, and Wye keeps neither. Afterwards `wye report` shows where the tokens went. This is two months of Claude Code:
 

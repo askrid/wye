@@ -8,10 +8,10 @@ Wye is one program that sits between your coding agent, or your app, and the mod
    curl -LsSf https://github.com/askrid/wye/releases/latest/download/wye-installer.sh | sh
    ```
 
-2. Write its config, `~/.wye/wye.toml`. `--openai` adds OpenAI's models to Anthropic's.
+2. Write its config, `~/.wye/wye.toml`, for Anthropic's models and OpenAI's. In Wye 0.2, OpenAI's need `wye init --openai`.
 
    ```bash
-   wye init --openai
+   wye init
    ```
 
 3. Run the gateway on `127.0.0.1:8080` in the background, now and at every login. The command shows what it will set up, and asks first.
@@ -34,13 +34,15 @@ The API key or Claude login your agent uses goes on to the provider, and Wye kee
 
 ## Choosing a setup
 
-`wye init` writes one of three configs, each with OpenAI in it too if you add `--openai`. They differ in who can reach the gateway and whose key pays.
+`wye init` writes one of three configs. They differ in who can reach the gateway and whose key pays.
 
 - `wye init` is for your own machine. The API key or Claude login your agent sends goes through, and the gateway holds no key.
-- `wye init --provider-key` is for your own machine too, but the gateway sends an API key it reads from `~/.wye/anthropic.key` or `~/.wye/openai.key`, whatever the caller sends.
-- `wye init --shared` is for a server that [a team](teams.md) or [your apps](apps.md) use. Every caller needs a [gateway token](tokens.md), and the gateway takes the API key from its environment. It can't pass callers' own logins through.
+- `wye init --provider-key anthropic` is for your own machine too, but the gateway sends an API key it reads from `~/.wye/anthropic.key`, whatever the caller sends.
+- `wye init --shared --provider-key anthropic` is for a server that [a team](teams.md) or [your apps](apps.md) use. Every caller needs a [gateway token](tokens.md), and the gateway takes the API key from its environment. It can't pass callers' own logins through.
 
-The first two ask nobody for a token. With `--provider-key`, everyone who has an account on the machine could spend your API key. On a machine you share, use `--shared` instead, and change `listen` in its config to `127.0.0.1:8080` so that no other machine can reach it.
+For OpenAI's key, write `--provider-key openai`, and for both keys give the option twice. In Wye 0.2, `--provider-key` takes no name and stands for Anthropic's key, `--shared` works without it, and `--openai` adds OpenAI.
+
+The first two setups ask nobody for a token. In the second, everyone who has an account on the machine could spend your API key. On a machine you share, use the third, and change `listen` in its config to `127.0.0.1:8080` so that no other machine can reach it.
 
 ## Other ways to install
 

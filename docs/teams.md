@@ -9,11 +9,11 @@ I use Wye alone and on a subscription. The setup on this page has only run again
 1. On your own machine, write the config and make a token for the first developer.
 
    ```bash
-   wye init --shared -c wye.toml
+   wye init --shared --provider-key anthropic -c wye.toml
    wye token issue alice -c wye.toml --out alice.token
    ```
 
-   The first command also writes two sample policy tests, and `~/.wye/signing.key`, which signs the tokens. The gateway needs only the public half of that key, which is in the config. Keep `signing.key` with whoever issues tokens, because anyone who has it can make more.
+   In Wye 0.2, leave out `--provider-key anthropic`. The first command also writes two sample policy tests, and `~/.wye/signing.key`, which signs the tokens. The gateway needs only the public half of that key, which is in the config. Keep `signing.key` with whoever issues tokens, because anyone who has it can make more.
 
 2. On the server, next to `wye.toml` and with your API key in `ANTHROPIC_API_KEY`, start the gateway.
 
@@ -50,7 +50,7 @@ That needs Wye on the developer's machine (in Wye 0.2 the command is `wye claude
 
 The third line lets Claude Code say which requests are subagents, compactions or side work. The last one shows a long file write as it's written, which Claude Code otherwise does only without a gateway.
 
-`wye run` starts [other agents](coding-agents.md#for-one-session) the same way. In an agent's own settings, the server's address goes in place of `http://127.0.0.1:8080`, and the token in place of the API key. For OpenAI's models, add `--openai` to the `wye init` at the top of this page and give the container `OPENAI_API_KEY` as well.
+`wye run` starts [other agents](coding-agents.md#for-one-session) the same way. In an agent's own settings, the server's address goes in place of `http://127.0.0.1:8080`, and the token in place of the API key. For OpenAI's models, add `--provider-key openai` (`--openai` in Wye 0.2) to the `wye init` at the top of this page and give the container `OPENAI_API_KEY` as well.
 
 ## Signing in with company accounts
 

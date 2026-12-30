@@ -233,7 +233,7 @@ pub fn issue(
 fn issuer(config: &Config) -> Result<(&Auth, &OwnIssuer), &'static str> {
     let auth = config.auth.as_ref().ok_or(
         "it has no [auth], so its gateway takes no gateway tokens; name another config \
-         with -c, or write one with `wye init --shared`",
+         with -c, or write one with `wye init --shared --provider-key <provider>`",
     )?;
     let own = auth.own.as_ref().ok_or(
         "its [auth] trusts only identity providers, so it takes no Wye tokens; name \

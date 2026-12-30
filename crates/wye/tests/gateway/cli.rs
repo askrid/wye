@@ -550,7 +550,7 @@ fn the_defaults_work_on_a_fresh_home() {
     assert!(
         err(&init).starts_with(
             "Wrote ~/.wye/wye.toml\n\
-             Wrote 1 policy test in ~/.wye/policy-tests, for `wye policy-test`\n"
+             Wrote 3 policy tests in ~/.wye/policy-tests, for `wye policy-test`\n"
         ),
         "{}",
         err(&init)
@@ -573,7 +573,7 @@ fn the_defaults_work_on_a_fresh_home() {
     let tested = run(&["policy-test"]);
     assert!(tested.status.success(), "{}{}", out(&tested), err(&tested));
     assert!(
-        out(&tested).ends_with("1 passed, 0 failed\n"),
+        out(&tested).ends_with("3 passed, 0 failed\n"),
         "{}",
         out(&tested)
     );
@@ -585,11 +585,21 @@ fn the_defaults_work_on_a_fresh_home() {
     // A config without [auth] takes no tokens, whatever the key.
     let issue = err(&run(&["token", "issue", "alice"]));
     assert!(issue.contains("it has no [auth]"), "{issue}");
-    assert!(issue.contains("`wye init --shared`"), "{issue}");
+    assert!(issue.contains("`wye init --shared "), "{issue}");
 
+    // A shared gateway holds a key, and only a provider `init` knows.
+    for (args, why) in [
+        (&["--shared"][..], "--shared needs --provider-key anthropic"),
+        (&["--provider-key", "bedrock"], "not bedrock; "),
+    ] {
+        let refused = run(&[&["init"], args].concat());
+        assert_eq!(refused.status.code(), Some(2), "{args:?}");
+        assert!(err(&refused).contains(why), "{}", err(&refused));
+    }
     // `init --shared` takes -c as every command does: here, a config
     // repository's wye.toml, where its reviewers see it; the key stays out.
-    let home_taken = run(&["init", "--shared"]);
+    const SHARED: [&str; 4] = ["init", "--shared", "--provider-key", "anthropic"];
+    let home_taken = run(&SHARED);
     assert_eq!(home_taken.status.code(), Some(1));
     assert!(
         err(&home_taken).starts_with("wye: ~/.wye/wye.toml exists"),
@@ -597,7 +607,7 @@ fn the_defaults_work_on_a_fresh_home() {
         err(&home_taken)
     );
     std::fs::remove_file(setup.repo.join("wye.toml")).unwrap();
-    let shared = run(&["init", "--shared", "-c", "wye.toml"]);
+    let shared = run(&[&SHARED[..], &["-c", "wye.toml"]].concat());
     assert!(shared.status.success(), "{}", err(&shared));
     assert!(
         err(&shared).contains(

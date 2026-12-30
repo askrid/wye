@@ -22,7 +22,7 @@ The address is `http://127.0.0.1:8080` for Claude models and `http://127.0.0.1:8
 
 The key stays the one your agent uses already, and Wye passes it on. If the gateway wants a [token](tokens.md), put that in its place.
 
-OpenAI's models need OpenAI in Wye's config too. `wye init --openai` writes that. To a config you already have, add this and run `wye service restart`:
+OpenAI's models need OpenAI in Wye's config. `wye init` puts it there (in Wye 0.2 only with `--openai`). To a config without it, add this and run `wye service restart`:
 
 ```toml ~/.wye/wye.toml
 [[upstreams]]
