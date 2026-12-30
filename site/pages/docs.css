@@ -46,7 +46,8 @@ dialog { inset: 0 0 auto; width: auto; max-width: none; max-height: 100dvh; marg
 :root:has(dialog[open]) { overflow: hidden; scrollbar-gutter: stable; }
 dialog::backdrop { background: light-dark(rgb(0 0 0 / 0.35), rgb(0 0 0 / 0.6)); }
 search { position: sticky; top: 0; display: flex; align-items: center; gap: 0.75rem; min-height: 3.5rem; padding: 0 var(--in); background: inherit; box-shadow: 0 1px var(--line); }
-search input { flex: 1; align-self: stretch; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
+search input { flex: 1; align-self: stretch; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; }
+search input:focus { outline-color: transparent; }
 search ::placeholder { color: var(--quiet); opacity: 1; }
 search p { margin: 0; color: var(--quiet); font-size: var(--small); }
 search button { margin-left: auto; }
