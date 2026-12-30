@@ -24,13 +24,15 @@
 <link rel="apple-touch-icon" href="{{root}}assets/icon-wye-180.png">
 </head>
 <body>
-<nav aria-label="Site">
+<header>
   <a href="{{root}}"><img src="{{root}}assets/icon-wye.svg" alt="" width="20" height="20">Wye</a>
-  <a href="{{root}}docs/">Docs</a>
-  <a href="{{repo}}">GitHub</a>
   <button type="button" id="search" aria-keyshortcuts="/">Search <kbd>/</kbd></button>
+  <nav aria-label="Site">
+    <a href="{{root}}docs/">Docs</a>
+    <a href="{{repo}}">GitHub</a>
+  </nav>
   <button type="button" popovertarget="pages">Menu</button>
-</nav>
+</header>
 
 <main>
 <article>
@@ -39,8 +41,10 @@
 <button type="button" class="copy" id="copy" data-source="{{root}}{{source}}">Copy page</button>
 </header>
 {{article}}
+<footer>
 {{next}}
 <p>Something wrong or missing here? <a href="{{repo}}/edit/main/{{source}}">Edit this page</a> or <a href="{{repo}}/issues">open an issue</a>.</p>
+</footer>
 </article>
 <nav id="pages" popover aria-label="Docs">
 {{pages}}

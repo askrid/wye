@@ -28,3 +28,14 @@ function copies(button, source) {
     }, 1600);
   });
 }
+
+// Every block of code that has a button. From a terminal only the commands: no
+// prompt and no output, and no comment either, which zsh would take for a part
+// of the command.
+for (const button of document.querySelectorAll(".code .copy")) {
+  copies(button, () => {
+    const code = button.parentNode.querySelector("pre").cloneNode(true);
+    for (const part of code.querySelectorAll(".p, .o, .run .c")) part.remove();
+    return code.textContent.replace(/[ \t]+$/gm, "").trim();
+  });
+}

@@ -18,13 +18,14 @@ pub fn block(info: &str, text: &str) -> String {
     if !language.is_empty() || text.lines().any(|line| line.starts_with(PROMPT)) {
         head.push_str("<button type=\"button\" class=\"copy\">Copy</button>");
     }
-    let class = if wraps(language) {
-        " class=\"run\""
+    // One that scrolls has to be reached by the keyboard too.
+    let kind = if wraps(language) {
+        "class=\"run\""
     } else {
-        ""
+        "tabindex=\"0\""
     };
     let code = lines(language, text);
-    format!("<div class=\"code\">{head}<pre{class}>{code}</pre></div>\n")
+    format!("<div class=\"code\">{head}<pre {kind}>{code}</pre></div>\n")
 }
 
 const PROMPT: &str = "$ ";
@@ -73,7 +74,7 @@ fn command(line: &str) -> String {
                 let folder = folder.replacen("/<wbr>/<wbr>", "//", 1);
                 format!("{folder}/<wbr><i>{}</i>", escape(file))
             }
-            _ => whole_option(word),
+            _ => whole(word),
         })
         .collect();
     to_fill_in(&words.join(" ")) + &marked("c", comment)
@@ -155,14 +156,21 @@ fn is_a_name(text: &str) -> bool {
             .all(|c| c.is_ascii_alphabetic() || " -".contains(c))
 }
 
-/// Code within a sentence. A long one may break, also after an underscore but
-/// not before an ellipsis, and a short one never does.
+/// Code within a sentence. A long one may break, also after an underscore or
+/// a dot in an address but not before an ellipsis, and a short one never does.
 pub fn inline(code: &str) -> String {
     const LONG: usize = 18;
     if code.chars().count() <= LONG {
         return format!("<code>{}</code>", escape(code));
     }
-    let words: Vec<String> = code.split(' ').map(whole_option).collect();
+    let words = code.split(' ').map(|word| {
+        if word.contains("://") {
+            whole(word).replace('.', ".<wbr>")
+        } else {
+            whole(word)
+        }
+    });
+    let words: Vec<String> = words.collect();
     let words = words
         .join(" ")
         .replace('_', "_<wbr>")
@@ -170,15 +178,20 @@ pub fn inline(code: &str) -> String {
     format!("<code class=\"long\">{words}</code>")
 }
 
-/// A word of code. An option such as `--usage-log` stays whole, where a line
-/// would break after its hyphens.
-fn whole_option(word: &str) -> String {
-    let text = escape(word);
-    if word.starts_with('-') {
-        format!("<i>{text}</i>")
-    } else {
-        text
-    }
+/// A word of code. An option such as `--usage-log` and a name such as
+/// `claude-sonnet-5-5` stay whole, where a line would break after a hyphen,
+/// and a list of names breaks after a comma. A longer word breaks where it can.
+fn whole(word: &str) -> String {
+    const LONG: usize = 24;
+    let names = word.split_inclusive(',').map(|name| {
+        let short = name.contains('-') && name.chars().count() <= LONG;
+        if short || name.starts_with('-') {
+            format!("<i>{}</i>", escape(name))
+        } else {
+            escape(name)
+        }
+    });
+    names.collect::<Vec<_>>().join("<wbr>")
 }
 
 #[cfg(test)]
@@ -190,7 +203,7 @@ mod tests {
         assert_eq!(
             block("toml wye.toml", "a = 1\n"),
             "<div class=\"code\"><p>wye.toml</p><button type=\"button\" class=\"copy\">Copy</button>\
-             <pre>a = 1\n</pre></div>\n"
+             <pre tabindex=\"0\">a = 1\n</pre></div>\n"
         );
         assert_eq!(
             block("bash", "ls\n"),
@@ -229,6 +242,10 @@ mod tests {
                 "export WYE_TOKEN=<var>&lt;their token&gt;</var>",
             ),
             ("sort < a > b 2>&1", "sort &lt; a &gt; b 2&gt;&amp;1"),
+            (
+                "--models 'claude-sonnet-*,claude-haiku-*' a,b",
+                "<i>--models</i> <i>'claude-sonnet-*,</i><wbr><i>claude-haiku-*'</i> a,<wbr>b",
+            ),
             (
                 "curl https://github.com/a/b.sh | sh",
                 "curl https://github.com/<wbr>a/<wbr><i>b.sh</i> | sh",

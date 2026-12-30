@@ -12,9 +12,10 @@
 //!   `<script>` element, for the same reason.
 //! - `{{opening FILE|PART}}`: how FILE opens: its bold `tagline`, or the
 //!   paragraph after it, rendered (`lede`) or as plain `text`.
-//! - `{{fence FILE|START}}`: the code of the first fenced block whose first
-//!   line starts with START, for a `<pre>`, with the class `run` if the block
-//!   is `bash` or `console`.
+//! - `{{code FILE|START}}`: the first fenced block whose first line starts
+//!   with START, as the documentation shows it, with its button.
+//! - `{{fence FILE|START}}`: only the code of that block, for a `<pre>`, with
+//!   the class `run` if the block is `bash` or `console`.
 //! - `{{table FILE|HEADING}}`: the table under `## HEADING`.
 //! - `{{check FILE|PHRASE}}`: nothing on the page, but the build fails unless
 //!   FILE says PHRASE. The page's own sentences restate what the documents
@@ -26,6 +27,7 @@
 
 use std::collections::HashMap;
 
+use crate::code;
 use crate::markdown::{self, Link};
 use crate::reference;
 use crate::sources::Sources;
@@ -78,8 +80,14 @@ impl Sources {
                     _ => Err("the part is not tagline, lede, or text".to_owned()),
                 }
             }
-            ("fence", [file, start]) => markdown::fence(self.document(file)?, start)
-                .ok_or_else(|| format!("{file}: no fenced block starts with {start:?}")),
+            ("code" | "fence", [file, start]) => {
+                let (info, text) = markdown::fence(self.document(file)?, start)
+                    .ok_or_else(|| format!("{file}: no fenced block starts with {start:?}"))?;
+                Ok(match name {
+                    "code" => code::block(info, &text),
+                    _ => code::lines(info, &text),
+                })
+            }
             ("table", [file, heading]) => {
                 let section = markdown::section(self.document(file)?, heading)
                     .ok_or_else(|| format!("{file}: no section \"## {heading}\""))?;
@@ -211,6 +219,10 @@ mod tests {
         assert_eq!(
             page("{{fence README.md|[server]}}"),
             "<b>[server]</b>\nurl = <span class=\"s\">&quot;a&quot;</span>\n"
+        );
+        assert_eq!(
+            page("{{code README.md|[server]}}"),
+            code::block("toml", "[server]\nurl = \"a\"\n")
         );
     }
 

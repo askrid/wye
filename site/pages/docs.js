@@ -1,21 +1,11 @@
 // What a page of the documentation does beyond standing there to be read: its
-// code and its text can be copied, all pages can be searched, and the list of
-// its sections marks the one in view.
+// text can be copied, all pages can be searched, and the list of its sections
+// marks the one in view.
 const $ = (selector, within = document) => within.querySelector(selector);
 const $$ = (selector, within = document) => [...within.querySelectorAll(selector)];
 
 const source = async (element) => (await fetch(element.dataset.source)).text();
 copies($("#copy"), () => source($("#copy")));
-
-// From a terminal only the commands: no prompt and no output, and no comment
-// either, which zsh would take for a part of the command.
-for (const button of $$(".code .copy")) {
-  copies(button, () => {
-    const code = $("pre", button.parentNode).cloneNode(true);
-    for (const part of $$(".p, .o, .run .c", code)) part.remove();
-    return code.textContent.replace(/[ \t]+$/gm, "").trim();
-  });
-}
 
 // The search is a file of its own (search.js), loaded when somebody first asks
 // for it, because most visits never do.

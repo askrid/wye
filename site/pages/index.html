@@ -34,25 +34,26 @@
 <link rel="apple-touch-icon" href="assets/icon-wye-180.png">
 </head>
 <body>
-<nav aria-label="Site">
-  <a href="docs/">Docs</a>
-  <a href="{{repo}}">GitHub</a>
-</nav>
+<header>
+  <h1>Wye</h1>
+  <nav aria-label="Site">
+    <a href="docs/">Docs</a>
+    <a href="{{repo}}">GitHub</a>
+  </nav>
+</header>
 
 <main>
-<h1>Wye <span>{{opening README.md|tagline}}</span></h1>
+<p class="tagline">{{opening README.md|tagline}}</p>
 
 <canvas role="img" aria-label="A tangle of pipes, drawn like an old engraving. Scrolling down clears it away until one double wye is left."></canvas>
 
-<div class="words">
 {{opening README.md|lede}}
 <p>It’s named after the pipe fitting.</p>
-<!-- The button copies the first command alone. One below it asks a question,
-     and a command pasted after it would be the answer. -->
-<div class="install">
-<button type="button" class="copy" aria-label="Copy the command that installs Wye">Copy</button>
-<pre class="run">{{fence README.md|curl}}{{fence README.md|wye init}}</pre>
-</div>
+{{code README.md|curl}}
+<p>And this puts your own Claude Code behind it:</p>
+<!-- No button: `wye service install` asks a question, and in an older shell the
+     command pasted after it is the answer. -->
+<div class="code"><pre class="run">{{fence README.md|wye init}}</pre></div>
 <p id="said" role="status"></p>
 {{check README.md|I've used Claude Code through Wye on a claude.ai subscription since October 30, 2026}}
 {{check docs/start.md|Run the gateway on `127.0.0.1:8080` in the background}}
@@ -70,11 +71,11 @@
 {{check docs/usage.md|leaves one line in `~/.wye/usage.jsonl`, with its model, tokens and time, and none of its text}}
 <p>Every request gets a line in <code>~/.wye/usage.jsonl</code>, without any prompts or answers. This request came nine hours after the one before it in its session:</p>
 {{check docs/records.md|"v": 3,}}
-<pre class="line">{"event":"request",<wbr>"v":3,<wbr>"unix_ms":…,<wbr>"endpoint":"/v1/messages",<wbr>"status":200,<wbr>"outcome":"completed",<wbr>"duration_ms":12576.8,<wbr>"response_headers_ms":3440.83,<wbr>"upstream":"anthropic",<wbr>"session_id":"…",<wbr>"request_class":"main",<wbr>"prompt_id":"…",<wbr>"model":"claude-opus-5-6",<wbr>"usage_status":"complete",<wbr>"input_tokens":2,<wbr>"output_tokens":1346,<wbr>"cache_creation_input_tokens":859119,<wbr>"cache_read_input_tokens":0,<wbr>"tool_calls":{"Bash":1},<wbr>"cache_miss":"unexplained"}</pre>
+<div class="code"><pre class="line">{"event":"request",<wbr>"v":3,<wbr>"unix_ms":…,<wbr>"endpoint":"/v1/messages",<wbr>"status":200,<wbr>"outcome":"completed",<wbr>"duration_ms":12576.8,<wbr>"response_headers_ms":3440.83,<wbr>"upstream":"anthropic",<wbr>"session_id":"…",<wbr>"request_class":"main",<wbr>"prompt_id":"…",<wbr>"model":"claude-opus-5-6",<wbr>"usage_status":"complete",<wbr>"input_tokens":2,<wbr>"output_tokens":1346,<wbr>"cache_creation_input_tokens":859119,<wbr>"cache_read_input_tokens":0,<wbr>"tool_calls":{"Bash":1},<wbr>"cache_miss":"unexplained"}</pre></div>
 {{check docs/usage.md|for an hour on a Claude plan and for five minutes with an API key}}
 <p>By then Anthropic’s <a href="https://code.claude.com/docs/en/prompt-caching">prompt cache</a> had dropped the conversation, so all 859,119 tokens of it had to be processed again. With an API key that’s on your bill, and on a plan it <a href="https://code.claude.com/docs/en/costs#why-usage-climbs-in-a-long-session">counts toward your limits</a>.</p>
 <p><code>wye report</code> adds the lines up. This is two months of Claude Code:</p>
-<pre tabindex="0" role="region" aria-label="What wye report prints">{{fence README.md|$ wye report}}</pre>
+{{code README.md|$ wye report}}
 {{check README.md|main            7520    18K   8.5M   3.6G    90M}}
 {{check README.md|all            19934    13M    20M   6.2G   141M}}
 <!-- The 102 are the `main` requests that came more than an hour after the last
@@ -89,7 +90,7 @@
 <h2>A second provider</h2>
 {{check docs/providers.md|A subscription can't move}}
 <p>This is for the days when Anthropic is overloaded. It takes an API key for each provider, a subscription only works at Anthropic:</p>
-<pre tabindex="0" role="region" aria-label="A config with two providers">{{fence docs/providers.md|[[upstreams]]}}</pre>
+{{code docs/providers.md|[[upstreams]]}}
 {{check docs/providers.md|when the first provider answers 429 or 529 or can't be reached, and only before any of the answer has gone to the client}}
 {{check docs/providers.md|The next turn goes back to the first provider}}
 <p>If Anthropic answers 429 or 529 or can’t be reached, the request goes to Claude Platform on AWS, and the next request tries Anthropic again. Otherwise a session stays where it started, because that’s where its prompt cache is. The docs say <a href="docs/providers/#what-a-session-loses-when-it-moves">what a session loses when it moves</a>.</p>
@@ -117,7 +118,6 @@
 <footer>
 <p>Wye is by <a href="https://github.com/askrid">askrid</a>, <a href="{{files}}/LICENSE">MIT license</a>. The pipes are drawn after the engravings in an <a href="https://archive.org/details/illustratedcatal00walw">1878 catalogue</a>.</p>
 </footer>
-</div>
 </main>
 <script type="text/plain" id="pipes">{{script pipes.js}}</script>
 <script>{{script copy.js}}

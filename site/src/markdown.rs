@@ -22,12 +22,12 @@ pub fn escape(text: &str) -> String {
     out
 }
 
-/// The code of the first fenced block whose first line starts with `start`,
-/// as HTML. Its last line ends too, so that another block can follow.
-pub fn fence(doc: &str, start: &str) -> Option<String> {
+/// The first fenced block whose first line starts with `start`: what stands
+/// after its fence, and its text.
+pub fn fence<'a>(doc: &'a str, start: &str) -> Option<(&'a str, String)> {
     let mut lines = doc.lines();
     while let Some(line) = lines.next() {
-        let Some(language) = line.strip_prefix("```") else {
+        let Some(info) = line.strip_prefix("```") else {
             continue;
         };
         let block: String = lines
@@ -36,7 +36,7 @@ pub fn fence(doc: &str, start: &str) -> Option<String> {
             .map(|line| format!("{line}\n"))
             .collect();
         if block.starts_with(start) {
-            return Some(code::lines(language, &block));
+            return Some((info, block));
         }
     }
     None
@@ -239,10 +239,10 @@ mod tests {
     #[test]
     fn finds_a_fence_by_its_first_line() {
         assert_eq!(
-            fence(DOC, "$ wye").as_deref(),
-            Some("<span class=\"p\">$ </span>wye report\n<span class=\"o\">&lt;ok&gt;</span>\n")
+            fence(DOC, "$ wye"),
+            Some(("", "$ wye report\n<ok>\n".to_owned()))
         );
-        assert_eq!(fence(DOC, "ls").as_deref(), Some("<span>ls\n</span>"));
+        assert_eq!(fence(DOC, "ls"), Some(("bash", "ls\n".to_owned())));
         assert_eq!(fence(DOC, "nothing"), None);
     }
 
@@ -294,7 +294,7 @@ mod tests {
             html("The keys' limits, Claude Code's `'a' --b`.", "README.md"),
             "<p>The keys’ limits, Claude Code’s <code>'a' --b</code>.</p>\n"
         );
-        assert!(html("```toml\na = 'b'\n```\n", "README.md").contains("<pre>a = 'b'\n</pre>"));
+        assert!(html("```toml\na = 'b'\n```\n", "README.md").contains(">a = 'b'\n</pre>"));
     }
 
     #[test]
