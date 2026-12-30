@@ -1,8 +1,9 @@
 // Starts the worker that draws the pipes (pipes.js) and tells it what it cannot
 // see from there: how large the canvas is, how far down the page the reader is,
-// and where the mouse is.
+// where the mouse is, and whether the page is dark.
 const canvas = document.querySelector("canvas");
 const still = matchMedia("(prefers-reduced-motion: reduce)");
+const dark = matchMedia("(prefers-color-scheme: dark)");
 let worker;
 let mouse;
 
@@ -23,6 +24,7 @@ function tell(stage) {
     wanted: still.matches ? 0 : Math.min(Math.max(scrollY / Math.max(way, 1), 0), 1),
     mouse: mouse && !still.matches && [mouse.clientX - left - width / 2, top + height / 2 - mouse.clientY],
     still: still.matches,
+    paper: dark.matches ? 0 : 1,
   }, stage && [stage]);
 }
 
@@ -32,6 +34,7 @@ if (canvas.transferControlToOffscreen) {
   worker.onmessage = worker.onerror = () => canvas.remove();
   tell(canvas.transferControlToOffscreen());
   new ResizeObserver(() => tell()).observe(canvas);
+  dark.addEventListener("change", () => tell());
   addEventListener("scroll", () => tell(), { passive: true });
   addEventListener("pointermove", (event) => {
     if (event.pointerType !== "mouse") return;

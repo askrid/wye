@@ -41,8 +41,8 @@ dd { margin: 0.2em 0 0; }
 #pages div ul { padding: 0.2em 0 0 0.9em; }
 
 /* The search. */
-dialog { width: min(40rem, 100vw - 2.5rem); max-height: min(38rem, 80vh); margin: 10vh auto auto; padding: 0; overflow-y: auto; border: 0; border-radius: 6px; background: var(--paper); color: var(--ink); box-shadow: 0 1rem 4rem rgb(0 0 0 / 0.3); }
-dialog::backdrop { background: rgb(0 0 0 / 0.35); }
+dialog { width: min(40rem, 100vw - 2.5rem); max-height: min(38rem, 80vh); margin: 10vh auto auto; padding: 0; overflow-y: auto; border: 1px solid light-dark(transparent, #383838); border-radius: 6px; background: var(--paper); color: var(--ink); box-shadow: 0 1rem 4rem rgb(0 0 0 / 0.3); }
+dialog::backdrop { background: light-dark(rgb(0 0 0 / 0.35), rgb(0 0 0 / 0.6)); }
 dialog form { position: sticky; top: 0; display: flex; align-items: center; gap: 1rem; padding: 0.4rem 1.25rem; border-bottom: 1px solid var(--line); background: var(--paper); }
 dialog input { flex: 1; min-width: 0; padding: 0.6rem 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
 dialog form button { color: var(--quiet); font-size: var(--middle); }
@@ -54,7 +54,7 @@ dialog li a:any-link { display: block; padding: 0.5rem 0.75rem; border-radius: 4
 dialog li b { margin-right: 0.35rem; color: var(--ink); font-size: var(--middle); font-weight: 600; }
 dialog li span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 dialog li a:is(:hover, :focus), dialog:has(input:focus) li:first-child a { outline: 0; background: var(--panel); }
-mark { background: #ffe9a8; color: var(--ink); }
+mark { background: light-dark(#ffe9a8, #5a4600); color: var(--ink); }
 
 /* The list opens from the menu, over the page. */
 @media (max-width: 61.99rem) {
@@ -74,7 +74,7 @@ mark { background: #ffe9a8; color: var(--ink); }
   [popovertarget] { display: none; }
   body > header { gap: 0; padding-inline: var(--left) max(2.5rem, 100% - var(--left) - 56.5rem); }
   body > header > a { width: 16.5rem; }
-  #search { display: flex; justify-content: space-between; align-items: center; width: 16rem; margin-right: auto; padding: 0.35rem 0.5rem 0.35rem 0.75rem; border: 1px solid #8c8c8c; border-radius: 4px; color: var(--quiet); font-size: var(--middle); }
+  #search { display: flex; justify-content: space-between; align-items: center; width: 16rem; margin-right: auto; padding: 0.35rem 0.5rem 0.35rem 0.75rem; border: 1px solid light-dark(#8c8c8c, #757575); border-radius: 4px; color: var(--quiet); font-size: var(--middle); }
   main {
     display: grid;
     grid-template-columns: 13rem minmax(0, 40rem);

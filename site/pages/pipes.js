@@ -187,9 +187,9 @@ function solid({ inside = [], outside, lid = [] }) {
 }
 
 // Everything is drawn four times over: what the lamp sees, for the shadows
-// (0), the pipes in ink (1), their black outlines (2), and the white that
-// sets a pipe off from what it crosses (3). The last two are the pipes made
-// thicker and seen from within, so that only a rim of them shows.
+// (0), the pipes in ink (1), their outlines (2), and the bare paper that sets a
+// pipe off from what it crosses (3). The last two are the pipes made thicker
+// and seen from within, so that only a rim of them shows.
 const VERTEX = `#version 300 es
 precision highp float;
 layout(location = 0) in vec4 ring;
@@ -219,7 +219,7 @@ void main() {
   mark = vec3(skin.y, run.z + d, skin.z);
   point = at + outward*ring.y + normal*THICKER[layer];
   gl_Position = left < 0. ? vec4(2., 2., 2., 1.) : lens*vec4(point, 1.);
-  // The white lies well behind its pipe, so that it cuts nothing that the pipe
+  // The paper lies well behind its pipe, so that it cuts nothing that the pipe
   // touches.
   if (layer == 3) {
     vec4 behind = lens*vec4(point.xy, point.z - 1.6, 1.);
@@ -236,6 +236,8 @@ uniform vec3 lamp;
 uniform mat4 lampLens;
 // How many lines a radius has.
 uniform float fine;
+// 1 for black ink on white, 0 for white lines scratched into black.
+uniform float paper;
 uniform sampler2DShadow shadows;
 out vec4 color;
 
@@ -262,14 +264,17 @@ float lines(float u, float away, float s, float tone, float seed) {
   return mix(ink, tone, smoothstep(.45, 1.1, pixel));
 }
 
+// How thick a line is where it is this dark.
+float cut(float dark) { return mix(1. - dark, dark, paper); }
+
 void main() {
   vec3 n = normalize(normal), w = normalize(along), eye = normalize(vec3(0., 0., ${EYE}.) - point);
   // Every edge fades within a pixel: a pipe into its outline, the outline into
-  // the white around it, and that into what is behind.
+  // the paper around it, and that into what is behind.
   float rim = abs(dot(n, eye)), edge = clamp(rim/max(fwidth(rim), 1e-4)*(layer == 1 ? 1. : 2.), 0., 1.);
   float haze = .6*smoothstep(2., 32., -point.z);
-  if (layer == 3) { color = vec4(1., 1., 1., edge); return; }
-  if (layer != 1) { color = vec4(vec3(mix(1., .8*haze, edge)), 1.); return; }
+  if (layer == 3) { color = vec4(vec3(paper), edge); return; }
+  if (layer != 1) { color = vec4(vec3(abs(paper - edge*(1. - .8*haze))), 1.); return; }
 
   vec3 light = normalize(lamp - point), sideways = cross(w, eye);
   sideways = dot(sideways, sideways) > 1e-6 ? normalize(sideways) : vec3(1., 0., 0.);
@@ -286,29 +291,29 @@ void main() {
   }
   float bright = smoothstep(-.12, 1., lit);
   float tone = mix(1., .03, bright*bright*(1. - shade)) - .5*pow(1. - rim, 1.7)*(1. - .8*bright);
-  tone = clamp(tone, .1, .96)*(1. - haze);
+  tone = clamp(cut(tone), .1, .96)*(1. - haze);
 
-  float kind = mark.x, s = mark.y, ink = 1.;
+  float kind = mark.x, s = mark.y, ink = paper;
   if (kind < .5) {
     // Under a bead it is black, in tongues.
     float under = mark.z > 0. ? mark.z*(.72 + .9*noise(vec2(x*3.1 + 4., 1.))) : 0.;
-    ink = lines(x*fine*.5, away, s, mix(tone, 1.3 - haze, smoothstep(.35, .95, under)), 1.);
+    ink = lines(x*fine*.5, away, s, mix(tone, cut(1.3) - haze, smoothstep(.35, .95, under)), 1.);
   } else if (kind < 1.5) {
     // On a bead the lines go round.
     float aside = abs(x) + .25*(noise(vec2(floor(s*2.6*fine)*5.1, 2.)) - .5);
     float dark = .9*smoothstep(.45, 1.05, aside) + .8*smoothstep(-.05, -.95, dot(n, light)) + .45*shade;
-    ink = lines(s*1.3*fine, away, x*3., dark*(1. - haze), 3.);
+    ink = lines(s*1.3*fine, away, x*3., cut(dark)*(1. - haze), 3.);
   } else if (kind < 2.5) {
     ink = lines(x*fine*.6, away, s*3., tone, 17.);
   } else if (kind < 3.5) {
-    ink = lines(x*fine*.5, away, s, .55*shade - .05, 29.);
+    ink = lines(x*fine*.5, away, s, cut(.55*shade - .05), 29.);
   } else if (kind < 4.5) {
     // A few turns of thread catch the light.
     float t = smoothstep(0., .8, -dot(n, light))*smoothstep(1.02, .2, s);
-    ink = 1. - lines(s*3.4, away, x*3., .5*t, 5.)*step(.02, t);
+    ink = abs(paper - lines(s*3.4, away, x*3., .5*t, 5.)*step(.02, t));
   }
   if (kind < 2.5) ink = mix(1. - haze, ink, edge);
-  color = vec4(vec3(1. - ink), 1.);
+  color = vec4(vec3(abs(paper - ink)), 1.);
 }`;
 
 // The reader's view: a length at z = 0 keeps its size, and what is drawn lies
@@ -349,7 +354,7 @@ function drawing(canvas) {
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return null;
   gl.useProgram(program);
   const at = {};
-  for (const name of ["reach", "lens", "layer", "lamp", "lampLens", "fine"]) {
+  for (const name of ["reach", "lens", "layer", "lamp", "lampLens", "fine", "paper"]) {
     at[name] = gl.getUniformLocation(program, name);
   }
 
@@ -394,7 +399,6 @@ function drawing(canvas) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, dark);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadows, 0);
 
-  gl.clearColor(1, 1, 1, 1);
   gl.enable(gl.DEPTH_TEST);
   gl.enable(gl.CULL_FACE);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -410,9 +414,9 @@ function drawing(canvas) {
       gl.drawElementsInstanced(gl.TRIANGLES, shape[which][1], gl.UNSIGNED_SHORT, 2 * shape[which][0], shape.count);
     }
   };
-  // How much of each pipe is there, where the lamp is, and how many pixels a
-  // radius and a line take.
-  return (lengths, lamp, radius, line) => {
+  // How much of each pipe is there, where the lamp is, how many pixels a radius
+  // and a line take, and whether the paper is white (1) or black (0).
+  return (lengths, lamp, radius, line, paper) => {
     const { width, height } = canvas;
     const ends = lengths.map((length, i) => {
       const [at, way] = end(PIPES[i], length);
@@ -423,6 +427,8 @@ function drawing(canvas) {
     gl.uniform1fv(at.reach, [1e9, ...lengths.map((length) => length - 2)]);
     gl.uniform3fv(at.lamp, lamp);
     gl.uniform1f(at.fine, radius / line);
+    gl.uniform1f(at.paper, paper);
+    gl.clearColor(paper, paper, paper, 1);
     const lampLens = lampView(lamp, Math.max(46, 0.75 * height / radius));
     gl.uniformMatrix4fv(at.lampLens, false, lampLens);
 
@@ -454,15 +460,17 @@ const REST = [-26, 30, 44];
 // What index.js last told: the canvas's width and height, how many pixels a
 // point has (scale), whether the picture stays beside the words (stays), how
 // much of the tangle is to be cleared, 0 to 1 (wanted), where the mouse is from
-// the middle, and whether nothing is to move (still).
+// the middle, whether nothing is to move (still), and whether the page is white
+// (1) or black (0, paper).
 let told;
 let canvas;
 let draw;
 // What is shown: how much of the tangle is cleared, how much of the opening
-// has passed, and where the lamp is.
+// has passed, where the lamp is, and on what paper.
 let cleared;
 let opened;
 let lamp = REST;
+let paper;
 let last = 0;
 let asked = 0;
 
@@ -483,7 +491,8 @@ function show() {
     return length * (1 - gone * gone * (3 - 2 * gone)) * (1 - (1 - come) ** 3);
   });
   const { scale } = told;
-  draw?.(lengths, lamp, radius() * scale, Math.max(scale > 1.4 ? 2 : 2.8, 0.11 * radius()) * scale);
+  paper = told.paper;
+  draw?.(lengths, lamp, radius() * scale, Math.max(scale > 1.4 ? 2 : 2.8, 0.11 * radius()) * scale, paper);
 }
 
 function step(now) {
@@ -504,7 +513,7 @@ function ask() {
   const [width, height] = size();
   const fits = canvas.width === width && canvas.height === height;
   const lit = goal().every((x, i) => x === lamp[i]);
-  if (fits && lit && opened === OPENING && cleared === told.wanted) last = 0;
+  if (fits && lit && opened === OPENING && cleared === told.wanted && paper === told.paper) last = 0;
   else asked ||= requestAnimationFrame(step);
 }
 
