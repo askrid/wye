@@ -157,18 +157,26 @@ fn is_a_name(text: &str) -> bool {
 }
 
 /// Code within a sentence. A long one may break, also after an underscore or
-/// a dot in an address but not before an ellipsis, and a short one never does.
+/// between the names of an address, but not in the numbers of one or before an
+/// ellipsis. A short one never does.
 pub fn inline(code: &str) -> String {
     const LONG: usize = 18;
     if code.chars().count() <= LONG {
         return format!("<code>{}</code>", escape(code));
     }
     let words = code.split(' ').map(|word| {
-        if word.contains("://") {
-            whole(word).replace('.', ".<wbr>")
-        } else {
-            whole(word)
+        let word = whole(word);
+        if !word.contains("://") {
+            return word;
         }
+        let mut address = String::new();
+        for name in word.split_inclusive('.') {
+            if address.ends_with('.') && !name.starts_with(|c: char| c.is_ascii_digit()) {
+                address.push_str("<wbr>");
+            }
+            address.push_str(name);
+        }
+        address
     });
     let words: Vec<String> = words.collect();
     let words = words
@@ -252,6 +260,22 @@ mod tests {
             ),
         ] {
             assert_eq!(lines("bash", command), format!("<span>{html}</span>"));
+        }
+    }
+
+    #[test]
+    fn an_address_breaks_between_its_names_and_not_in_a_number() {
+        for (address, html) in [
+            (
+                "https://wye.example.com/v1",
+                "https://wye.<wbr>example.<wbr>com/v1",
+            ),
+            ("http://127.0.0.1:8080/v1", "http://127.0.0.1:8080/v1"),
+        ] {
+            assert_eq!(
+                inline(address),
+                format!("<code class=\"long\">{html}</code>")
+            );
         }
     }
 
