@@ -74,6 +74,7 @@ async fn usage_records_carry_claude_code_agent_headers() {
     );
     let h = Harness::provider_key(answering(|| sse(full(StatusCode::OK, MISS)))).await;
     let req = messages()
+        .header("user-agent", "claude-cli/2.1.358 (external, cli)")
         .header("x-claude-code-request-class", "subagent")
         .header("x-claude-code-agent-type", "Explore")
         .header("x-claude-code-agent-id", "a-1")
@@ -90,6 +91,7 @@ async fn usage_records_carry_claude_code_agent_headers() {
     read_body(h.send(req, "{}").await).await;
 
     let record = h.usage_record().await;
+    assert_eq!(record["client"], "claude-cli/2.1.358");
     assert_eq!(record["request_class"], "subagent");
     assert_eq!(record["agent_type"], "Explore");
     assert_eq!(record["agent_id"], "a-1");
@@ -111,7 +113,13 @@ async fn usage_records_carry_claude_code_agent_headers() {
     // Without the headers, none of the fields appear.
     read_body(h.send(messages(), "{}").await).await;
     let record = h.usage_record().await;
-    for field in ["request_class", "agent_id", "prompt_id", "after_compaction"] {
+    for field in [
+        "client",
+        "request_class",
+        "agent_id",
+        "prompt_id",
+        "after_compaction",
+    ] {
         assert!(record.get(field).is_none(), "{field}");
     }
     assert_eq!(record["cache_miss"], "unexplained");

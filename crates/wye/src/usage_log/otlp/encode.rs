@@ -100,6 +100,7 @@ pub(super) fn write_record_attributes(buf: &mut Vec<u8>, line: &Line<'_>) {
             ),
             (attr::UPSTREAM, line.upstream.map(Value::Str)),
             (attr::SUBJECT, line.subject.map(Value::Str)),
+            ("wye.client", line.client.map(Value::Str)),
             ("session.id", line.session_id.map(Value::Str)),
             (attr::REQUEST_CLASS, line.request_class.map(Value::Str)),
             ("gen_ai.agent.name", line.agent_type.map(Value::Str)),
@@ -177,7 +178,10 @@ pub(super) fn write_span(
     let (trace_id, parent) = match line.traceparent.and_then(parse_traceparent) {
         Some((trace, parent)) => (TraceId::Given(trace), Some(parent)),
         None => match line.session_id {
-            Some(session) => (TraceId::Derived(session_trace_id(session)), None),
+            Some(session) => (
+                TraceId::Derived(session_trace_id(session, line.subject)),
+                None,
+            ),
             None => (TraceId::Derived(drawn.try_into().unwrap_or_default()), None),
         },
     };
@@ -275,12 +279,18 @@ impl fmt::Display for Hex<'_> {
     }
 }
 
-/// The trace id of a session: the first 16 bytes of
-/// SHA-256(`wye.session` NUL session id), so every replica derives the same id.
-fn session_trace_id(session: &str) -> [u8; 16] {
+/// The trace id of a session: the first 16 bytes of SHA-256(`wye.session` NUL
+/// session id), so every replica derives the same id. NUL and the subject of
+/// the caller's token follow, if there is one, because an id may be unique on
+/// one machine only: Goose counts the sessions of a day, `20261230_1`.
+fn session_trace_id(session: &str, subject: Option<&str>) -> [u8; 16] {
     let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
     ctx.update(b"wye.session\0");
     ctx.update(session.as_bytes());
+    if let Some(subject) = subject {
+        ctx.update(b"\0");
+        ctx.update(subject.as_bytes());
+    }
     ctx.finish()
         .as_ref()
         .first_chunk()
@@ -360,7 +370,7 @@ mod tests {
         assert_eq!(first.len(), 1);
         assert_eq!(second.len(), 3, "the request span and two tool spans");
         let trace = first[0]["traceId"].as_str().unwrap();
-        assert_eq!(trace, Hex(&session_trace_id("s-1")).to_string());
+        assert_eq!(trace, Hex(&session_trace_id("s-1", None)).to_string());
         assert!(second.iter().all(|s| s["traceId"] == trace));
         assert_ne!(first[0]["spanId"], second[0]["spanId"]);
 
@@ -421,10 +431,14 @@ mod tests {
 
     #[test]
     fn session_trace_ids_are_stable_and_distinct() {
-        let a = session_trace_id("s-1");
+        let a = session_trace_id("s-1", None);
         assert_eq!(Hex(&a).to_string().len(), 32);
-        assert_eq!(a, session_trace_id("s-1"));
-        assert_ne!(a, session_trace_id("s-2"));
+        assert_eq!(a, session_trace_id("s-1", None));
+        assert_ne!(a, session_trace_id("s-2", None));
+        // Two people may have a session of the same id.
+        let alice = session_trace_id("s-1", Some("alice"));
+        assert_ne!(alice, session_trace_id("s-1", Some("bob")));
+        assert_ne!(alice, a);
     }
 
     #[test]

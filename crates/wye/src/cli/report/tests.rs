@@ -290,6 +290,85 @@ fn splits_cost_by_upstream_when_records_name_one() {
     assert!(!out.contains("By upstream"), "{out}");
 }
 
+/// The rows under `title`: each one's name and its number of requests.
+fn rows(out: &str, title: &str) -> Vec<String> {
+    let section = out.split(&format!("\n{title}\n")).nth(1);
+    section
+        .unwrap_or_else(|| panic!("no {title} in\n{out}"))
+        .lines()
+        .skip(2) // the header
+        .take_while(|l| l.starts_with("  "))
+        .map(|l| l.split_whitespace().take(2).collect::<Vec<_>>().join(" "))
+        .collect()
+}
+
+#[test]
+fn a_table_is_there_when_it_splits_the_total() {
+    let line = |fields: &str| format!("{{\"event\":\"request\",\"session_id\":\"s\"{fields}}}\n");
+    let report = |lines: &[String]| report(lines.concat().as_bytes(), Paint::OFF).unwrap();
+    let claude = line(r#","client":"claude-cli/2.1.358","request_class":"main","input_tokens":5"#);
+    let newer = line(r#","client":"claude-cli/2.2.0","request_class":"main","input_tokens":5"#);
+    let crush = line(r#","client":"Charm-Crush/v1.2.1","input_tokens":20"#);
+    let goose = line(r#","input_tokens":7"#);
+
+    // Two versions of a client are one client.
+    let out = report(&[claude.clone(), newer.clone()]);
+    assert_eq!(rows(&out, "By request class"), ["all 2", "main 2"]);
+    assert!(!out.contains("By client"), "{out}");
+
+    // Goose names no client, as records before Wye 0.3.
+    let out = report(&[claude.clone(), goose.clone()]);
+    assert_eq!(
+        rows(&out, "By request class"),
+        ["all 2", "(unclassified) 1", "main 1"]
+    );
+    assert!(!out.contains("By client"), "{out}");
+
+    let out = report(&[claude, newer, crush.clone(), goose.clone()]);
+    assert_eq!(
+        rows(&out, "By client"),
+        ["Charm-Crush 1", "claude-cli 2", "(unnamed) 1"]
+    );
+
+    // No request says what it was for.
+    let out = report(&[crush, goose]);
+    assert_eq!(rows(&out, "Total"), ["all 2"]);
+    assert!(!out.contains("By request class"), "{out}");
+}
+
+#[test]
+fn two_people_may_have_a_session_of_the_same_id() {
+    let line = |subject: &str, tokens: &str| {
+        format!(
+            "{{\"event\":\"request\",\"session_id\":\"20261230_1\"{subject},\
+             \"cache_miss\":\"unexplained\",\"cache_creation_input_tokens\":{tokens}}}\n"
+        )
+    };
+    let (alice, bob) = (r#","subject":"alice""#, r#","subject":"bob""#);
+    // A refused request has no subject; it is no session of a third person.
+    let refused = "{\"event\":\"request\",\"session_id\":\"20261230_1\",\"status\":401}\n";
+    let log = [
+        refused.to_owned(),
+        line(alice, "100"),
+        line(bob, "300"),
+        line(alice, "100"),
+        refused.to_owned(),
+    ];
+    let out = report(log.concat().as_bytes(), Paint::OFF).unwrap();
+    assert!(out.starts_with("5 requests in 2 sessions;"), "{out}");
+    assert!(
+        flat(&out).contains("1 unexplained; expected: 2 session starts"),
+        "{out}"
+    );
+    let top: Vec<_> = out
+        .lines()
+        .skip_while(|l| !l.starts_with("Top sessions"))
+        .skip(3)
+        .map(|l| l.split_whitespace().take(2).collect::<Vec<_>>().join(" "))
+        .collect();
+    assert_eq!(top, ["20261230 1", "bob", "20261230 4", "alice"], "{out}");
+}
+
 #[test]
 fn counts_failovers_by_upstream_and_reason() {
     let log = r#"{"event":"request","outcome":"completed","upstream":"b","failovers":[{"upstream":"a","reason":"429"}]}
@@ -320,7 +399,7 @@ fn only_what_happened_is_reported() {
 "#;
     let out = report(log.as_bytes(), Paint::OFF).unwrap();
     assert!(
-        flat(&out).starts_with("1 request in 1 session; outcomes: completed 1 By request class "),
+        flat(&out).starts_with("1 request in 1 session; outcomes: completed 1 Total "),
         "{out}"
     );
     assert!(!out.contains("skipped"), "{out}");
@@ -524,14 +603,13 @@ fn the_home_log_is_read_after_its_rotated_files() {
 #[test]
 fn a_record_with_escaped_strings_is_read_unescaped() {
     let log = r#"{"event":"request","outcome":"completed","subject":"al\"ice","session_id":"s-1","request_class":"main","input_tokens":1,"tool_calls":{"Bash":1}}
-{"event":"request","outcome":"completed","subject":"bob","session_id":"s-1","request_class":"main","input_tokens":1,"tool_calls":{"Bash":2}}
+{"event":"request","outcome":"completed","subject":"al\"ice","session_id":"s-1","request_class":"main","input_tokens":1,"tool_calls":{"Bash":2}}
 "#;
     let out = report(log.as_bytes(), Paint::OFF).unwrap();
     assert!(
         flat(&out).starts_with("2 requests in 1 session; outcomes: completed 2 "),
         "{out}"
     );
-    // The first subject seen is the session's.
     assert!(out.contains("\n    al\"ice\n"), "{out}");
     let row = |name: &str| {
         out.lines()

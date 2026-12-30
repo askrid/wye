@@ -71,6 +71,9 @@ pub(super) struct Line<'a> {
     pub(super) upstream: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) subject: Option<&'a str>,
+    /// The program, by its own word: a label like the agent's, no proof.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) client: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) session_id: Option<&'a str>,
     /// Only for the OTLP span; not part of the JSON line.
@@ -158,6 +161,7 @@ impl Line<'_> {
             response_headers_ms: None,
             upstream: None,
             subject: None,
+            client: None,
             session_id: None,
             traceparent: None,
             request_class: None,
@@ -243,6 +247,10 @@ pub(super) fn line<'a>(r: &'a Record, context: &Context<'a>) -> Line<'a> {
         response_headers_ms: r.seen.as_ref().map(|seen| ms(seen.headers_after)),
         upstream: r.info.upstream.as_deref(),
         subject: r.info.identity.as_ref().map(|i| &*i.subject),
+        client: headers
+            .user_agent
+            .as_ref()
+            .and_then(|v| agent::client(v.as_bytes())),
         session_id: label(r.info.session_id.as_ref()),
         traceparent: r.info.traceparent.as_ref().and_then(|v| v.to_str().ok()),
         request_class: headers.request_class.map(|c| c.as_str()),

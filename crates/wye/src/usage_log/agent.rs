@@ -1,10 +1,11 @@
-//! What a request's headers say about the agent behind it: the session, the
-//! subagent, and the hints only Claude Code sends. Every agent has names of
-//! its own, mapped here onto the same fields. Captured on the request path
-//! and validated in the writer task (see [`gateway_core::agent`]).
+//! What a request's headers say about the agent behind it: the program, the
+//! session, the subagent, and the hints only Claude Code sends. Every agent
+//! has names of its own, mapped here onto the same fields. Captured on the
+//! request path and validated in the writer task (see
+//! [`gateway_core::agent`]).
 
 use gateway_core::agent::{self, Compaction, RequestClass};
-use http::{HeaderMap, HeaderName, HeaderValue};
+use http::{HeaderMap, HeaderName, HeaderValue, header::USER_AGENT};
 use serde::ser::{Serialize, SerializeSeq, Serializer};
 
 /// Claude Code's session, read before any other.
@@ -57,6 +58,8 @@ const ORIGINATOR: HeaderName = HeaderName::from_static("originator");
 /// request's header bytes, and validated only when the record is written.
 #[derive(Default)]
 pub(crate) struct AgentHeaders {
+    /// The whole `User-Agent`; the record keeps its first word.
+    pub(super) user_agent: Option<HeaderValue>,
     pub(super) request_class: Option<RequestClass>,
     pub(super) compaction: Option<Compaction>,
     /// The first main-conversation request after a compaction
@@ -94,6 +97,7 @@ impl AgentHeaders {
         };
         let parent_session = get(PARENT_SESSION_ID);
         Self {
+            user_agent: get(USER_AGENT).cloned(),
             request_class: RequestClass::parse(get(REQUEST_CLASS).map(bytes))
                 .or_else(|| {
                     RequestClass::from_codex_subagent(codex_subagent.map(bytes), is_codex())

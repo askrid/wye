@@ -13,6 +13,7 @@ Wye writes one line of JSON for each request, when the answer has ended. This on
   "duration_ms": 4163.01,
   "response_headers_ms": 624.94,
   "upstream": "aws",
+  "client": "claude-cli/2.1.358",
   "session_id": "7f2c4a10-8e1b-4d3a-9c55-2b6e0d1f9a33",
   "request_class": "subagent",
   "agent_type": "Explore",
@@ -51,6 +52,7 @@ A field that has nothing to say is left out. No record has a prompt, an answer o
 | `upstream` | The `id` of the upstream that answered, or of the last one tried |
 | `failovers` | The upstreams that didn't take the request before, and why |
 | `subject` | Whose token it was |
+| `client` | From Wye 0.3 on, the program, by the name it gives itself in `User-Agent`. It can claim any name |
 | `session_id` | The session, if the agent [sends its id](coding-agents.md#what-the-log-says) |
 
 ## Outcomes

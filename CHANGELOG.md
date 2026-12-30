@@ -4,6 +4,8 @@
 
 - The gateway's address works with and without `/v1` at its end, for every API and for the model list. Some clients add the `/v1` themselves and others expect it in the address, and the wrong one of the two used to answer every request with a 404.
 - The log has the session of most agents, on every API. OpenCode, Kilo Code, Crush, Goose, Grok Build and Mistral Vibe send it in headers that Wye didn't read before, Hermes Agent, Pi, Qwen Code and OpenClaw do so with a setting, and an app can send `x-session-id`. Requests of OpenCode's and Kilo Code's subagents count toward the session that started them, with the class `subagent`. With several providers for one API, a session of these agents now stays with one provider by its own id instead of the token's. One that is open while you update can move once, and then pays for its cache again.
+- The log says which program sent a request, in a new field `client` (`wye.client` in OpenTelemetry). It's the first word of the request's `User-Agent`, such as `claude-cli/2.1.358`. `wye report` has a table by client once there are two, and one by class only if a request has a class.
+- `wye report` no longer adds up the sessions of two people that have the same id, and each gets a trace of its own. Goose counts the sessions of a day on each machine, so everyone's first is `20261230_1`.
 - `wye report` cuts the ids of sessions and prompts where they differ, no longer always after eight characters.
 
 ## 0.2.0

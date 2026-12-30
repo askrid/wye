@@ -15,8 +15,10 @@ async fn usage_records_are_exported_as_otlp_logs() {
     )
     .await;
     const PARENT: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
-    let res = h.send(messages().header("traceparent", PARENT), "{}").await;
-    read_body(res).await;
+    let req = messages()
+        .header("traceparent", PARENT)
+        .header("user-agent", "claude-cli/2.1.358 (external, cli)");
+    read_body(h.send(req, "{}").await).await;
     h.usage_record().await;
     // A partly filled batch goes out within the one-second flush interval;
     // shutdown exports the cumulative metrics once more.
@@ -99,6 +101,10 @@ async fn usage_records_are_exported_as_otlp_logs() {
         "claude-test"
     );
     assert_eq!(attribute("session.id").unwrap()["stringValue"], "s-1");
+    assert_eq!(
+        attribute("wye.client").unwrap()["stringValue"],
+        "claude-cli/2.1.358"
+    );
     assert_eq!(
         attribute("http.response.status_code").unwrap()["intValue"],
         "200"

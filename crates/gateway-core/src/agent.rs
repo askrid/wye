@@ -1,6 +1,6 @@
-//! Coding agents' per-request signals: Claude Code's agent structure and
-//! gateway hint headers (request class, agent type, compaction, prompt id),
-//! and Codex's subagent and thread headers, mapped onto the same fields.
+//! What agents say about each request: the program it came from, and from
+//! Claude Code and Codex its class, the subagent behind it, compaction, and
+//! the prompt, mapped onto the same fields.
 //!
 //! Values are client-supplied. They only ever label telemetry, never
 //! authorize anything, and are parsed into closed vocabularies or bounded
@@ -113,11 +113,24 @@ impl Compaction {
 /// Claude Code sends UUIDs, built-in agent type names, and name-based
 /// teammate ids, which all fit; anything else is dropped rather than escaped.
 pub fn label(value: &[u8]) -> Option<&str> {
+    bounded(value, b"-_.:")
+}
+
+/// The program that sent a request, by its own word: the first word of its
+/// `User-Agent`, such as `claude-cli/2.1.358` or `opencode/latest/2.7.0/cli`.
+/// Bounded like a [`label`], with the `/` and `+` that versions need.
+pub fn client(user_agent: &[u8]) -> Option<&str> {
+    bounded(user_agent.split(|&b| b == b' ').next()?, b"-_.:/+")
+}
+
+/// `value` when it is 1 to [`MAX_LABEL_BYTES`] letters, digits, and bytes of
+/// `others`.
+fn bounded<'v>(value: &'v [u8], others: &[u8]) -> Option<&'v str> {
     let valid = !value.is_empty()
         && value.len() <= MAX_LABEL_BYTES
         && value
             .iter()
-            .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'));
+            .all(|b| b.is_ascii_alphanumeric() || others.contains(b));
     valid.then(|| std::str::from_utf8(value).ok()).flatten()
 }
 
@@ -235,6 +248,35 @@ mod tests {
             Compaction::parse(Some(b"x".repeat(5000).as_slice())),
             Some(Compaction::Other)
         );
+    }
+
+    /// What agents and SDKs sent on December 30, 2026.
+    #[test]
+    fn a_client_is_the_first_word_of_its_user_agent() {
+        let named = |user_agent: &str, expected: &str| {
+            let read = client(user_agent.as_bytes());
+            assert_eq!(read.unwrap_or_default(), expected, "{user_agent}");
+        };
+        named(
+            "claude-cli/2.1.358 (external, sdk-cli)",
+            "claude-cli/2.1.358",
+        );
+        named(
+            "codex_exec/0.180.0 (Mac OS 26.7.1; x86_64) xterm-256color",
+            "codex_exec/0.180.0",
+        );
+        named("opencode/latest/2.7.0/cli", "opencode/latest/2.7.0/cli");
+        named("OpenAI/Python 3.76.1", "OpenAI/Python");
+        named("node-fetch", "node-fetch");
+        named("tool/1.0.0-rc.1+build.5", "tool/1.0.0-rc.1+build.5");
+        // Nothing usable: no word, a character outside the alphabet, or too
+        // long.
+        named("", "");
+        named("(compatible)", "");
+        named("me@example.com", "");
+        named("tab\there", "");
+        named(&"x".repeat(MAX_LABEL_BYTES + 1), "");
+        assert_eq!(client(b"caf\xe9/1"), None);
     }
 
     #[test]

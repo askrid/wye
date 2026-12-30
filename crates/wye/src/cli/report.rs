@@ -2,8 +2,8 @@
 //! to stdout or its `--usage-log`), offline and with no telemetry backend,
 //! optionally from a time on.
 //!
-//! It answers what the gateway cannot per request: totals per Claude Code
-//! session and prompt, spend by request class, and which cache misses are
+//! It answers what the gateway cannot per request: totals per session and
+//! prompt, spend by request class and by client, and which cache misses are
 //! regressions. A miss on the first cache write of a session or a subagent
 //! (a conversation of its own) is expected; one request cannot know it is
 //! first, but the whole log can.
@@ -37,6 +37,13 @@ use render::render;
 /// Rows shown in the session and prompt rankings.
 const TOP: usize = 10;
 
+/// The class of a request that names none: from an SDK, or from an agent
+/// that doesn't say what its requests are for.
+const UNCLASSIFIED: &str = "(unclassified)";
+/// The client of a request without a usable `User-Agent`, and of every
+/// record written before Wye 0.3.
+const UNNAMED: &str = "(unnamed)";
+
 /// The usage-record fields the report reads; everything else is ignored, so
 /// every format version reads alike: v2 renamed only `path`, which the
 /// report does not read, and v3 split `upstream_error`'s values, which it
@@ -62,6 +69,8 @@ struct Record<'a> {
     upstream: Option<Text<'a>>,
     #[serde(borrow)]
     subject: Option<Text<'a>>,
+    #[serde(borrow)]
+    client: Option<Text<'a>>,
     #[serde(borrow)]
     session_id: Option<Text<'a>>,
     #[serde(borrow)]
@@ -220,6 +229,7 @@ impl Group {
 #[derive(Default)]
 struct Session {
     group: Group,
+    /// From the first record that has one: a refused request may not.
     subject: Option<String>,
     compactions: u64,
     /// The first cache write of the session's main thread. Earlier requests
@@ -228,6 +238,18 @@ struct Session {
     /// The first cache write of each subagent, by agent id: a conversation
     /// of its own, with a prompt cache of its own.
     subagents: HashMap<String, Option<FirstWrite>>,
+}
+
+impl Session {
+    /// Whether a record from `subject` with this session's id belongs to it.
+    /// Two people's never do: some agents give out ids that are unique on one
+    /// machine only, as Goose counts the sessions of a day (`20261230_1`).
+    fn may_be_of(&self, subject: Option<&str>) -> bool {
+        match (self.subject.as_deref(), subject) {
+            (Some(own), Some(subject)) => own == subject,
+            _ => true,
+        }
+    }
 }
 
 /// When a conversation first wrote to its cache, and the cache-miss label
@@ -323,17 +345,20 @@ struct Summary {
     /// `upstream_error` and `truncated` outcomes by why.
     upstream_errors: HashMap<String, u64>,
     classes: HashMap<String, Group>,
+    /// Programs, by their names without a version.
+    clients: HashMap<String, Group>,
     /// Route upstreams, by the id records name them by.
     upstreams: HashMap<String, Group>,
     /// Rejections that moved requests on, by (upstream, reason).
     failovers: HashMap<(String, String), u64>,
-    sessions: HashMap<String, Session>,
+    /// By id. More than one of an id are those of different people.
+    sessions: HashMap<String, Vec<Session>>,
     prompts: HashMap<String, Group>,
     /// Per tool: calls with a reported duration, their total ms, and calls
     /// responses requested.
     tools: HashMap<String, (u64, u64, u64)>,
     misses: HashMap<String, u64>,
-    /// Per (target, rule): requests and the clients (subjects) that sent them.
+    /// Per (target, rule): requests and the subjects that sent them.
     upgrades: HashMap<(String, String), (u64, Vec<String>)>,
 }
 
@@ -351,9 +376,11 @@ impl Summary {
         if let Some(error) = r.upstream_error.as_deref() {
             at(&mut self.upstream_errors, error, |n| *n += 1);
         }
-        // No request-class hint: an SDK caller, or an agent without them.
-        let class = r.request_class.as_deref().unwrap_or("(unclassified)");
+        let class = r.request_class.as_deref().unwrap_or(UNCLASSIFIED);
         at(&mut self.classes, class, |group| group.add(r));
+        let client = r.client.as_deref().unwrap_or(UNNAMED);
+        let name = client.split('/').next().unwrap_or(client);
+        at(&mut self.clients, name, |group| group.add(r));
         if let Some(upstream) = r.upstream.as_deref() {
             at(&mut self.upstreams, upstream, |group| group.add(r));
         }
@@ -375,9 +402,9 @@ impl Summary {
                     .entry((target.to_string(), rule.to_string()))
                     .or_default();
                 entry.0 += 1;
-                let client = r.subject.as_deref().unwrap_or("(no token)");
-                if !entry.1.iter().any(|c| c == client) {
-                    entry.1.push(client.to_owned());
+                let subject = r.subject.as_deref().unwrap_or("(no token)");
+                if !entry.1.iter().any(|s| s == subject) {
+                    entry.1.push(subject.to_owned());
                 }
             }
         }
@@ -394,11 +421,16 @@ impl Summary {
             at(&mut self.prompts, prompt, |group| group.add(r));
         }
         if let Some(id) = r.session_id.as_deref() {
-            at(&mut self.sessions, id, |session| {
+            let subject = r.subject.as_deref();
+            at(&mut self.sessions, id, |sessions: &mut Vec<Session>| {
+                let session = match sessions.iter_mut().find(|s| s.may_be_of(subject)) {
+                    Some(session) => session,
+                    None => sessions.push_mut(Session::default()),
+                };
                 session.group.add(r);
                 session.compactions += u64::from(r.compaction.is_some());
                 if session.subject.is_none() {
-                    session.subject = r.subject.as_deref().map(str::to_owned);
+                    session.subject = subject.map(str::to_owned);
                 }
                 if r.cache_creation_input_tokens.is_some_and(|n| n > 0) {
                     let miss = r.cache_miss.as_deref();
@@ -417,7 +449,7 @@ impl Summary {
     /// main thread and of its subagents: expected.
     fn starts(&self) -> Starts {
         let mut starts = Starts::default();
-        for session in self.sessions.values() {
+        for session in self.sessions.values().flatten() {
             starts.sessions += u64::from(unexplained(&session.first_write));
             starts.subagents += session
                 .subagents

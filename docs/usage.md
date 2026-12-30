@@ -18,13 +18,15 @@ By request class
 
 ## Reading the report
 
-- `class` is what the agent says a request was for. `main` is your conversation, `subagent` and `workflow` are agents it started, `compaction` is the summary that shortens a long conversation, and `auxiliary` is side work such as session titles. Claude Code and Codex say it for every request. Those of [other agents](coding-agents.md#what-the-log-says) and of SDKs are mostly `(unclassified)`.
+- `class` is what the agent says a request was for. `main` is your conversation, `subagent` and `workflow` are agents it started, `compaction` is the summary that shortens a long conversation, and `auxiliary` is side work such as session titles. Claude Code and Codex say it for every request. Those of [other agents](coding-agents.md#what-the-log-says) and of SDKs are mostly `(unclassified)`. If no request has a class, the table is only the total.
 - `cache read` counts prompt tokens the provider still had in its cache, and `cache write` the ones it stored for the next request. `input` is the rest of the prompt.
 - `hit` is the share of the prompt that came from the cache.
 - `cost` appears once the config has [prices](#adding-prices). A `+` behind it means that something is missing, because at least one request in the row has no cost or [only part of it](#what-a-cost-leaves-out). A refused request has none, so a `+` is common.
 - `time model` adds up how long the requests took, and `time tools` how long Claude Code says its tools ran. Agents work in parallel, so either can be longer than you waited.
 
 Most parts below the table appear only when there is something in them.
+
+"By client" and "By upstream" split the same numbers by program and by [provider](providers.md), once there are two. "By client" is new in Wye 0.3. It lists a program under the name it gives itself, so your own app may appear as its SDK, such as `OpenAI`.
 
 "Failovers" counts how often a provider [didn't take a request](providers.md), and "Upgrade issues" the requests that [the model you plan to move to](models.md) would reject.
 

@@ -1,5 +1,6 @@
-//! The report as text: totals, tables by request class and upstream, cache
-//! misses, upgrade issues, failovers, tools, and the top sessions and prompts.
+//! The report as text: totals, tables by request class, client, and upstream,
+//! cache misses, upgrade issues, failovers, tools, and the top sessions and
+//! prompts.
 //! Every line fits 80 columns: counts of tokens are compact (`635M`), times
 //! read as `4h01m`, and long names are cut.
 
@@ -7,7 +8,7 @@ use std::{cmp::Reverse, collections::HashMap, fmt::Write as _};
 
 use gateway_core::agent::CacheMiss;
 
-use super::{Group, Summary, TOP};
+use super::{Group, Summary, TOP, UNCLASSIFIED, UNNAMED};
 use crate::cli::{
     paint::Paint,
     text::{plural, wrap},
@@ -44,7 +45,11 @@ pub(super) fn render(s: &Summary, paint: Paint) -> String {
         &format!(
             "{} in {}{window}{}; outcomes: {}",
             plural(s.total.requests, "request", "requests"),
-            plural(s.sessions.len() as u64, "session", "sessions"),
+            plural(
+                s.sessions.values().flatten().count() as u64,
+                "session",
+                "sessions"
+            ),
             skipped(s),
             pairs(&s.outcomes)
         ),
@@ -60,24 +65,29 @@ pub(super) fn render(s: &Summary, paint: Paint) -> String {
         let _ = writeln!(out, "upstream errors: {}", pairs(&s.upstream_errors));
     }
 
-    columns.title(&mut out, "By request class");
-    columns.header(&mut out, "class");
+    let classified = s.classes.keys().any(|class| class != UNCLASSIFIED);
+    let (title, first) = if classified {
+        ("By request class", "class")
+    } else {
+        ("Total", "")
+    };
+    columns.title(&mut out, title);
+    columns.header(&mut out, first);
     columns.row(&mut out, "all", &s.total);
-    let mut classes: Vec<_> = s.classes.iter().collect();
-    classes.sort_by_key(|&(n, g)| (Reverse(g.tokens.total()), n));
-    for (name, group) in classes {
-        columns.row(&mut out, name, group);
+    if classified {
+        columns.rows(&mut out, &s.classes);
     }
 
-    // One upstream would repeat the "all" row.
+    // One client or one upstream would repeat the "all" row.
+    if s.clients.keys().filter(|name| *name != UNNAMED).count() > 1 {
+        columns.title(&mut out, "By client");
+        columns.header(&mut out, "client");
+        columns.rows(&mut out, &s.clients);
+    }
     if s.upstreams.len() > 1 {
         columns.title(&mut out, "By upstream");
         columns.header(&mut out, "upstream");
-        let mut upstreams: Vec<_> = s.upstreams.iter().collect();
-        upstreams.sort_by_key(|&(n, _)| n);
-        for (name, group) in upstreams {
-            columns.row(&mut out, name, group);
-        }
+        columns.rows(&mut out, &s.upstreams);
     }
     if !s.failovers.is_empty() {
         columns.title(
@@ -142,7 +152,7 @@ pub(super) fn render(s: &Summary, paint: Paint) -> String {
     if !s.tools.is_empty() {
         columns.title(
             &mut out,
-            "Tools: calls the model requested; calls Claude Code timed, and their time",
+            "Tools: calls the model requested; calls the client timed, and their time",
         );
         let mut tools: Vec<_> = s.tools.iter().collect();
         tools.sort_by_key(|&(n, t)| (Reverse((t.1, t.2)), n));
@@ -175,9 +185,13 @@ pub(super) fn render(s: &Summary, paint: Paint) -> String {
     let mut sessions: Vec<_> = s
         .sessions
         .iter()
+        .flat_map(|(id, sessions)| sessions.iter().map(move |session| (id, session)))
         .filter(|(_, session)| session.group.tokens.total() > 0)
         .collect();
-    sessions.sort_by_key(|&(n, g)| (Reverse(g.group.tokens.total()), n));
+    sessions.sort_by_key(|&(id, session)| {
+        let tokens = session.group.tokens.total();
+        (Reverse(tokens), id, &session.subject)
+    });
     for (id, session) in sessions.iter().take(TOP) {
         columns.row(&mut out, short(id, s.sessions.keys()), &session.group);
         // The subject and compactions on a line of their own: a subject
@@ -236,6 +250,15 @@ impl Columns {
             let _ = write!(out, " {:>9}", "cost");
         }
         let _ = writeln!(out, " {:>5} {:>5}", "model", "tools");
+    }
+
+    /// A row for each group, the one with the most tokens first.
+    fn rows(&self, out: &mut String, groups: &HashMap<String, Group>) {
+        let mut groups: Vec<_> = groups.iter().collect();
+        groups.sort_by_key(|&(name, group)| (Reverse(group.tokens.total()), name));
+        for (name, group) in groups {
+            self.row(out, name, group);
+        }
     }
 
     fn row(&self, out: &mut String, name: &str, g: &Group) {

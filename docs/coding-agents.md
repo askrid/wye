@@ -311,6 +311,8 @@ Most agents send the id of their session as well, in a header. From Wye 0.3 on, 
 | OpenClaw | For a Claude model that you list in its file with `"compat": { "sendSessionAffinityHeaders": true }` |
 | Aider, Cline, Continue, Copilot CLI | No |
 
+From Wye 0.3 on, the log also says which program sent a request, as the program calls itself: `claude-cli/2.1.358`, `codex_exec/0.180.0` or `opencode/latest/2.7.0/cli`. Goose gives no name. Aider, Cline, Continue, Hermes Agent and OpenClaw give that of a library they use, such as `OpenAI/Python`.
+
 `wye report` shows what each session cost, and with [several providers](providers.md#sharing-sessions-between-providers) a session stays with one of them. A subagent of Crush, Goose, Grok Build or Hermes Agent is a session of its own.
 
 Only Claude Code and Codex say what each request was for. `wye report` counts the others' as `(unclassified)`, except for the subagents of Kilo Code and OpenCode.
