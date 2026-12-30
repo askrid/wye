@@ -5,7 +5,6 @@
 body > header { position: sticky; top: 0; z-index: 1; max-width: none; height: 3.5rem; margin-inline: calc(-1 * var(--side)); padding: 0 var(--side); border-bottom: 1px solid var(--line); background: var(--paper); font-size: min(1.0625rem, 5.5vw); }
 body > header > a { font-weight: 700; }
 body > header img { margin-right: 0.5rem; vertical-align: -0.2rem; }
-kbd { padding: 0 0.35rem; border: 1px solid var(--line); border-radius: 4px; font-size: 0.75rem; line-height: 1.5; }
 
 main { max-width: 40rem; margin-inline: auto; }
 
@@ -40,21 +39,17 @@ dd { margin: 0.2em 0 0; }
 #pages div p { display: none; }
 #pages div ul { padding: 0.2em 0 0 0.9em; }
 
-/* The search. */
-dialog { width: min(40rem, 100vw - 2.5rem); max-height: min(38rem, 80vh); margin: 10vh auto auto; padding: 0; overflow-y: auto; border: 1px solid light-dark(transparent, #383838); border-radius: 6px; background: var(--paper); color: var(--ink); box-shadow: 0 1rem 4rem rgb(0 0 0 / 0.3); }
+/* The search lies over the header, and on a wide screen its field stands where
+   the button that opened it does. Its list has styles of its own (search.css). */
+dialog { inset: 0 0 auto; width: auto; max-width: none; max-height: 100dvh; margin: 0; padding: 0; overflow-y: auto; overscroll-behavior: contain; border: 0; background: light-dark(var(--paper), var(--panel)); color: var(--ink); --in: max(var(--side), 50% - 20rem); }
+/* The page behind it stays where it is. */
+:root:has(dialog[open]) { overflow: hidden; scrollbar-gutter: stable; }
 dialog::backdrop { background: light-dark(rgb(0 0 0 / 0.35), rgb(0 0 0 / 0.6)); }
-dialog form { position: sticky; top: 0; display: flex; align-items: center; gap: 1rem; padding: 0.4rem 1.25rem; border-bottom: 1px solid var(--line); background: var(--paper); }
-dialog input { flex: 1; min-width: 0; padding: 0.6rem 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
-dialog form button { color: var(--quiet); font-size: var(--middle); }
-dialog p { margin: 0; padding: 0.7rem 1.25rem 0.3rem; color: var(--quiet); font-size: var(--small); }
-dialog p:empty { display: none; }
-dialog ol { margin: 0; padding: 0 0.5rem 0.5rem; list-style: none; }
-dialog li { margin: 0; }
-dialog li a:any-link { display: block; padding: 0.5rem 0.75rem; border-radius: 4px; color: var(--quiet); font-size: var(--small); line-height: 1.45; text-decoration: none; }
-dialog li b { margin-right: 0.35rem; color: var(--ink); font-size: var(--middle); font-weight: 600; }
-dialog li span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-dialog li a:is(:hover, :focus), dialog:has(input:focus) li:first-child a { outline: 0; background: var(--panel); }
-mark { background: light-dark(#ffe9a8, #5a4600); color: var(--ink); }
+search { position: sticky; top: 0; display: flex; align-items: center; gap: 0.75rem; min-height: 3.5rem; padding: 0 var(--in); background: inherit; box-shadow: 0 1px var(--line); }
+search input { flex: 1; align-self: stretch; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
+search ::placeholder { color: var(--quiet); opacity: 1; }
+search p { margin: 0; color: var(--quiet); font-size: var(--small); }
+search button { margin-left: auto; }
 
 /* The list opens from the menu, over the page. */
 @media (max-width: 61.99rem) {
@@ -74,7 +69,12 @@ mark { background: light-dark(#ffe9a8, #5a4600); color: var(--ink); }
   [popovertarget] { display: none; }
   body > header { gap: 0; padding-inline: var(--left) max(2.5rem, 100% - var(--left) - 56.5rem); }
   body > header > a { width: 16.5rem; }
-  #search { display: flex; justify-content: space-between; align-items: center; width: 16rem; margin-right: auto; padding: 0.35rem 0.5rem 0.35rem 0.75rem; border: 1px solid light-dark(#8c8c8c, #757575); border-radius: 4px; color: var(--quiet); font-size: var(--middle); }
+  #search, search { min-height: 2.3125rem; padding: 0 0.5rem 0 0.875rem; }
+  kbd, search button { padding: 0 0.35rem; border: 1px solid var(--line); border-radius: 4px; color: var(--quiet); font-size: 0.75rem; line-height: 1.5; }
+  search button { margin-right: -0.125rem; padding: 0.15rem 0.45rem; }
+  #search { display: flex; justify-content: space-between; align-items: center; width: 16rem; margin-right: auto; border-radius: 4px; background: var(--panel); color: var(--quiet); }
+  #search:hover, search button:hover { background: var(--line); color: var(--ink); }
+  dialog { --in: 0.875rem; inset: calc((3.5rem - 1px - 2.3125rem) / 2) auto auto calc(var(--left) + 16.5rem); width: 40rem; max-height: calc(100dvh - 2rem); border-radius: 4px; box-shadow: 0 1rem 4rem rgb(0 0 0 / 0.3); }
   main {
     display: grid;
     grid-template-columns: 13rem minmax(0, 40rem);
@@ -96,6 +96,16 @@ mark { background: light-dark(#ffe9a8, #5a4600); color: var(--ink); }
     padding: 2.5rem 0;
     overflow-y: auto;
     border: 0;
+  }
+}
+
+/* The field grows out of the button, and the page dims. */
+@media (min-width: 62rem) and (prefers-reduced-motion: no-preference) {
+  dialog { overflow-x: hidden; transition: width 0.25s cubic-bezier(0.33, 1, 0.68, 1); }
+  dialog::backdrop { transition: opacity 0.25s; }
+  @starting-style {
+    dialog[open] { width: 16rem; }
+    dialog[open]::backdrop { opacity: 0; }
   }
 }
 

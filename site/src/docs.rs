@@ -296,7 +296,7 @@ mod tests {
             "const sections = \"docs/\\tStart\\t\\tFour commands.\\n\
              docs/#install\\tStart\\tInstall\\tSee tokens.\\n\
              docs/teams/\\tTeams & tokens\\t\\tOne gateway. How, start.\\n\
-             docs/teams/#auth\\tTeams & tokens\\t[auth]\\tSee start.\";"
+             docs/teams/#auth\\tTeams & tokens\\t`[auth]`\\tSee start.\";"
         );
     }
 

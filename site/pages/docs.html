@@ -52,12 +52,11 @@
 </main>
 
 <dialog aria-label="Search the docs" data-source="{{root}}docs/search.js">
-<form method="dialog">
-<input aria-label="Search the docs" placeholder="Search the docs" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false">
-<button>Close</button>
-</form>
+<search>
+<input aria-label="Search the docs" placeholder="Search" enterkeyhint="go" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
 <p role="status"></p>
-<ol></ol>
+<button type="button">Close</button>
+</search>
 </dialog>
 <p id="said" role="status"></p>
 <script>{{script copy.js}}

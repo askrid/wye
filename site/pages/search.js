@@ -2,13 +2,22 @@
 // in, and a page loads the file when somebody opens the search (docs.js).
 const sections = {{sections}}.split("\n").map((line) => {
   const [address, page, name, text] = line.split("\t");
-  return { address, page, name, text, low: [page, name, text].map((part) => part.toLowerCase()) };
+  const low = [page, name.replaceAll("`", ""), text].map((part) => part.toLowerCase());
+  return { address, page, name, text, low };
 });
 
 const dialog = document.querySelector("dialog");
 const field = dialog.querySelector("input");
-const list = dialog.querySelector("ol");
 const status = dialog.querySelector("p");
+
+const element = (tag, ...parts) => {
+  const made = document.createElement(tag);
+  made.append(...parts);
+  return made;
+};
+const list = element("ol");
+dialog.append(list);
+document.head.append(element("style", `{{style search.css}}`));
 
 // The sections with the most of the words, the best first. A word in the name
 // counts most, and more the less else is in it. One inside another word counts
@@ -36,51 +45,51 @@ function find() {
   const most = Math.max(1, ...rated.map(({ hits }) => hits));
   const found = rated.filter(({ hits }) => hits === most).sort((a, b) => b.points - a.points);
   const marks = new RegExp(`((?:${patterns.join("|")})s?)`, "gi");
-  list.replaceChildren(...found.slice(0, 12).map(({ section }) => entry(section, marks)));
-  status.textContent = !phrase ? "" : !found.length ? "Nothing found."
-    : found.length > 12 ? `The best 12 of ${found.length}` : `${found.length} found`;
+  list.replaceChildren(...found.slice(0, 10).map(({ section }) => entry(section, marks)));
+  status.textContent = phrase && `${found.length || "Nothing"} found`;
 }
 
-// One line of the list: the section's name, its page, and the words around the
-// first of the marks.
+// Of a text split at something, every second part is what it was split at.
+const second = (tag, parts) => parts.map((part, at) => (at % 2 ? element(tag, part) : part));
+
+// One entry of the list: the section's name, its page, and the words from
+// shortly before the first of the marks, or from the start of their sentence.
 function entry({ address, page, name, text }, marks) {
-  const marked = (tag, text) => {
-    const element = document.createElement(tag);
-    element.append(...text.split(marks).map((part, at) => {
-      if (at % 2 === 0) return part;
-      const mark = document.createElement("mark");
-      mark.textContent = part;
-      return mark;
-    }));
-    return element;
-  };
   const at = text.search(marks);
-  const from = at > 70 ? text.indexOf(" ", at - 50) + 1 : 0;
-  const link = document.createElement("a");
-  link.href = new URL(`../${address}`, import.meta.url);
-  link.append(
-    marked("b", name || page),
-    name ? ` ${page}` : "",
-    marked("span", (from ? "… " : "") + text.slice(from, from + 260)),
+  const from = at < 30 ? 0
+    : at - text.slice(at - 25, at).replace(/^(.*\. |\S*\s)/, "").length;
+  const link = element("a",
+    element("b", ...second("code", (name || page).split("`"))), " ",
+    element("small", name && page), " ",
+    element("span", from ? "… " : "", ...second("strong", text.slice(from, from + 200).split(marks))),
   );
-  const item = document.createElement("li");
-  item.append(link);
-  return item;
+  link.href = new URL(`../${address}`, import.meta.url);
+  return element("li", link);
 }
 
 field.addEventListener("input", find);
 list.addEventListener("click", (event) => event.metaKey || event.ctrlKey || dialog.close());
 dialog.addEventListener("click", (event) => event.target === dialog && dialog.close());
 dialog.addEventListener("keydown", (event) => {
-  const stops = [field, ...list.querySelectorAll("a")];
-  const at = stops.indexOf(document.activeElement);
+  const links = [...list.querySelectorAll("a")];
+  const focused = document.activeElement;
+  // The first entry is marked while the field has the focus, so the arrows go
+  // from the field to the second one.
+  const stops = [field, ...links.slice(1)];
   const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
   if (step) {
     event.preventDefault();
-    stops[(at + step + stops.length) % stops.length].focus();
-  } else if (event.key === "Enter" && at === 0) {
+    const from = Math.max(0, stops.indexOf(focused));
+    const to = (from + step + stops.length) % stops.length;
+    stops[to].focus();
+    links[to]?.scrollIntoView({ block: "nearest" });
+  } else if (event.key === "Enter" && focused === field) {
     event.preventDefault();
-    stops[1]?.click();
+    links[0]?.click();
+  } else if (list.contains(focused) && /^(.|Backspace)$/.test(event.key)
+    && !event.metaKey && !event.ctrlKey) {
+    // Typing goes on in the field.
+    field.focus();
   }
 });
 find();

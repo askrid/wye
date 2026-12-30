@@ -16,10 +16,12 @@ async function search() {
   try {
     await import(dialog.dataset.source);
   } catch {
-    $("p", dialog).textContent = "The search didn’t load. Reload the page to try again.";
+    $("input", dialog).hidden = true;
+    $("p", dialog).textContent = "The search didn’t load. Reload the page.";
   }
 }
 $("#search").addEventListener("click", search);
+$("button", dialog).addEventListener("click", () => dialog.close());
 addEventListener("keydown", (event) => {
   const asked = event.metaKey || event.ctrlKey
     ? event.key === "k"
