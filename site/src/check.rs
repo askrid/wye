@@ -110,7 +110,8 @@ fn problems(files: &Files, repo: &Repo) -> Vec<String> {
             found.push(format!("{path}: only what is inside a page is checked"));
         }
         let Some(text) = text else { continue };
-        if text.contains("{{") {
+        let mut openings = text.match_indices("{{");
+        if openings.any(|(at, _)| !text[..at].ends_with('$')) {
             found.push(format!("{path}: an unexpanded directive"));
         }
         let script = path.ends_with(".js");
@@ -375,7 +376,7 @@ mod tests {
         let files = site(
             &[(
                 "index.html",
-                "<link rel=\"canonical\" href=\"https://askrid.github.io/wye/\">\n<link rel=\"icon\" href=\"assets/icon.svg\">\n<h2 id=\"costs\">Costs</h2>\n<a href=\"#costs\">x</a> <a href=\"./\">home</a> <a href=\"https://github.com/askrid/wye\">GitHub</a>",
+                "<link rel=\"canonical\" href=\"https://askrid.github.io/wye/\">\n<link rel=\"icon\" href=\"assets/icon.svg\">\n<h2 id=\"costs\">Costs</h2>\n<a href=\"#costs\">x</a> <a href=\"./\">home</a> <a href=\"https://github.com/askrid/wye\">GitHub</a> ${{ secrets.KEY }}",
             )],
             &["assets/icon.svg"],
         );

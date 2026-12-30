@@ -134,12 +134,18 @@ pub fn without_comments(page: &str) -> String {
     out
 }
 
-/// Expands every `{{directive}}` in a page, `values` first.
+/// Expands every `{{directive}}` in a page, `values` first. `${{ … }}` stays:
+/// it belongs to a file that the page shows, such as a workflow.
 pub fn render(template: &str, sources: &Sources, values: &Values) -> Result<String, String> {
     let mut out = String::with_capacity(template.len() * 2);
     let mut rest = template;
     while let Some((before, open)) = rest.split_once("{{") {
         out.push_str(before);
+        if before.ends_with('$') {
+            out.push_str("{{");
+            rest = open;
+            continue;
+        }
         let (directive, after) = open.split_once("}}").ok_or("a {{ without its }}")?;
         let directive = directive.trim();
         let text = sources
@@ -172,6 +178,10 @@ mod tests {
     #[test]
     fn expands_values() {
         assert_eq!(page("at {{ repo }}"), "at https://github.com/askrid/wye");
+        assert_eq!(
+            page("key: ${{ secrets.KEY }}, {{repo}}"),
+            "key: ${{ secrets.KEY }}, https://github.com/askrid/wye"
+        );
         // Stylesheets and scripts go in as written: escaping would break `>`
         // and `<`.
         assert_eq!(
