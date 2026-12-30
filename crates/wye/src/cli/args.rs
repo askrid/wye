@@ -51,8 +51,8 @@ impl Opt {
 const ENVIRONMENT: &str = "Environment:
   WYE_CONFIG   The config, when -c is not given
   WYE_HOME     Your files (default: ~/.wye)
-  WYE_URL      The gateway for claude, codex, and probe
-  WYE_TOKEN    The gateway token for claude, codex, and explain
+  WYE_URL      The gateway for run and probe
+  WYE_TOKEN    The gateway token for run and explain
   NO_COLOR     No color, even on a terminal
 ";
 
@@ -69,8 +69,7 @@ pub enum Id {
     ServiceRestart,
     ServiceUninstall,
     Doctor,
-    Claude,
-    Codex,
+    Run,
     Report,
     Init,
     TokenKeygen,
@@ -96,9 +95,9 @@ pub struct Command {
     pub arity: (usize, usize),
     /// Its options, in the order help lists them.
     pub options: &'static [Opt],
-    /// The first argument the command does not know, and everything after
-    /// it, goes to the program it starts (`wye claude -p "fix the tests"`).
-    pub passthrough: bool,
+    /// Its first argument names a program to start, and everything after
+    /// that is the program's (`wye run claude -p "fix the tests"`).
+    pub starts_program: bool,
     /// Help text after the options.
     pub notes: &'static str,
     /// What the required arguments are, with a command to copy: the whole
@@ -195,16 +194,14 @@ impl Command {
                 (None, None)
             };
             let Some(opt) = opt else {
-                if self.passthrough {
-                    parsed
-                        .positional
-                        .extend(args.get(i - 1..).unwrap_or_default());
-                    break;
-                }
                 if arg != "-" && arg.starts_with('-') {
                     return Err(ArgsError::Usage(format!("unknown option {arg}")));
                 }
                 parsed.positional.push(arg);
+                if self.starts_program {
+                    parsed.positional.extend(args.get(i..).unwrap_or_default());
+                    break;
+                }
                 continue;
             };
             let value = match (opt.value, inline) {
@@ -234,9 +231,10 @@ impl Command {
         let (fewest, most) = self.arity;
         let n = parsed.positional.len();
         if n < fewest {
+            let (required, _) = self.args.split_once(" [").unwrap_or((self.args, ""));
             return Err(ArgsError::Missing(format!(
-                "missing {}: {}",
-                self.args, self.missing
+                "missing {required}: {}",
+                self.missing
             )));
         }
         if n > most {
@@ -350,6 +348,13 @@ fn summary(name: &str) -> &'static str {
 pub fn unknown_command(typed: &str) -> String {
     if typed.starts_with('-') {
         return format!("options go after the command: `wye <command> {typed}`");
+    }
+    // What 0.2 called them.
+    if let "claude" | "codex" = typed {
+        return format!(
+            "`wye {typed}` is now `wye run {typed}`, and everything after the name goes to \
+             {typed}, without `--`"
+        );
     }
     let names = GROUPS.iter().flat_map(|(_, names)| names.iter());
     let closest = names

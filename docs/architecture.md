@@ -171,7 +171,7 @@ These come from its [guide for gateways](https://code.claude.com/docs/en/llm-gat
 
 From its source, at `970111f`:
 
-- `wye codex` defines a provider of its own, because the built-in one tries WebSockets first.
+- `wye run codex` defines a provider of its own, because the built-in one tries WebSockets first.
 - It sends the whole conversation each time and no `previous_response_id`, so any upstream can answer.
 - `thread-id` and `x-openai-subagent` name its subagents.
 - It tries again after a 5xx and never after a 429.

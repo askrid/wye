@@ -76,7 +76,7 @@ impl InitOptions {
                 "# Each caller's own credential goes through, whether Claude Code's\n\
                  # login or an API key: this machine only, no [auth].\n\
                  forward_caller_credential = true",
-                "# Each caller's own OPENAI_API_KEY goes through (`wye codex` sends it;\n\
+                "# Each caller's own OPENAI_API_KEY goes through (`wye run codex` sends it;\n\
                  # a ChatGPT sign-in cannot pass through a gateway).\n\
                  forward_caller_credential = true",
             ),
@@ -99,7 +99,7 @@ impl InitOptions {
         );
         if self.openai {
             text.push_str(&format!(
-                "\n# OpenAI Responses and Chat Completions (wye codex, OpenAI SDKs at /v1).\n\
+                "\n# OpenAI Responses and Chat Completions (Codex, OpenAI SDKs).\n\
                  [[upstreams]]\nprovider = \"openai\"\n{openai_key}\n"
             ));
         }
@@ -262,15 +262,15 @@ impl InitOptions {
                      ANTHROPIC_API_KEY takes over from your login, and bills the API):"
                 }
                 (Setup::Passthrough, true) => {
-                    "Start Claude Code, or Codex with `wye codex`, through it (an exported \
-                     ANTHROPIC_API_KEY takes over from your Claude login, and bills the \
-                     API; Codex sends your OPENAI_API_KEY, since a ChatGPT sign-in cannot \
-                     pass through a gateway):"
+                    "Start Claude Code, or Codex with `wye run codex`, through it (an \
+                     exported ANTHROPIC_API_KEY takes over from your Claude login, and \
+                     bills the API; Codex sends your OPENAI_API_KEY, since a ChatGPT \
+                     sign-in cannot pass through a gateway):"
                 }
                 (_, true) => "Start Claude Code, or Codex, through it:",
                 (_, false) => "Start Claude Code through it:",
             };
-            steps.push((agents.to_owned(), Some("wye claude".to_owned())));
+            steps.push((agents.to_owned(), Some("wye run claude".to_owned())));
             steps.push((
                 "See what it recorded:".to_owned(),
                 Some("wye report".to_owned()),

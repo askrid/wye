@@ -42,8 +42,8 @@ pub(crate) type BoxError = Box<dyn std::error::Error + Send + Sync>;
 /// empty.
 pub(crate) type Slot<T> = std::sync::Arc<std::sync::OnceLock<T>>;
 
-/// Where the gateway answers that it is up; `wye probe`, `wye claude`,
-/// `wye codex`, and `wye service` ask here.
+/// Where the gateway answers that it is up; `wye probe`, `wye run`, and
+/// `wye service` ask here.
 pub(crate) const HEALTH_PATH: &str = "/healthz";
 
 /// Anthropic's API-key header: a gateway token arrives in it, and

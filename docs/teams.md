@@ -32,10 +32,10 @@ I use Wye alone and on a subscription. The setup on this page has only run again
 ```bash
 export WYE_URL=https://wye.example.com
 export WYE_TOKEN=<their token>
-wye claude
+wye run claude
 ```
 
-That needs Wye on the developer's machine. Without it, plain `claude` reads the address and the token from `~/.claude/settings.json`, and so does VS Code:
+That needs Wye on the developer's machine (in Wye 0.2 the command is `wye claude`). Without it, plain `claude` reads the address and the token from `~/.claude/settings.json`, and so does VS Code:
 
 ```json ~/.claude/settings.json
 {
@@ -50,7 +50,7 @@ That needs Wye on the developer's machine. Without it, plain `claude` reads the 
 
 The third line lets Claude Code say which requests are subagents, compactions or side work. The last one shows a long file write as it's written, which Claude Code otherwise does only without a gateway.
 
-`wye codex` starts Codex the same way. [Other agents](coding-agents.md) take the server's address in place of `http://127.0.0.1:8080`, and the token as their API key. For OpenAI's models, add `--openai` to the `wye init` at the top of this page and give the container `OPENAI_API_KEY` as well.
+`wye run` starts [other agents](coding-agents.md#for-one-session) the same way. In an agent's own settings, the server's address goes in place of `http://127.0.0.1:8080`, and the token in place of the API key. For OpenAI's models, add `--openai` to the `wye init` at the top of this page and give the container `OPENAI_API_KEY` as well.
 
 ## Signing in with company accounts
 

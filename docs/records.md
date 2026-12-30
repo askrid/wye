@@ -93,7 +93,7 @@ OpenAI counts cached tokens as part of the input. Wye subtracts them, so the fie
 
 ## Agents and prompts
 
-The agent sends these in headers. Claude Code sends the agent ids always and the rest with `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1`, which `wye claude` sets. Codex sends the first two rows. From Wye 0.3 on, subagents of OpenCode and Kilo Code have a `request_class` and an `agent_id` too.
+The agent sends these in headers. Claude Code sends the agent ids always and the rest with `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1`, which `wye run claude` sets. Codex sends the first two rows. From Wye 0.3 on, subagents of OpenCode and Kilo Code have a `request_class` and an `agent_id` too.
 
 | Field | Meaning |
 |---|---|

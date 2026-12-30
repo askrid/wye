@@ -20,11 +20,13 @@ Wye is one program that sits between your coding agent, or your app, and the mod
    wye service install
    ```
 
-4. Give your agent the address `http://127.0.0.1:8080` in place of the provider's. [Coding agents](coding-agents.md) has the lines to copy for Codex, OpenCode, Copilot CLI and others. Claude Code needs none, because Wye can start it for you:
+4. Start your agent through Wye. `aider`, `codex`, `goose`, `kilo`, `opencode` and `qwen` work in place of `claude`. Wye 0.2 has only `wye claude` and `wye codex`.
 
    ```bash
-   wye claude
+   wye run claude
    ```
+
+   For any other agent, or to send every session through Wye, put the address `http://127.0.0.1:8080` in the agent's settings. [Coding agents](coding-agents.md) has the lines to copy.
 
 After a few prompts, `wye report` shows [where the tokens went](usage.md).
 

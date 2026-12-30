@@ -43,14 +43,6 @@ const YES: Opt = Opt {
 /// `--dry-run`, on a command that asks before it changes something.
 const DRY_RUN: Opt = Opt::flag("dry-run", "Show what it would change; change nothing");
 
-/// The options of `wye claude` and `wye codex`.
-const WRAPPER: [Opt; 2] = [URL, TOKEN_FILE];
-
-/// The notes of `wye claude` and `wye codex`.
-const WRAPPER_NOTES: &str = "Without a token the agent keeps its own login. Arguments \
-    after `--`, or from the first one wye does not know, go to the agent unchanged. A \
-    gateway beyond this machine must be https.";
-
 /// A command with no arguments, options, or notes.
 const BASE: Command = Command {
     id: Id::Serve,
@@ -59,7 +51,7 @@ const BASE: Command = Command {
     args: "",
     arity: (0, 0),
     options: &[],
-    passthrough: false,
+    starts_program: false,
     notes: "",
     missing: "",
 };
@@ -126,26 +118,19 @@ pub const COMMANDS: &[Command] = &[
         ..BASE
     },
     Command {
-        id: Id::Claude,
-        name: "claude",
-        summary: "Start Claude Code through the gateway",
-        args: "[<claude args>...]",
-        arity: (0, usize::MAX),
-        options: &WRAPPER,
-        passthrough: true,
-        notes: WRAPPER_NOTES,
-        ..BASE
-    },
-    Command {
-        id: Id::Codex,
-        name: "codex",
-        summary: "Start Codex through the gateway",
-        args: "[<codex args>...]",
-        arity: (0, usize::MAX),
-        options: &WRAPPER,
-        passthrough: true,
-        notes: WRAPPER_NOTES,
-        ..BASE
+        id: Id::Run,
+        name: "run",
+        summary: "Start a program through the gateway",
+        args: "<program> [<args>...]",
+        arity: (1, usize::MAX),
+        options: &[URL, TOKEN_FILE],
+        starts_program: true,
+        notes: "Everything after the program's name goes to the program. claude, codex, \
+                goose and opencode get the address in their own ways, and any other \
+                program in ANTHROPIC_BASE_URL and OPENAI_BASE_URL. Without a token the \
+                program sends its own login or key. A gateway beyond this machine must be \
+                https. The exit status is the program's.",
+        missing: "what to start, as in `wye run claude`",
     },
     Command {
         id: Id::Report,
@@ -311,7 +296,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "Check that a gateway or URL answers 2xx",
         args: "[<url>]",
         arity: (0, 1),
-        notes: "The default is the gateway `wye claude` would use: $WYE_URL, else this \
+        notes: "The default is the gateway `wye run` would use: $WYE_URL, else this \
                 machine's. A URL without a path names a gateway, and asks its /healthz; \
                 give /readyz for a load balancer's view. For images without curl.",
         ..BASE
@@ -329,8 +314,8 @@ pub(super) const FAMILIES: &[(&str, &str)] = &[
 
 /// The command list, grouped.
 pub(super) const GROUPS: &[(&str, &[&str])] = &[
-    ("Run", &["serve", "service"]),
-    ("Use", &["claude", "codex", "report"]),
+    ("Serve", &["serve", "service"]),
+    ("Use", &["run", "report"]),
     ("Set up", &["init", "token"]),
     (
         "Check",

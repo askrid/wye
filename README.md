@@ -23,7 +23,7 @@ wye init --openai
 wye service install
 ```
 
-Then give your agent the address `http://127.0.0.1:8080`. [Coding agents](https://askrid.github.io/wye/docs/coding-agents/) has the lines to copy for Codex, OpenCode, Copilot CLI, Crush, Goose, Pi and others. For Claude Code, `wye claude` is enough.
+Then start your agent with `wye run claude`. `aider`, `codex`, `goose`, `kilo`, `opencode` and `qwen` work in place of `claude`. (Wye 0.2 has only `wye claude` and `wye codex`.) For Copilot CLI, Crush, Pi and others, [Coding agents](https://askrid.github.io/wye/docs/coding-agents/) has the lines to copy.
 
 Your API key or Claude login goes through, and Wye keeps neither. Afterwards `wye report` shows where the tokens went. This is two months of Claude Code:
 

@@ -4,6 +4,18 @@ Any agent that speaks Anthropic's Messages API, or OpenAI's Responses or Chat Co
 
 I use Claude Code through Wye myself. The others I've only run in a terminal, in [these versions](#versions), with a stand-in for the provider. If one gives you trouble, please [tell me](https://github.com/askrid/wye/issues).
 
+## For one session
+
+This starts Claude Code through Wye and changes none of its files:
+
+```bash
+wye run claude
+```
+
+`aider`, `codex`, `goose`, `kilo`, `opencode` and `qwen` work in place of `claude`. The other agents on this page need the address in their settings. [Commands](commands.md#wye-run) says how each gets it. Wye 0.2 has only `wye claude` and `wye codex`.
+
+To send every session through Wye, put the address in the agent's settings.
+
 ## Address and key
 
 The address is `http://127.0.0.1:8080` for Claude models and `http://127.0.0.1:8080/v1` for OpenAI's. Some agents want the `/v1` for both. From Wye 0.3 on, either address works for all of them. Before that, the wrong one gets every request a 404 that says `unsupported endpoint`.
@@ -32,13 +44,7 @@ set-env:
 
 ## Claude Code
 
-This starts a session through Wye. Plain `claude` still goes straight to Anthropic.
-
-```bash
-wye claude
-```
-
-To send every session through Wye, in the background and in VS Code too, put this in Claude Code's settings:
+This sends every session through Wye, in the background and in VS Code too:
 
 ```json ~/.claude/settings.json
 {
@@ -50,7 +56,7 @@ To send every session through Wye, in the background and in VS Code too, put thi
 }
 ```
 
-The second line lets Claude Code tell Wye which requests are subagents, compactions or side work. The third shows a long file write as it's written. Without it the file arrives only when all of it is there, which can look like a hang. `wye claude` sets the second for you but not the third, so export that one yourself.
+The second line lets Claude Code tell Wye which requests are subagents, compactions or side work. The third shows a long file write as it's written. Without it the file arrives only when all of it is there, which can look like a hang. `wye run claude` sets both for you.
 
 With these lines, Claude Code can't work while the gateway is stopped. Take all three out before you remove Wye. The desktop app is [set up in its own menu](https://code.claude.com/docs/en/llm-gateway-connect#desktop-app).
 
@@ -76,13 +82,7 @@ Then add `"baseUrl": "http://127.0.0.1:8080/v1",` above the `apiKey` in `~/.clin
 
 ## Codex
 
-Codex needs an OpenAI API key here, since a ChatGPT login can't go through a gateway. Export it as `OPENAI_API_KEY`, and this starts a session through Wye:
-
-```bash
-wye codex
-```
-
-To send every session through Wye, put this in Codex's config. The first line has to stand above every `[section]` in the file.
+Codex needs an OpenAI API key here, since a ChatGPT login can't go through a gateway. Export it as `OPENAI_API_KEY`, for `wye run codex` as well. The first line has to stand above every `[section]` in the file.
 
 ```toml ~/.codex/config.toml
 model_provider = "wye"

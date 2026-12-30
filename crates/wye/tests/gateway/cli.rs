@@ -1,4 +1,4 @@
-//! The binary: `wye claude`, help and exit codes, the commands that need no
+//! The binary: `wye run`, help and exit codes, the commands that need no
 //! argument, and `serve`'s two output streams.
 
 use std::{
@@ -188,7 +188,7 @@ async fn probe_succeeds_only_for_a_2xx_answer() {
         .await
         .unwrap_err();
     assert!(not_found.contains("404"), "{not_found}");
-    // https is accepted (a remote gateway for `wye claude`); other schemes are not.
+    // https is accepted (a remote gateway for `wye run`); other schemes are not.
     let ftp = wye::probe("ftp://127.0.0.1/healthz").await.unwrap_err();
     assert!(ftp.contains("http:// or https://"), "{ftp}");
     // Nothing listens on this port.
@@ -201,7 +201,7 @@ async fn probe_succeeds_only_for_a_2xx_answer() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn wye_claude_runs_claude_against_the_gateway() {
+async fn wye_run_becomes_the_program() {
     let h = Harness::provider_key(ok()).await;
     let dir = TempDir::new("claude");
     // A stand-in for claude that records what it was given and exits 3.
@@ -227,29 +227,30 @@ async fn wye_claude_runs_claude_against_the_gateway() {
     let home = dir.join("home");
     let run = |args: &[&str]| {
         let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-        let fake = fake.clone();
         let home = home.clone();
         tokio::task::spawn_blocking(move || {
             wye()
+                .arg("run")
                 .args(args)
                 .current_dir(home.parent().unwrap())
                 .env("HOME", &home)
                 .env_remove("WYE_HOME")
                 .env_remove("WYE_CONFIG")
-                .env("WYE_CLAUDE_BIN", fake)
                 .env("ANTHROPIC_API_KEY", "sk-should-be-removed")
                 .env_remove("CLAUDE_CODE_GATEWAY_HINT_HEADERS")
+                .env_remove("CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING")
                 .output()
                 .unwrap()
         })
     };
     let credential = credential.to_str().unwrap();
+    let fake = fake.to_str().unwrap();
     let output = run(&[
-        "claude",
         "--url",
         &gateway,
         "--token-file",
         credential,
+        fake,
         "-p",
         "fix tests",
     ])
@@ -262,26 +263,37 @@ async fn wye_claude_runs_claude_against_the_gateway() {
     );
     assert_eq!(
         std::fs::read_to_string(&seen).unwrap(),
-        // The URL and the hints also go in --settings, for background sessions; the
-        // credential never goes on the command line.
+        // The URL and the switches also go in --settings, for background
+        // sessions; the credential never goes on the command line.
         format!(
-            "{gateway}|gateway-token|unset|--settings {{\"env\":{{\"ANTHROPIC_BASE_URL\":\"{gateway}\",\"CLAUDE_CODE_GATEWAY_HINT_HEADERS\":\"1\"}}}} -p fix tests\n"
+            "{gateway}|gateway-token|unset|--settings {{\"env\":{{\"ANTHROPIC_BASE_URL\":\"{gateway}\",\"CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING\":\"1\",\"CLAUDE_CODE_GATEWAY_HINT_HEADERS\":\"1\"}}}} -p fix tests\n"
         )
     );
 
+    // Any program can be started, and one that Wye doesn't know may go past
+    // it, so a line on stderr says how it gets the address.
+    let print = "echo $ANTHROPIC_BASE_URL $OPENAI_BASE_URL";
+    let output = run(&["--url", &gateway, "sh", "-c", print]).await.unwrap();
+    assert_eq!(out(&output), format!("{gateway} {gateway}/v1\n"));
+    let line = err(&output);
+    assert!(
+        line.starts_with("wye: sh gets the address in ANTHROPIC_BASE_URL and OPENAI_BASE_URL"),
+        "{line}"
+    );
+    let output = run(&["--url", &gateway, "no-such-agent"]).await.unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let line = err(&output);
+    assert!(line.contains("wye: cannot run no-such-agent: "), "{line}");
+
     // Without a reachable gateway, claude is not started, and the advice
     // fits the machine: set one up when there is no config, else start it.
-    let output = run(&["claude", "--url", "http://127.0.0.1:9"])
-        .await
-        .unwrap();
+    let output = run(&["--url", "http://127.0.0.1:9", fake]).await.unwrap();
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("set one up with `wye init`"), "{stderr}");
     std::fs::create_dir_all(home.join(".wye")).unwrap();
     std::fs::write(home.join(".wye/wye.toml"), "").unwrap();
-    let output = run(&["claude", "--url", "http://127.0.0.1:9"])
-        .await
-        .unwrap();
+    let output = run(&["--url", "http://127.0.0.1:9", fake]).await.unwrap();
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("`wye serve`"), "{stderr}");
@@ -731,11 +743,11 @@ fn a_command_without_its_arguments_says_what_to_run() {
             ),
         "{probe}"
     );
-    let claude = err(&setup.run(&["claude", "--url", "http://127.0.0.1:9"]));
+    let claude = err(&setup.run(&["run", "--url", "http://127.0.0.1:9", "claude"]));
     assert!(claude.contains("set one up with `wye init`"), "{claude}");
     // With a config, the gateway is to be started.
     let subscribed = Setup::with_subscription();
-    let claude = err(&subscribed.run(&["claude", "--url", "http://127.0.0.1:9"]));
+    let claude = err(&subscribed.run(&["run", "--url", "http://127.0.0.1:9", "claude"]));
     assert!(
         claude.ends_with(
             "start one with `wye service install` or `wye serve`, or name another with --url\n"

@@ -13,7 +13,6 @@ use wye::{
         emit, files,
         paint::Paint,
         service, token,
-        wrapper::Agent,
     },
 };
 
@@ -87,8 +86,7 @@ fn run(args: Vec<OsString>) -> Result<Exit, Box<dyn Error>> {
         Id::ServiceRestart => service::restart(&env)?,
         Id::ServiceUninstall => service::uninstall(&parsed, &env)?,
         Id::Doctor => cli::doctor::run(&parsed, &env)?,
-        Id::Claude => cli::wrapper::run(Agent::Claude, &parsed, &env)?,
-        Id::Codex => cli::wrapper::run(Agent::Codex, &parsed, &env)?,
+        Id::Run => cli::run::run(&parsed, &env)?,
         Id::Report => cli::report::run(&parsed, &env)?,
         Id::Init => cli::init::run(&parsed, &env)?,
         Id::TokenKeygen => token::run_keygen(&parsed, &env)?,

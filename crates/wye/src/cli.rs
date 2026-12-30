@@ -15,10 +15,10 @@ pub mod policy_diff;
 pub mod policy_test;
 pub mod probe;
 pub mod report;
+pub mod run;
 pub mod service;
 mod text;
 pub mod token;
-pub mod wrapper;
 
 pub use doctor::doctor;
 pub use explain::{CallerToken, Explanation, explain, request_headers};

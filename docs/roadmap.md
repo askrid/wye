@@ -6,7 +6,7 @@ What I plan to build, what I know is wrong or missing, and what I've decided aga
 
 In this order:
 
-1. **Any agent, any provider.** One command, `wye run`, will start any program with the gateway's address, where `wye claude` and `wye codex` know only one each. An upstream will be able to name the models it serves, so that one gateway can send requests to OpenAI, OpenRouter and a server on your own machine.
+1. **Any provider.** An upstream will be able to name the models it serves, so that one gateway can send requests to OpenAI, OpenRouter and a server on your own machine.
 2. **A report of wasted tokens.** `wye report` should name what cost the most and price a fix for it. Candidates are conversations picked up again after their cache had expired, tool output that every later turn reads again, tools that are sent with each request and never called, and background requests on a large model. [The numbers behind this](#where-the-tokens-go) are below.
 3. **A smaller model for small background requests.** You'd have to turn it on. Wye would decide from the headers and the size of a request, so copies of the gateway agree without talking. It would never touch the main conversation. A large background request stays as it is too, because it reads the main conversation's cache and each model has its own.
 4. **Budgets that the provider holds.** Each team gets its own workspace and key at the provider, with a spending limit there, and Wye sends the team's requests to it. Before I build this, I need to know how strictly and how quickly each provider enforces its limit.
@@ -36,7 +36,7 @@ In this order:
 - `wye policy-diff` doesn't compare aliases, prices, `workspace_id`, `[telemetry]` and several other settings. It lists a new `base_url`, but exits with 0 as if nobody could do more.
 - Chat Completions' `n` asks for several answers, and each may be as long as the output limit.
 - A body sent in chunks with padded sizes takes 8 to 32 KB for each piece that Wye holds, and counts as 1 KB. It takes someone with a token and gigabytes of upload.
-- `wye claude` starts Claude Code even when the token in `WYE_TOKEN` has expired.
+- `wye run` starts the program even when the token in `WYE_TOKEN` has expired.
 - `wye service uninstall` takes any failure of `launchctl bootout` as "wasn't running".
 - `wye-bench` leaves its gateways running when something kills only the benchmark.
 - On Linux, `scripts/check.sh` and `scripts/bench.sh` start themselves over forever, and so does the benchmark of a pull request on GitHub. `scripts/machine-lock.sh` finds no `lockf` there and runs the command without saying that it has been asked.

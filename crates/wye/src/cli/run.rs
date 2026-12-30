@@ -1,0 +1,449 @@
+//! `wye run <program>`: start a program with the gateway's address.
+//!
+//! Nothing on disk changes, so nothing needs cleaning up. Wye checks that
+//! the gateway answers, gives the program the address in the way it takes
+//! one, and becomes the program. Signals, the terminal and the exit status
+//! are therefore the program's own.
+
+use std::{collections::BTreeMap, ffi::OsStr, path::Path, process::Command};
+
+use gateway_core::config::is_cleartext_remote;
+use serde_json::json;
+
+use super::{
+    Env, Error, Exit,
+    args::Parsed,
+    files,
+    probe::{self, gateway_url, health_url, no_gateway, on_this_machine},
+};
+
+/// How to give each agent the address in its own settings.
+const AGENTS_PAGE: &str = "https://askrid.github.io/wye/docs/coding-agents/";
+
+/// What Claude Code does at another address than Anthropic's only when it is
+/// told to: say what each request is for, and stream a tool's input.
+const CLAUDE_SWITCHES: [&str; 2] = [
+    "CLAUDE_CODE_GATEWAY_HINT_HEADERS",
+    "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING",
+];
+
+/// The variable Codex reads its key from (its `wye` provider's `env_key`).
+const CODEX_KEY: &str = "WYE_CODEX_TOKEN";
+
+/// The variable OpenCode reads as one more config file.
+const OPENCODE_CONFIG: &str = "OPENCODE_CONFIG_CONTENT";
+
+/// How a program takes the address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Way {
+    Claude,
+    Codex,
+    Goose,
+    Kilo,
+    OpenCode,
+    /// The variables that the SDKs of Anthropic and OpenAI read. Not every
+    /// program does.
+    Standard,
+}
+
+impl Way {
+    /// The way of `program`, a name or a path.
+    fn of(program: &str) -> Self {
+        match Path::new(program).file_stem().and_then(OsStr::to_str) {
+            Some("claude") => Self::Claude,
+            Some("codex") => Self::Codex,
+            Some("goose") => Self::Goose,
+            Some("kilo" | "kilocode") => Self::Kilo,
+            Some("opencode") => Self::OpenCode,
+            _ => Self::Standard,
+        }
+    }
+}
+
+/// A program, and the gateway it goes through.
+#[derive(Debug)]
+struct Launch<'a> {
+    program: &'a str,
+    args: &'a [&'a str],
+    way: Way,
+    /// The gateway's base URL.
+    gateway: String,
+    /// A gateway token, which the program sends in place of its own login
+    /// or key.
+    token: Option<String>,
+}
+
+impl<'a> Launch<'a> {
+    /// The program on the command line, through the gateway that `--url` or
+    /// `$WYE_URL` names, with the token of `--token-file` or `$WYE_TOKEN`.
+    fn new(parsed: &'a Parsed<'_>, env: &impl Env) -> Result<Self, String> {
+        let (program, args) = parsed.positional.split_first().ok_or("no program")?;
+        let gateway = gateway_url(parsed.value("url"), env);
+        // Plain http beyond this machine would carry the gateway token, or
+        // the program's own key, in the clear.
+        if let Ok(uri) = gateway.parse::<http::Uri>()
+            && is_cleartext_remote(&uri)
+        {
+            return Err(format!(
+                "{gateway} is a remote gateway over plain http; use https"
+            ));
+        }
+        Ok(Self {
+            program,
+            args,
+            way: Way::of(program),
+            gateway,
+            token: files::caller_token(parsed.value("token-file"), env)?,
+        })
+    }
+
+    /// The program's command, with the address and the token.
+    fn command(&self, env: &impl Env) -> Result<Command, String> {
+        let mut command = Command::new(self.program);
+        // The program gets the token its own way below; every tool it runs
+        // would inherit this one.
+        command.env_remove("WYE_TOKEN");
+        match self.way {
+            Way::Claude => self.claude(&mut command, env),
+            Way::Codex => self.codex(&mut command, env),
+            Way::OpenCode => self.opencode(&mut command, env)?,
+            Way::Goose => self.variables(&mut command, "ANTHROPIC_HOST"),
+            Way::Kilo => {
+                // Its daemon keeps the environment it was started with, and
+                // would run this session if it's up.
+                command.env("KILO_NO_DAEMON", "1");
+                self.variables(&mut command, "ANTHROPIC_BASE_URL");
+            }
+            Way::Standard => self.variables(&mut command, "ANTHROPIC_BASE_URL"),
+        }
+        command.args(self.args);
+        Ok(command)
+    }
+
+    /// The address as OpenAI's clients want it.
+    fn v1(&self) -> String {
+        format!("{}/v1", self.gateway)
+    }
+
+    /// Claude Code reads the address from its environment. Its daemon starts
+    /// background sessions (`--bg`) without this environment but with
+    /// `--settings`, so they have the address too. The token stays out of
+    /// them, because other users of the machine can read a command line.
+    fn claude(&self, command: &mut Command, env: &impl Env) {
+        let mut settings = BTreeMap::from([("ANTHROPIC_BASE_URL", self.gateway.clone())]);
+        for switch in CLAUDE_SWITCHES {
+            settings.insert(switch, env(switch).unwrap_or_else(|| "1".to_owned()));
+        }
+        command
+            .arg("--settings")
+            .arg(json!({ "env": settings }).to_string())
+            .envs(settings);
+        if let Some(token) = &self.token {
+            command.env("ANTHROPIC_AUTH_TOKEN", token);
+            // An API key would be sent too, and take precedence in Claude
+            // Code.
+            command.env_remove("ANTHROPIC_API_KEY");
+        }
+    }
+
+    /// Codex gets a provider of its own, to which it speaks Responses over
+    /// HTTP and SSE (no WebSocket transport, no ChatGPT-only headers). A `-c`
+    /// option also keeps the session out of Codex's shared background server,
+    /// which doesn't know the provider.
+    ///
+    /// Without a gateway token it sends the caller's `OPENAI_API_KEY`, but
+    /// only to a gateway on this machine, so the key never travels to
+    /// another. A passthrough gateway forwards it, and one with a provider
+    /// key replaces it. Codex wants some key, so without any it sends a
+    /// placeholder.
+    fn codex(&self, command: &mut Command, env: &impl Env) {
+        for (key, value) in [
+            ("model_provider", "wye"),
+            ("model_providers.wye.name", "Wye"),
+            ("model_providers.wye.base_url", &self.v1()),
+            ("model_providers.wye.env_key", CODEX_KEY),
+            ("model_providers.wye.wire_api", "responses"),
+        ] {
+            // A TOML basic string, as Codex parses `-c` values.
+            command.arg("-c").arg(format!("{key}={}", json!(value)));
+        }
+        let own_key = || {
+            env.var("OPENAI_API_KEY")
+                .filter(|_| on_this_machine(&self.gateway))
+        };
+        let key = self.token.clone().or_else(own_key);
+        command.env(CODEX_KEY, key.as_deref().unwrap_or("wye-loopback"));
+    }
+
+    /// OpenCode merges a config in a variable with its files. Its background
+    /// server keeps the environment of the session that started it, so this
+    /// session gets a server of its own.
+    fn opencode(&self, command: &mut Command, env: &impl Env) -> Result<(), String> {
+        let mut settings = BTreeMap::from([("baseURL", self.v1())]);
+        if let Some(token) = &self.token {
+            settings.insert("apiKey", token.clone());
+        }
+        let provider = json!({ "settings": settings });
+        let config = json!({ "providers": { "anthropic": provider, "openai": provider } });
+        let config = config.to_string();
+        if env.var(OPENCODE_CONFIG).is_some_and(|own| own != config) {
+            return Err(format!(
+                "{OPENCODE_CONFIG} is set already; put the gateway's address in it, as in \
+                 {AGENTS_PAGE}#opencode, and start opencode without wye"
+            ));
+        }
+        command.arg("--standalone").env(OPENCODE_CONFIG, config);
+        Ok(())
+    }
+
+    /// Any other program gets the address in `anthropic` and
+    /// `OPENAI_BASE_URL`, and a gateway token in the variables for the keys.
+    fn variables(&self, command: &mut Command, anthropic: &str) {
+        command.env(anthropic, &self.gateway);
+        command.env("OPENAI_BASE_URL", self.v1());
+        if let Some(token) = &self.token {
+            command.env("ANTHROPIC_API_KEY", token);
+            command.env("OPENAI_API_KEY", token);
+            // It would be sent too, and the gateway reads it first.
+            command.env_remove("ANTHROPIC_AUTH_TOKEN");
+        }
+    }
+}
+
+/// `wye run`: the program, started as the module docs describe. On Unix this
+/// returns only if the program can't start; elsewhere the process exits with
+/// the program's status.
+pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
+    let launch = Launch::new(parsed, env)?;
+    let mut command = launch.command(env)?;
+    probe::blocking(&health_url(&launch.gateway))
+        .map_err(|why| no_gateway(&launch.gateway, &why, "--url", env))?;
+    let program = launch.program;
+    if launch.way == Way::Standard {
+        eprintln!(
+            "wye: {program} gets the address in ANTHROPIC_BASE_URL and OPENAI_BASE_URL. If it \
+             reads neither, put the address in its own settings: {AGENTS_PAGE}"
+        );
+    }
+    let cannot_run = |e: std::io::Error| format!("cannot run {program}: {e}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Only returns on failure.
+        Err(cannot_run(command.exec()).into())
+    }
+    #[cfg(not(unix))]
+    {
+        let status = command.status().map_err(cannot_run)?;
+        std::process::exit(status.code().unwrap_or(1))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+    use crate::cli::args;
+
+    /// What `wye run <line>` starts with `env`: the arguments, and the
+    /// variables it sets, or removes where there is no value.
+    #[derive(Debug)]
+    struct Started {
+        args: Vec<String>,
+        vars: BTreeMap<String, Option<String>>,
+    }
+
+    fn start(line: &[&str], env: impl Env) -> Result<Started, String> {
+        let (run, _) = args::Command::find(&["run"]).unwrap();
+        let parsed = run.parse(line).unwrap();
+        let command = Launch::new(&parsed, &env)?.command(&env)?;
+        let text = |s: &OsStr| s.to_str().unwrap().to_owned();
+        Ok(Started {
+            args: command.get_args().map(text).collect(),
+            vars: command
+                .get_envs()
+                .map(|(name, value)| (text(name), value.map(text)))
+                .collect(),
+        })
+    }
+
+    /// The variable `name` that the program gets.
+    fn var(started: &Started, name: &str) -> Option<String> {
+        started.vars.get(name).cloned().flatten()
+    }
+
+    /// An environment of these variables.
+    fn env(vars: &[(&str, &str)]) -> impl Env {
+        move |name: &str| {
+            vars.iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, value)| (*value).to_owned())
+        }
+    }
+
+    #[test]
+    fn options_beat_the_environment_and_a_remote_gateway_is_https() {
+        let set = env(&[
+            ("WYE_URL", "http://localhost:9000/"),
+            ("WYE_TOKEN", "from-env"),
+        ]);
+        let app = start(&["app"], &set).unwrap();
+        assert_eq!(
+            var(&app, "ANTHROPIC_BASE_URL").unwrap(),
+            "http://localhost:9000"
+        );
+        assert_eq!(var(&app, "ANTHROPIC_API_KEY").unwrap(), "from-env");
+        let app = start(&["--url", "https://other", "app"], &set).unwrap();
+        assert_eq!(var(&app, "ANTHROPIC_BASE_URL").unwrap(), "https://other");
+
+        let none = env(&[]);
+        let remote = start(&["--url", "http://gw.example.com:8080", "app"], &none);
+        assert!(remote.unwrap_err().contains("plain http"));
+        assert!(start(&["--url", "http://[::1]:8080", "app"], &none).is_ok());
+        let empty = start(&["app"], env(&[("WYE_TOKEN", "")]));
+        assert!(empty.unwrap_err().contains("empty"));
+        let app = start(&["app"], &none).unwrap();
+        assert_eq!(
+            var(&app, "ANTHROPIC_BASE_URL").unwrap(),
+            probe::DEFAULT_GATEWAY
+        );
+    }
+
+    #[test]
+    fn claude_gets_the_address_in_its_settings_too() {
+        let claude = start(
+            &["--url", "https://gw", "/opt/bin/claude", "-p", "fix tests"],
+            env(&[("WYE_TOKEN", "tok")]),
+        )
+        .unwrap();
+        // The token isn't on the command line.
+        assert_eq!(
+            claude.args,
+            [
+                "--settings",
+                r#"{"env":{"ANTHROPIC_BASE_URL":"https://gw","CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING":"1","CLAUDE_CODE_GATEWAY_HINT_HEADERS":"1"}}"#,
+                "-p",
+                "fix tests"
+            ]
+        );
+        let set = |value: &str| Some(value.to_owned());
+        assert_eq!(
+            claude.vars,
+            BTreeMap::from([
+                ("ANTHROPIC_API_KEY".into(), None),
+                ("ANTHROPIC_AUTH_TOKEN".into(), set("tok")),
+                ("ANTHROPIC_BASE_URL".into(), set("https://gw")),
+                (
+                    "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING".into(),
+                    set("1")
+                ),
+                ("CLAUDE_CODE_GATEWAY_HINT_HEADERS".into(), set("1")),
+                ("WYE_TOKEN".into(), None),
+            ])
+        );
+        // The caller's own switch stays, and without a token their login.
+        let own = start(
+            &["claude"],
+            env(&[("CLAUDE_CODE_GATEWAY_HINT_HEADERS", "0")]),
+        )
+        .unwrap();
+        assert_eq!(var(&own, "CLAUDE_CODE_GATEWAY_HINT_HEADERS").unwrap(), "0");
+        assert!(own.args[1].contains(r#""CLAUDE_CODE_GATEWAY_HINT_HEADERS":"0""#));
+        assert!(!own.vars.contains_key("ANTHROPIC_API_KEY"));
+    }
+
+    #[test]
+    fn codex_gets_a_provider_of_its_own() {
+        let codex = start(
+            &["--url", "http://localhost:9000", "codex", "exec", "fix"],
+            env(&[]),
+        )
+        .unwrap();
+        assert_eq!(
+            codex.args,
+            [
+                "-c",
+                r#"model_provider="wye""#,
+                "-c",
+                r#"model_providers.wye.name="Wye""#,
+                "-c",
+                r#"model_providers.wye.base_url="http://localhost:9000/v1""#,
+                "-c",
+                r#"model_providers.wye.env_key="WYE_CODEX_TOKEN""#,
+                "-c",
+                r#"model_providers.wye.wire_api="responses""#,
+                "exec",
+                "fix",
+            ]
+        );
+    }
+
+    #[test]
+    fn codex_sends_the_callers_openai_key_only_to_this_machine() {
+        let key = |url: &str, vars: &[(&str, &str)]| {
+            let codex = start(&["--url", url, "codex"], env(vars)).unwrap();
+            var(&codex, "WYE_CODEX_TOKEN").unwrap()
+        };
+        let own = ("OPENAI_API_KEY", "sk-mine");
+        let here = "http://127.0.0.1:8080";
+        assert_eq!(key(here, &[own]), "sk-mine");
+        assert_eq!(key(here, &[own, ("WYE_TOKEN", "tok")]), "tok");
+        assert_eq!(key(here, &[("OPENAI_API_KEY", "")]), "wye-loopback");
+        assert_eq!(key("https://gw.example.com", &[own]), "wye-loopback");
+    }
+
+    #[test]
+    fn opencode_gets_a_config_and_a_server_of_its_own() {
+        let opencode = start(&["opencode", "run", "fix"], env(&[])).unwrap();
+        assert_eq!(opencode.args, ["--standalone", "run", "fix"]);
+        let config = var(&opencode, OPENCODE_CONFIG).unwrap();
+        assert_eq!(
+            config,
+            r#"{"providers":{"anthropic":{"settings":{"baseURL":"http://127.0.0.1:8080/v1"}},"openai":{"settings":{"baseURL":"http://127.0.0.1:8080/v1"}}}}"#
+        );
+        let with_token = start(&["opencode"], env(&[("WYE_TOKEN", "tok")])).unwrap();
+        let config_with_token = var(&with_token, OPENCODE_CONFIG).unwrap();
+        assert!(config_with_token.contains(r#""apiKey":"tok""#));
+        // The caller's own would be lost. A session inside a session has
+        // this one already.
+        let own = env(&[(OPENCODE_CONFIG, r#"{"permission":{"bash":"deny"}}"#)]);
+        let refused = start(&["opencode"], own).unwrap_err();
+        assert!(refused.contains("is set already"), "{refused}");
+        assert!(start(&["opencode"], env(&[(OPENCODE_CONFIG, &config)])).is_ok());
+    }
+
+    #[test]
+    fn other_programs_get_the_standard_variables() {
+        let app = start(&["python3", "app.py"], env(&[])).unwrap();
+        assert_eq!(app.args, ["app.py"]);
+        assert_eq!(
+            var(&app, "ANTHROPIC_BASE_URL").unwrap(),
+            "http://127.0.0.1:8080"
+        );
+        assert_eq!(
+            var(&app, "OPENAI_BASE_URL").unwrap(),
+            "http://127.0.0.1:8080/v1"
+        );
+        // Without a gateway token the program's own keys stay.
+        assert!(!app.vars.contains_key("OPENAI_API_KEY"));
+
+        let goose = start(&["goose"], env(&[("WYE_TOKEN", "tok")])).unwrap();
+        assert_eq!(
+            var(&goose, "ANTHROPIC_HOST").unwrap(),
+            "http://127.0.0.1:8080"
+        );
+        for key in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"] {
+            assert_eq!(var(&goose, key).unwrap(), "tok");
+        }
+        assert_eq!(goose.vars.get("ANTHROPIC_AUTH_TOKEN"), Some(&None));
+
+        // Kilo's daemon would run the session without the address.
+        let kilo = start(&["kilo"], env(&[])).unwrap();
+        assert_eq!(var(&kilo, "KILO_NO_DAEMON").unwrap(), "1");
+        assert_eq!(
+            var(&kilo, "ANTHROPIC_BASE_URL").unwrap(),
+            "http://127.0.0.1:8080"
+        );
+    }
+}
