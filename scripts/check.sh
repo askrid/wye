@@ -3,7 +3,9 @@
 #
 #   scripts/check.sh   fmt, clippy, rustdoc, tests, then the benchmark against HEAD
 #
-# The benchmark runs this checkout and its parent commit in alternating rounds
+# The benchmark runs only when code that a request passes through has changed,
+# so documentation, and the tests and comments that quote it, never wait for
+# it. It runs this checkout and its parent commit in alternating rounds
 # and fails on a metric past its limit in a run and its rerun
 # (scripts/bench.sh gate). Three variables adjust it, also through the hook:
 #
@@ -57,6 +59,19 @@ if [[ $bench == series ]]; then
   echo "    WYE_GATE_AGAINST=<the series' base> scripts/check.sh on its tip"
   exit 0
 fi
+
+# Tests, comments and the commands are not in a request's way.
+measured=(':(glob)crates/*/src/**' ':(glob)crates/*/Cargo.toml' Cargo.toml Cargo.lock
+  rust-toolchain.toml scripts/bench.sh ':(exclude,glob)crates/**/tests/**'
+  ':(exclude,glob)crates/**/tests.rs' ':(exclude)crates/wye/src/cli.rs'
+  ':(exclude)crates/wye/src/cli')
+diff=$(git diff -U0 "$against" -- "${measured[@]}")
+code=$(grep -E '^[-+]' <<<"$diff" | grep -vE '^(\+\+\+|---) |^[-+][[:space:]]*(//|# |$)' || true)
+if [[ -z $code ]]; then
+  echo "==> bench: skipped, a request passes through the same code as in $against"
+  exit 0
+fi
+
 step "build release" cargo build --locked --release --quiet -p wye -p wye-bench
 # Allocation-counting build, in its own target dir so it never replaces the measured binary.
 step "build alloc-stats" cargo build --locked --release --quiet -p wye --features alloc-stats --target-dir target/alloc

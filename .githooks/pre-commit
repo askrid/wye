@@ -4,8 +4,8 @@
 # - The website, a document, or a file that gives one of the site's addresses:
 #   site/check.sh, which also follows every link in the repository. For the
 #   README and the documentation, the tests that read them run too.
-# - Anything but the website and documents: scripts/check.sh, all tests and
-#   the benchmark. It takes minutes.
+# - Anything but the website and documents: scripts/check.sh, all tests, and
+#   the benchmark if code that a request passes through has changed.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
