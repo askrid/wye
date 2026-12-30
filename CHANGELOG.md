@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The gateway's address works with and without `/v1` at its end, for every API and for the model list. Some clients add the `/v1` themselves and others expect it in the address, and the wrong one of the two used to answer every request with a 404.
+
 ## 0.2.0
 
 Upstream failures say why, and fewer happen. Usage records name the cause of each upstream failure (record format 3, breaking for readers of `upstream_error`); connections pooled before the host slept are renewed, the cause of most 502s in real use; and a request moves to the next upstream when the provider refused its HTTP/2 stream. Also: `wye service status` tells a clean stop from a crash, and dependencies are updated past serde_json's advisories, which Wye was not exposed to.

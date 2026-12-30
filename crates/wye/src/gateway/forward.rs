@@ -164,6 +164,7 @@ impl Gateway {
             // attempt that sends it whole (a resend replays it from the start).
             let result = upstream
                 .forward(
+                    info.endpoint.path,
                     Request::from_parts(attempt, body),
                     info.prompt.clone().filter(|slot| slot.get().is_none()),
                     info.upgrade.clone().filter(|slot| slot.get().is_none()),

@@ -195,12 +195,9 @@ impl Explanation {
             ));
         };
         let Some(route) = config.routes.get(endpoint.api) else {
-            return Err(self.refuse_policy(&Refusal::NoRoute {
-                api: endpoint.api,
-                path: path.into(),
-            }));
+            return Err(self.refuse_policy(&Refusal::NoRoute(endpoint)));
         };
-        self.step(format!("endpoint: POST {path}"));
+        self.step(format!("endpoint: POST {}", endpoint.path));
         Ok((endpoint, route))
     }
 
@@ -548,7 +545,7 @@ pub fn explain(
         );
         out.policy(config, api, &checks, identity.as_ref(), body)?;
         let upstream = out.selection(route, session, identity.as_ref());
-        out.upstream(upstream, path);
+        out.upstream(upstream, endpoint.path);
         out.model_and_price(config, upstream, api, checks.output_ceiling, body);
         if api == Api::Messages {
             out.body_scans(config, session, body, targets);

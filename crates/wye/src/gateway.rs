@@ -274,17 +274,15 @@ impl Gateway {
         connection: &ConnectionAuth,
     ) -> Response<ResBody> {
         let endpoint = match (req.method(), req.uri().path(), &self.catalog) {
-            (&Method::GET, "/v1/models", Some(catalog)) if !is_codex_catalog(req.uri().query()) => {
+            (&Method::GET, path, Some(catalog))
+                if api::unversioned(path) == "/models" && !is_codex_catalog(req.uri().query()) =>
+            {
                 return self.list_models(catalog, &req, connection);
             }
             (&Method::POST, path, _) => match api::endpoint(path) {
                 Some(endpoint) if self.routes.get(endpoint.api).is_some() => endpoint,
                 Some(endpoint) => {
-                    let refusal = Refusal::NoRoute {
-                        api: endpoint.api,
-                        path: path.into(),
-                    };
-                    return responses::refuse(endpoint.api, &refusal);
+                    return responses::refuse(endpoint.api, &Refusal::NoRoute(endpoint));
                 }
                 None => return self.local(req.method(), path),
             },

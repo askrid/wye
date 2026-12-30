@@ -16,7 +16,7 @@ use http::{
 
 use crate::{
     alias::Aliases,
-    api::Api,
+    api::{Api, Endpoint},
     config::is_loopback_host,
     policy::{self, ModelPattern, PolicyError, PolicyScanner},
     token::Identity,
@@ -221,12 +221,7 @@ pub enum Refusal {
     /// ceiling requires it.
     OutputCeiling(OutputCeilingError),
     /// A known endpoint whose API no route serves.
-    NoRoute {
-        /// The endpoint's API.
-        api: Api,
-        /// The request path.
-        path: Box<str>,
-    },
+    NoRoute(Endpoint),
     /// A path or method the gateway does not proxy.
     NotProxied,
     /// A missing or invalid gateway token.
@@ -245,7 +240,7 @@ impl Refusal {
             Self::Invalid(_) => 400,
             Self::Unauthenticated => 401,
             Self::Model(_) | Self::OutputCeiling(_) | Self::WebPage => 403,
-            Self::NoRoute { .. } | Self::NotProxied => 404,
+            Self::NoRoute(_) | Self::NotProxied => 404,
             Self::TooLarge => 413,
         }
     }
@@ -262,9 +257,7 @@ impl Refusal {
                 "a gateway without [auth] serves programs on this machine, not web pages: \
                  a request needs a loopback Host and no Origin header",
             ),
-            Self::Invalid(_) | Self::Model(_) | Self::OutputCeiling(_) | Self::NoRoute { .. } => {
-                None
-            }
+            Self::Invalid(_) | Self::Model(_) | Self::OutputCeiling(_) | Self::NoRoute(_) => None,
         }
     }
 
@@ -274,7 +267,7 @@ impl Refusal {
             Self::Invalid(_) => "invalid_request_error",
             Self::Unauthenticated => "authentication_error",
             Self::Model(_) | Self::OutputCeiling(_) | Self::WebPage => "permission_error",
-            Self::NoRoute { .. } | Self::NotProxied => "not_found_error",
+            Self::NoRoute(_) | Self::NotProxied => "not_found_error",
             Self::TooLarge => "request_too_large",
         }
     }
@@ -286,7 +279,7 @@ impl fmt::Display for Refusal {
             Self::Invalid(e) => f.write_str(e.as_str()),
             Self::Model(model) => write!(f, "this gateway token may not use the model {model:?}"),
             Self::OutputCeiling(e) => e.fmt(f),
-            Self::NoRoute { api, path } => {
+            Self::NoRoute(Endpoint { api, path, .. }) => {
                 write!(f, "no route serves {path}: add {}", api.route().entry())
             }
             Self::NotProxied | Self::Unauthenticated | Self::TooLarge | Self::WebPage => {

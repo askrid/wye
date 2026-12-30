@@ -14,7 +14,7 @@ export OPENAI_BASE_URL=https://wye.example.com/v1
 export OPENAI_API_KEY=<its token>
 ```
 
-LangChain, LiteLLM, Pydantic AI and the OpenAI Agents SDK read them too. So do the Vercel AI SDK and Mastra, but those want `/v1` at the end of both addresses.
+LangChain, LiteLLM, Pydantic AI and the OpenAI Agents SDK read them too. So do the Vercel AI SDK and Mastra, but with Wye 0.2 those want `/v1` at the end of both addresses. From Wye 0.3 on, every address works with and without it.
 
 Wye belongs behind your backend. It knows your services but not your users, so signing users in and limiting each of them stays the backend's job.
 

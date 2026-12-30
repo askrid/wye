@@ -21,20 +21,27 @@ pub enum Api {
 pub struct Endpoint {
     /// The native API it belongs to.
     pub api: Api,
-    /// The request path, as a static string for records.
+    /// Its path, however the client spelled it.
     pub path: &'static str,
     /// Whether the endpoint generates output, so an output-token ceiling
     /// applies (`count_tokens` does not).
     pub generates: bool,
 }
 
+/// `path` without the `/v1` at its start, however many there are. Some
+/// clients add it to the address they are given and others expect it there,
+/// so a request comes with none, one, or two.
+pub fn unversioned(path: &str) -> &str {
+    path.trim_start_matches("/v1")
+}
+
 /// The endpoint for `POST path`, if Wye proxies it.
 pub fn endpoint(path: &str) -> Option<Endpoint> {
-    let (api, path, generates) = match path {
-        "/v1/messages" => (Api::Messages, "/v1/messages", true),
-        "/v1/messages/count_tokens" => (Api::Messages, "/v1/messages/count_tokens", false),
-        "/v1/responses" => (Api::Responses, "/v1/responses", true),
-        "/v1/chat/completions" => (Api::ChatCompletions, "/v1/chat/completions", true),
+    let (api, path, generates) = match unversioned(path) {
+        "/messages" => (Api::Messages, "/v1/messages", true),
+        "/messages/count_tokens" => (Api::Messages, "/v1/messages/count_tokens", false),
+        "/responses" => (Api::Responses, "/v1/responses", true),
+        "/chat/completions" => (Api::ChatCompletions, "/v1/chat/completions", true),
         _ => return None,
     };
     Some(Endpoint {
@@ -88,6 +95,38 @@ impl Api {
         match self {
             Self::Messages => RouteId::Claude,
             Self::Responses | Self::ChatCompletions => RouteId::OpenAi,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_endpoint_is_found_with_any_number_of_versions() {
+        for path in [
+            "/v1/messages",
+            "/v1/messages/count_tokens",
+            "/v1/responses",
+            "/v1/chat/completions",
+        ] {
+            for spelled in [path.to_owned(), format!("/v1{path}"), path[3..].to_owned()] {
+                assert_eq!(endpoint(&spelled).map(|e| e.path), Some(path), "{spelled}");
+            }
+        }
+        for unknown in [
+            "",
+            "/",
+            "/v1",
+            "/v1/",
+            "/v1messages",
+            "/v2/messages",
+            "/v1/messages/",
+            "/messages/v1",
+            "//v1/messages",
+        ] {
+            assert_eq!(endpoint(unknown), None, "{unknown}");
         }
     }
 }

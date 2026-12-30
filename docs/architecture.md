@@ -36,7 +36,7 @@ The code and the documentation use one name for each thing.
 `gateway-core` makes every decision and opens no socket. `wye` reads the sockets, hands over bytes and headers, and acts on the answer. In order, with files from `crates/wye/src` unless they say otherwise:
 
 1. `server.rs` accepts the connection.
-2. `gateway.rs` looks at the path. Four paths belong to an API and go on. Health checks, the model list and Claude Code's warm-up request are answered here, and anything else gets a 404.
+2. `gateway.rs` looks at the path. Four paths belong to an API and go on. Clients disagree about who adds the `/v1`, so any number of them at the start will do, and the provider gets exactly one. Health checks, the model list and Claude Code's warm-up request are answered here, and anything else gets a 404.
 3. `auth.rs` checks the token. Without `[auth]`, a request that a web page could have sent is refused instead.
 4. `gateway/forward.rs` takes one of the `max_concurrent_requests` places, which the request keeps until its answer ends. A body that is declared too long is refused.
 5. `gateway/admit.rs` holds the body if something needs its model, then applies aliases, model permissions and the output limit.

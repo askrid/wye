@@ -203,17 +203,19 @@ impl Upstream {
         })
     }
 
-    /// Forwards `req` and returns the upstream response with a streaming body.
-    /// With a `prompt` slot, the request body's prompt hashes land there;
-    /// with an `upgrade` slot, its upgrade-check findings.
+    /// Forwards `req` to the endpoint at `path` and returns the upstream
+    /// response with a streaming body. With a `prompt` slot, the request
+    /// body's prompt hashes land there; with an `upgrade` slot, its
+    /// upgrade-check findings.
     pub(crate) async fn forward(
         &self,
+        path: &'static str,
         req: Request<SendBody>,
         prompt: Option<PromptSlot>,
         upgrade: Option<UpgradeSlot>,
     ) -> Result<Response<UpstreamBody<Incoming>>, ForwardError> {
         let (mut parts, body) = req.into_parts();
-        parts.uri = self.upstream_uri(parts.uri.path_and_query())?;
+        parts.uri = self.upstream_uri(path, parts.uri.path_and_query())?;
         // TLS ALPN picks the upstream's protocol; this only resets the caller's
         // version so it cannot.
         parts.version = Version::HTTP_11;
@@ -272,14 +274,22 @@ impl Upstream {
         ))
     }
 
-    fn upstream_uri(&self, path_and_query: Option<&PathAndQuery>) -> Result<Uri, ForwardError> {
-        let path_and_query = match (self.path_prefix.is_empty(), path_and_query) {
+    /// This upstream's address of the endpoint at `path`, with the query the
+    /// client `sent`.
+    fn upstream_uri(
+        &self,
+        path: &'static str,
+        sent: Option<&PathAndQuery>,
+    ) -> Result<Uri, ForwardError> {
+        let path_and_query = match sent {
             // Cheap clone: `PathAndQuery` is backed by shared `Bytes`.
-            (true, Some(pq)) => pq.clone(),
-            (true, None) => PathAndQuery::from_static("/"),
-            (false, pq) => {
-                let suffix = pq.map_or("/", PathAndQuery::as_str);
-                PathAndQuery::try_from(format!("{}{suffix}", self.path_prefix))
+            Some(pq) if self.path_prefix.is_empty() && pq.path() == path => pq.clone(),
+            sent => {
+                let (mark, query) = match sent.and_then(PathAndQuery::query) {
+                    Some(query) => ("?", query),
+                    None => ("", ""),
+                };
+                PathAndQuery::try_from(format!("{}{path}{mark}{query}", self.path_prefix))
                     .map_err(|_| ForwardError::Upstream(UpstreamError::Other))?
             }
         };

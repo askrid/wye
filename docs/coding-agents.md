@@ -6,7 +6,7 @@ I use Claude Code through Wye myself. The others I've only run in a terminal, in
 
 ## Address and key
 
-The address is `http://127.0.0.1:8080` for Claude models and `http://127.0.0.1:8080/v1` for OpenAI's. Some agents want the `/v1` for both. With the wrong one, every request gets a 404 that says `unsupported endpoint`.
+The address is `http://127.0.0.1:8080` for Claude models and `http://127.0.0.1:8080/v1` for OpenAI's. Some agents want the `/v1` for both. From Wye 0.3 on, either address works for all of them. Before that, the wrong one gets every request a 404 that says `unsupported endpoint`.
 
 The key stays the one your agent uses already, and Wye passes it on. If the gateway wants a [token](tokens.md), put that in its place.
 

@@ -214,6 +214,29 @@ async fn local_endpoints_and_unknown_paths() {
 }
 
 #[tokio::test]
+async fn the_provider_gets_the_endpoints_own_path_however_it_was_spelled() {
+    for prefix in ["", "/anthropic"] {
+        let (handler, mut seen) = recording(|seen| seen.uri.to_string());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let addr = spawn_upstream(handler, Arc::clone(&hits), None, None).await;
+        let entry = upstream(addr, "").replace(&addr.to_string(), &format!("{addr}{prefix}"));
+        let h = Harness::launch_config(&config("", &entry), keyed_resources(), hits).await;
+        for path in ["/messages", "/v1/messages", "/v1/v1/messages"] {
+            for query in ["", "?beta=true"] {
+                let res = h
+                    .send(Request::post(format!("{path}{query}")), r#"{"model":"m"}"#)
+                    .await;
+                assert_eq!(res.status(), StatusCode::OK);
+                read_body(res).await;
+                let expected = format!("{prefix}/v1/messages{query}");
+                assert_eq!(seen.recv().await.unwrap(), expected, "{path}");
+                assert_eq!(h.usage_record().await["endpoint"], "/v1/messages");
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn count_tokens_is_forwarded() {
     let h = Harness::provider_key(Arc::new(|seen: Seen| {
         Box::pin(async move {

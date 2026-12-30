@@ -342,6 +342,10 @@ async fn model_discovery_lists_only_permitted_models() {
     assert_eq!(ids(read_body(res).await), ["claude-haiku-4-5"]);
 
     assert_eq!(list(None).await.status(), StatusCode::UNAUTHORIZED);
+    for path in ["/models", "/v1/v1/models"] {
+        let req = Request::get(path).header("x-api-key", alice(&key));
+        assert_eq!(h.send(req, "").await.status(), StatusCode::OK, "{path}");
+    }
     assert_eq!(h.upstream_hits.load(Ordering::SeqCst), 0);
 }
 
