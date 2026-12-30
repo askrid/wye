@@ -1,0 +1,64 @@
+/* The front page: words beside a tangle of engraved pipes. */
+
+/* A line of the log is one line. It is printed here over many. */
+.line { white-space: normal; }
+
+/* The commands go on below the button. */
+.install .copy { float: right; margin-left: 0.5rem; }
+.install pre { overflow: visible; }
+
+h1 {
+  margin: 0;
+  padding-top: 2.2rem;
+  font-size: 4rem;
+  font-weight: 700;
+  line-height: 0.9;
+  letter-spacing: -0.04em;
+  text-indent: -0.03em;
+}
+h1 span {
+  display: block;
+  margin: 1.1rem 0 1.5rem;
+  font-size: 1.5rem;
+  font-weight: 400;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  text-indent: 0;
+}
+
+/* The pipes, drawn by pipes.js, from edge to edge of the page. A new size is
+   drawn a frame late, and until then the old picture is cut, not stretched. */
+canvas { display: block; width: calc(100% + 2.5rem); height: min(92vw, 62vh); margin: 0 -1.25rem 1.6rem; object-fit: cover; }
+
+th, td { padding: 0.35em 0.5em 0.35em 0; text-align: right; font-variant-numeric: tabular-nums; }
+th:first-child { text-align: left; }
+th:last-child, td:last-child { padding-right: 0; }
+
+footer { margin: 4rem 0; }
+
+@media (max-width: 22rem) {
+  table { font-size: 0.6875rem; }
+}
+
+@media (min-width: 40rem) {
+  h1, .words { max-width: 40rem; margin-inline: auto; }
+  h1 { font-size: 4.5rem; }
+  canvas { width: calc(100% + 5rem); margin-inline: -2.5rem; }
+  th, td { padding-right: 1.5em; }
+  tbody th { white-space: nowrap; }
+}
+
+/* The pipes stay beside the words. */
+@media (min-width: 62rem) {
+  :root { --words: min(40rem, 50%); }
+  body > nav, main { width: var(--words); margin-left: var(--left); }
+  canvas { position: fixed; inset: 0 0 auto auto; width: calc(100% - var(--left) - var(--words) - 2.5rem); height: 100%; margin: 0; }
+}
+
+@media (min-width: 75rem) {
+  pre { font-size: 0.8125rem; }
+}
+
+@media print, (scripting: none) {
+  canvas { display: none; }
+}

@@ -366,7 +366,7 @@ async fn serve_writes_records_to_the_usage_log_it_is_given() {
 /// The policy tests of the team and app examples pass against their configs.
 #[test]
 fn example_policy_tests_pass() {
-    for example in ["team", "app"] {
+    for (example, tests) in [("team", 5), ("app", 7)] {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples")
             .join(example);
@@ -374,10 +374,8 @@ fn example_policy_tests_pass() {
         let config = Config::from_toml_str(&config).unwrap();
         let (report, passed) = wye::policy_test(&config, &dir.join("policy-tests"), 0).unwrap();
         assert!(passed, "{example}: {report}");
-        assert!(
-            report.ends_with("7 passed, 0 failed\n"),
-            "{example}: {report}"
-        );
+        let all = format!("{tests} passed, 0 failed\n");
+        assert!(report.ends_with(&all), "{example}: {report}");
     }
 }
 
@@ -797,25 +795,26 @@ fn help_answers_the_usual_ways_of_asking() {
     );
 }
 
-/// The documented install builds this version's release tag: a version bump
-/// without the docs fails here instead of sending users to an old tag.
+/// The documentation's commands name this version: a version bump without
+/// them fails here instead of sending users to an old release.
 #[test]
-fn the_documented_install_names_this_versions_tag() {
-    let tag = concat!("--tag v", env!("CARGO_PKG_VERSION"), " ");
-    for (name, text) in [
-        ("README.md", include_str!("../../../../README.md")),
-        ("docs/guide.md", include_str!("../../../../docs/guide.md")),
-    ] {
-        let installs: Vec<&str> = text
-            .lines()
-            .filter(|l| l.contains("cargo install --git https://github.com/askrid/wye"))
-            .collect();
-        assert!(!installs.is_empty(), "{name}: no install command");
-        for line in installs {
-            assert!(
-                line.contains(tag),
-                "{name}: `{line}` should install `{tag}`"
-            );
+fn the_documented_commands_name_this_version() {
+    let version = env!("CARGO_PKG_VERSION");
+    let (minor, _) = version.rsplit_once('.').unwrap();
+    let docs = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs");
+    let mut named = 0;
+    for page in std::fs::read_dir(docs).unwrap() {
+        let page = page.unwrap().path();
+        let text = std::fs::read_to_string(&page).unwrap();
+        for before in ["--tag v", "refs/tags/v", "ghcr.io/askrid/wye:"] {
+            for after in text.split(before).skip(1) {
+                let tag = after.split(|c: char| c.is_whitespace()).next().unwrap();
+                // The image also has a tag that moves with every fix.
+                let moves = before.ends_with(':') && tag == minor;
+                assert!(tag == version || moves, "{page:?}: {before}{tag}");
+                named += 1;
+            }
         }
     }
+    assert!(named > 0, "no command names a version");
 }

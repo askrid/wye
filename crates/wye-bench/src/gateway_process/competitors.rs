@@ -125,7 +125,7 @@ impl Launch {
     }
 }
 
-/// KrakenD in its documented streaming pass-through mode: `no-op` encoding,
+/// KrakenD in the mode that passes responses on unparsed: `no-op` encoding,
 /// every header and query string forwarded, one backend, long timeout.
 /// Config format version 4 (KrakenD 3).
 fn krakend_config(port: u16, upstream_base_url: &str, ca_file: Option<&Path>) -> String {

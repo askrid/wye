@@ -1,4 +1,4 @@
-# max_tokens above 8,192 is refused before the provider sees it.
+# Asks for more output than any service gets.
 decision = "refuse"
 status = 403
 error = "permission_error"

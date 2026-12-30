@@ -1,0 +1,110 @@
+# Usage records
+
+Wye writes one line of JSON for each request, when the answer has ended. This one is spread out to read it:
+
+```json
+{
+  "event": "request",
+  "v": 3,
+  "unix_ms": 1798565751195,
+  "endpoint": "/v1/messages",
+  "status": 200,
+  "outcome": "completed",
+  "duration_ms": 4163.01,
+  "response_headers_ms": 624.94,
+  "upstream": "aws",
+  "session_id": "7f2c4a10-8e1b-4d3a-9c55-2b6e0d1f9a33",
+  "request_class": "subagent",
+  "agent_type": "Explore",
+  "agent_id": "a81bc81b",
+  "prompt_id": "0b0f2d3e-11d2-4c1e-9a60-5a1f6f0a2c77",
+  "tool_durations": [{ "name": "Grep", "ms": 31 }],
+  "model": "claude-opus-5-6",
+  "usage_status": "complete",
+  "input_tokens": 12,
+  "output_tokens": 238,
+  "cache_creation_input_tokens": 1530,
+  "cache_read_input_tokens": 48210,
+  "cost_usd": "0.02669",
+  "cost_status": "complete",
+  "pricing_version": "anthropic-2026-12-30",
+  "tool_calls": { "Bash": 1 },
+  "failovers": [{ "upstream": "anthropic", "reason": "429" }]
+}
+```
+
+A field that has nothing to say is left out. No record has a prompt, an answer or a key in it.
+
+## The request
+
+| Field | Meaning |
+|---|---|
+| `event` | `request`. Two others can come when the gateway stops, `usage_log_dropped` and `otlp_dropped`, with the number of `records` that were lost |
+| `v` | The version of this format, now 3. It goes up when a field is renamed or changes its meaning, but not when a field is added |
+| `unix_ms` | When the answer ended, in milliseconds since 1970 |
+| `endpoint` | The path, such as `/v1/messages` |
+| `status` | The HTTP status the caller got, or 499 if the caller left before there was one |
+| `outcome` | [How it ended](#outcomes) |
+| `upstream_error`, `h2_error_code` | [Why the provider failed](errors.md#when-a-provider-fails) |
+| `duration_ms` | How long it took, to the end of the answer |
+| `response_headers_ms` | How long until the answer began |
+| `upstream` | The `id` of the upstream that answered, or of the last one tried |
+| `failovers` | The upstreams that didn't take the request before, and why |
+| `subject` | Whose token it was |
+| `session_id` | The session, as Claude Code or Codex names it |
+
+## Outcomes
+
+| Outcome | What happened |
+|---|---|
+| `completed` | The provider answered in full, also if that was an error such as 429 |
+| `truncated` | The answer broke off |
+| `cancelled` | The caller left before the end |
+| `refused` | Wye refused the request, or had too many at once |
+| `upstream_error` | The provider couldn't be reached or didn't answer, and the caller got a 502 or 504 |
+| `gateway_error` | A mistake in Wye itself |
+
+## Model, tokens and cost
+
+| Field | Meaning |
+|---|---|
+| `model` | The model that ran, as the provider names it |
+| `requested_model` | [The name](models.md) the caller asked for, if the config gave it a model |
+| `input_tokens` | Prompt tokens that didn't come from the cache or go into it |
+| `cache_read_input_tokens`, `cache_creation_input_tokens` | Prompt tokens read from the cache, and written to it |
+| `output_tokens` | What the model wrote, its thinking included |
+| `usage_status` | `complete`, `partial` if the stream broke off first, `unknown` if Wye found no numbers, or `none` for an answer without any, such as an error |
+| `cost_usd` | The cost, as an exact decimal |
+| `cost_status` | `complete`, `partial` if Wye [couldn't price all of it](usage.md#what-a-cost-leaves-out), or `unknown` |
+| `pricing_version` | The price list it was counted with |
+
+OpenAI counts cached tokens as part of the input. Wye subtracts them, so the fields mean the same for both.
+
+## Tools, cache and checks
+
+| Field | Meaning |
+|---|---|
+| `tool_calls` | Tools the answer calls, and how often |
+| `cache_miss` | On a request that wrote to the cache and read nothing: `compaction`, `after_compaction` or `unexplained`. The first request of a session or a subagent says `unexplained` too, and only the report [sorts those out](usage.md#cache-misses) |
+| `upgrade_issues` | For each model in [`[upgrade_check]`](models.md#before-the-change), what it would refuse, or `{}` if none of them would refuse anything |
+| `prompt_hashes` | With [`[cache_diagnostics]`](config.md), hashes of the prompt's parts |
+
+## Agents and prompts
+
+Claude Code and Codex send these in headers. All but the agent ids need `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1` in Claude Code, which `wye claude` sets.
+
+| Field | Meaning |
+|---|---|
+| `request_class` | `main`, `subagent`, `workflow`, `compaction`, `auxiliary` or `other` |
+| `agent_id`, `parent_agent_id`, `agent_type` | The subagent, what started it, and its kind |
+| `prompt_id` | The prompt you typed that led to this request |
+| `compaction`, `after_compaction` | On the request that shortens the conversation and the first one after it: `auto`, `manual`, `reactive` or `other` |
+| `tool_durations` | Tools that ran since the agent's last request, and for how long |
+
+A caller can put anything in these headers. Use them to look at your own usage, and `subject` to tell people apart.
+
+## What isn't recorded
+
+A request that gets a 404 from Wye leaves no record, because Wye doesn't serve its path or the config has no provider for it. A request for `/v1/models` doesn't either.
+
+Records wait in memory until they are written, 4,096 at most. If the disk or a pipe is so slow that more pile up, the rest are lost and counted. If a write fails, such as on a full disk, requests go on, but Wye writes no more records until you restart it.

@@ -1,0 +1,59 @@
+# Security and privacy
+
+A gateway sees every prompt and often holds the key that pays for them. This page says what Wye does with both.
+
+If you find a hole, please [tell me privately on GitHub](https://github.com/askrid/wye/security/advisories/new) and not in a public issue.
+
+## What it keeps
+
+Prompts and answers pass through memory and are never written down. The [usage log](records.md) says when a request came, which model it went to, how many tokens it took, which tools were called, and whose token it had, which can be an email address. Only you can read the file. A gateway in the background also keeps its own messages in `~/.wye/wye.log`.
+
+The provider's key is read from an environment variable or a file when the gateway starts, and goes only to that provider. With the setup that passes on your own login, Wye holds no key at all.
+
+There is no database and no admin page. Whoever takes over the machine gets the keys and the usage log, and sees the requests from then on, but no earlier prompt or answer.
+
+## Where it connects
+
+Only to the providers in the config, and to your OpenTelemetry collector if you set one. It doesn't look for updates, report crashes or count its users, and no request can make it connect anywhere else.
+
+## What the provider gets
+
+The request as it came, with these changes:
+
+- The caller's gateway token is replaced by the provider's key. A key for OpenAI also decides who pays, so the headers that name an organization or a project are dropped. For Claude Platform on AWS, your workspace is added.
+- The model's name is replaced if you [mapped it](models.md), or if the provider has a name of its own for it.
+- Headers that only concern one connection are dropped, as any proxy does.
+- The provider is asked not to compress the answer, because Wye reads the token counts in it.
+
+Everything else goes along, and that includes what a proxy in front of Wye adds. If yours signs people in, the provider may receive their cookies and tokens too, so have the proxy remove them. The [Caddy example](server.md#https) keeps back the callers' IP addresses.
+
+Anthropic also has keys that aren't tied to one workspace. With such a key, each caller names the workspace that pays. Make the gateway's key inside a workspace instead.
+
+## What it doesn't protect against
+
+- **Other users of your machine.** A gateway [without tokens](tokens.md#without-tokens) serves anyone logged in there.
+- **A stolen token.** It works until it expires, so [keep their lives short](tokens.md#revoking-a-token). The commands that Claude Code runs can read the token, because they get its environment. `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` [takes it out there](https://code.claude.com/docs/en/env-vars#what-the-subprocess-environment-scrub-removes).
+- **A second model inside a request.** Wye checks the request's own `model`, [not one named further inside](tokens.md#models), such as for a tool.
+- **Heavy use.** Wye limits [one request](tokens.md#output-tokens), not how many there are. Set [a monthly limit](teams.md#limits) at the provider.
+- **Gaps in the log.** It's no audit trail. If a line can't be written, such as on a full disk, requests go on, and Wye writes nothing more until a restart. The only sign is the metric `wye.records.dropped`, if you use [OpenTelemetry](opentelemetry.md).
+- **The open internet.** Nothing in Wye holds off a flood of requests. Put it behind your own backend, a VPN, or a proxy that does that.
+
+If your organization uses Claude Code's HIPAA configuration, know that Anthropic [excludes sessions that go through a gateway](https://code.claude.com/docs/en/llm-gateway-rollout#the-hipaa-configuration-behind-a-gateway) from it.
+
+## Releases
+
+GitHub Actions builds every release from its tag. For each archive and for the container image, it signs a statement that says which build made it. With the [GitHub CLI](https://cli.github.com) you can check the archive you downloaded:
+
+```bash
+gh attestation verify wye-aarch64-apple-darwin.tar.xz --repo askrid/wye --signer-workflow askrid/wye/.github/workflows/release.yml --source-ref refs/tags/v0.2.0
+```
+
+And the container image:
+
+```bash
+gh attestation verify oci://ghcr.io/askrid/wye:0.2.0 --repo askrid/wye --signer-workflow askrid/wye/.github/workflows/image.yml --source-ref refs/tags/v0.2.0
+```
+
+The installer compares the archive with a checksum it carries, but only where the `sha256sum` command exists, which older versions of macOS lack. The installer itself isn't signed.
+
+Wye's dependencies are pinned by checksum and looked up in the [Rust advisory database](https://rustsec.org) every week. One thing none of this covers is my GitHub account. I'm the only maintainer, and whoever took it over could publish a release.

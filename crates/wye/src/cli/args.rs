@@ -46,8 +46,8 @@ impl Opt {
     }
 }
 
-/// Every variable a user sets, each beaten by its flag; docs/operations.md
-/// has the full table, with those set only by tests and agents.
+/// Every variable a user sets, each beaten by its flag; docs/commands.md
+/// has the same list.
 const ENVIRONMENT: &str = "Environment:
   WYE_CONFIG   The config, when -c is not given
   WYE_HOME     Your files (default: ~/.wye)

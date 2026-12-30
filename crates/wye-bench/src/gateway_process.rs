@@ -96,10 +96,11 @@ impl Gateway<'_> {
         self.labels().1
     }
 
-    /// Whether the gateway relays SSE events as they arrive. KrakenD CE buffers
-    /// the whole response in `no-op` mode (streaming is an Enterprise feature;
-    /// CE answers `"sse"` encoding with 500), so scenarios that wait for the
-    /// first event of a long silent stream cannot run through it.
+    /// Whether the gateway relays SSE events as they arrive. In `no-op` mode
+    /// KrakenD CE passes a response on when 4 KB of it have gathered, and the
+    /// rest at its end (streaming is an Enterprise feature; CE answers `"sse"`
+    /// encoding with 500), so scenarios that wait for the first event of a
+    /// long silent stream cannot run through it.
     pub fn streams_sse(self) -> bool {
         !matches!(self, Self::KrakenD(_))
     }

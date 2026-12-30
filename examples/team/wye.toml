@@ -1,61 +1,35 @@
-# Wye for an engineering team: developers on Claude Code and the GitHub
-# Actions jobs that run it, through two replicas behind an HTTPS load
-# balancer. Nobody holds a long-lived secret: developers sign in through the
-# company's SSO, CI jobs use GitHub's own token, and the Anthropic keys live
-# only in the deployment.
+# Wye for an engineering team. Developers sign in to Claude Code with their
+# company account, jobs on GitHub Actions use the token GitHub gives them, and
+# the API key stays on the server.
+# https://askrid.github.io/wye/docs/teams/ explains the parts.
 #
-# github.jwks and sso.jwks here are placeholders: keys whose private halves
-# were thrown away, so as shipped this config accepts no token. Before the
-# first start, replace them with the real key sets (and again when an
-# identity provider rotates its keys; Wye never fetches them):
+# The two .jwks files beside this one are placeholders. Until you replace them
+# with the real keys, no token is accepted:
 #
+#   curl -o okta.jwks https://acme.okta.com/oauth2/v1/keys
 #   curl -o github.jwks https://token.actions.githubusercontent.com/.well-known/jwks
-#   curl -o sso.jwks https://acme.okta.com/oauth2/default/v1/keys
-#
-# Then, in CI on every change to this file:
-#
-#   wye policy-test -c wye.toml                     # the cases in policy-tests/
-#   wye policy-diff ../base/wye.toml wye.toml       # exits 3 if access widens
-#
-# Developers: an apiKeyHelper in Claude Code's managed settings prints a fresh
-# SSO token (docs/operations.md, "Token renewal"); then `wye claude` with
-# WYE_URL, or ANTHROPIC_BASE_URL alone.
 
 [server]
 listen = "0.0.0.0:8080"
-# Keep serving with /readyz failing for 10 s after SIGTERM, so the load
-# balancer stops sending before connections are refused:
+# On a restart, the load balancer has 10 seconds to turn to the other replicas.
 drain_delay = "10s"
 
-# Two Anthropic API keys, each with its own rate limit. Each Claude Code
-# session stays on one of them (hashed from its session id, the same on both
-# replicas), so its prompt cache stays warm; a request one key rejects with
-# 429 or 529 moves to the other before any output. Both at Anthropic's API,
-# the default base_url; two of one provider each need an id.
 [[upstreams]]
-id = "anthropic-a"
-provider_key = { env = "ANTHROPIC_KEY_A" }
-
-[[upstreams]]
-id = "anthropic-b"
-provider_key = { env = "ANTHROPIC_KEY_B" }
+provider_key = { env = "ANTHROPIC_API_KEY" }
 
 [auth]
-# Every model anyone may use; each identity provider's grants narrow it.
+# All the models that anyone may use. The grants below say who gets which.
 models = ["claude-opus-*", "claude-sonnet-*", "claude-haiku-*"]
-max_output_tokens = 64000
 
-# Developers, through the company's SSO. The subject is the email, so usage
-# records and `wye report` show who used what.
+# Developers. The usage log has their email.
 [[auth.identity_providers]]
-issuer = "https://acme.okta.com/oauth2/default"
-audience = "wye"
+issuer = "https://acme.okta.com"
+audience = "0oa1b2c3d4"  # the client ID Okta gave Claude Code
 algorithm = "RS256"
-jwks_file = "sso.jwks"
+jwks_file = "okta.jwks"
 subject_claim = "email"
 
-# Engineers get every model; contractors no Opus. A token in neither group
-# may use no model.
+# Someone in neither of these groups may use no model at all.
 [[auth.identity_providers.grants]]
 claim = "groups"
 value = "engineering"
@@ -66,8 +40,7 @@ claim = "groups"
 value = "contractors"
 models = ["claude-sonnet-*", "claude-haiku-*"]
 
-# CI: a GitHub Actions job's OIDC token, so repositories hold no secret. The
-# subject is the repository; jobs outside the acme organization get nothing.
+# Jobs on GitHub Actions. The usage log has the repository.
 [[auth.identity_providers]]
 issuer = "https://token.actions.githubusercontent.com"
 audience = "wye"
@@ -75,27 +48,27 @@ algorithm = "RS256"
 jwks_file = "github.jwks"
 subject_claim = "repository"
 
+# Without this, every repository on GitHub could use the gateway.
 [[auth.identity_providers.grants]]
 claim = "repository_owner"
 value = "acme"
 models = ["claude-sonnet-*", "claude-haiku-*"]
 
-# Claude Code's /model picker shows these, each developer only those they may
-# use (with CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1).
+# What the gateway adds to Claude Code's /model list, if Claude Code has
+# CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1. Contractors don't see Opus.
 [discovery]
 models = [
-  { id = "claude-opus-5-5", display_name = "Claude Opus 5.5", description = "Hard problems" },
-  { id = "claude-sonnet-5-5", display_name = "Claude Sonnet 5.5", description = "Everyday coding" },
-  { id = "claude-haiku-5-5", display_name = "Claude Haiku 5.5", description = "Quick edits" },
+  { id = "claude-opus-5-6", display_name = "Claude Opus 5.6" },
+  { id = "claude-sonnet-5-6", display_name = "Claude Sonnet 5.6" },
+  { id = "claude-haiku-5-5", display_name = "Claude Haiku 5.5" },
 ]
 
-# Cost on every usage record and in `wye report`. Check each price against
-# the provider's pricing page; a price change is a reviewed commit.
+# Anthropic's prices on December 30, 2026, in dollars per million tokens.
 [pricing]
-version = "anthropic-2026-11-01"
+version = "anthropic-2026-12-30"
 
 [[pricing.prices]]
-models = ["claude-opus-5-5"]
+models = ["claude-opus-5-6"]
 input = "4.00"
 output = "20.00"
 cache_read = "0.20"
@@ -103,7 +76,7 @@ cache_write_5m = "5.00"
 cache_write_1h = "8.00"
 
 [[pricing.prices]]
-models = ["claude-sonnet-5-5"]
+models = ["claude-sonnet-5-6"]
 input = "2.00"
 output = "10.00"
 cache_read = "0.10"
@@ -114,11 +87,18 @@ cache_write_1h = "4.00"
 models = ["claude-haiku-5-5"]
 input = "0.10"
 output = "0.50"
-# cache_read and the cache writes: until set, requests that use the cache
-# cost "partial".
+cache_read = "0.01"
+cache_write_5m = "0.125"
+cache_write_1h = "0.20"
 
-# Usage records, metrics, and a trace per Claude Code session to an
-# OpenTelemetry collector beside each replica (a sidecar). Plain http reaches
-# only this machine; a collector elsewhere takes https.
+[[pricing.prices.tiers]]
+above_prompt_tokens = 100000
+input = "0.50"
+output = "2.50"
+cache_read = "0.05"
+cache_write_5m = "0.625"
+cache_write_1h = "1.00"
+
+# An OpenTelemetry collector on the same machine.
 [telemetry]
 otlp_endpoint = "http://localhost:4318"

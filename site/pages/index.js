@@ -1,3 +1,5 @@
+copies(document.querySelector(".copy"), () => document.querySelector(".run span").textContent.trim());
+
 // Starts the worker that draws the pipes (pipes.js) and tells it what it cannot
 // see from there: how large the canvas is, how far down the page the reader is,
 // and where the mouse is.

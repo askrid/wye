@@ -1,4 +1,4 @@
-# An engineer may use Opus (the SSO "engineering" grant).
+# An engineer may use Opus.
 decision = "forward"
 [token]
 subject = "dana@acme.com"

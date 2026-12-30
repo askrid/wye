@@ -1,4 +1,4 @@
-# Claude Code's small background requests use Haiku, so every grant needs it.
+# Claude Code uses Haiku for small things such as titles, so everyone needs it.
 decision = "forward"
 [token]
 subject = "sam@contractor.example"

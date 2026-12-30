@@ -3,9 +3,13 @@
 //!
 //! Clock speed, heat, and background load then weigh on every build alike,
 //! while a stored result from another day would carry that day's machine
-//! state (`docs/development.md`, "Commit gate"). Each side runs its own
-//! `wye-bench` as a child process, so a commit that changes the benchmark
-//! still measures the other build as that build's commit did.
+//! state: until October 2026 the gate used one, and failed five times in a
+//! row on code that had passed that morning, because after 11 days without a
+//! restart the machine measured about twice as much for every build. The
+//! builds take turns and don't run side by side, since some scenarios load
+//! every core. Each side runs its own `wye-bench` as a child process, so a
+//! commit that changes the benchmark still measures the other build as that
+//! build's commit did.
 
 use std::{
     collections::BTreeSet,

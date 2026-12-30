@@ -1,5 +1,4 @@
-# The support bot asks for "support-reply" and gets the stable model, from
-# Anthropic first.
+# The support bot asks for "support-reply" and gets Sonnet 5, from Anthropic.
 decision = "forward"
 model = "claude-sonnet-5"
 upstream = "anthropic"

@@ -14,8 +14,8 @@ Metadata:
       - account used only for Wye benchmarks; the budget covers the whole account
       - nothing here may start a run; runs only by hand (run.sh), never CI or a schedule
     ref:
-      - at: docs/benchmarks.md
-        has: Reference environment section, how to reproduce, cost
+      - at: bench/reference/run.sh
+        has: how to run it and what it costs, in the comment at its top
         scope: repo
 
 Parameters:

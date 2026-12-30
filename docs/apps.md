@@ -1,0 +1,49 @@
+# Apps
+
+The official Anthropic and OpenAI SDKs read their address and key from the environment, so putting an app behind Wye takes no code change. Anthropic's read these:
+
+```bash
+export ANTHROPIC_BASE_URL=https://wye.example.com
+export ANTHROPIC_API_KEY=<its token>
+```
+
+And OpenAI's read these:
+
+```bash
+export OPENAI_BASE_URL=https://wye.example.com/v1
+export OPENAI_API_KEY=<its token>
+```
+
+Wye belongs behind your backend. It knows your services but not your users, so signing users in and limiting each of them stays the backend's job.
+
+## Beside one app
+
+With `wye init --provider-key`, the gateway runs on the same host or in the same pod and holds the provider's key. The app reaches it at `http://127.0.0.1:8080` and can send any text as its key, since the SDKs insist on one. Except for `localhost`, a request to any host name is refused, which keeps web pages out.
+
+There are no tokens here, so the log can't say which service sent a request, and every service may use every model.
+
+## One gateway for several services
+
+With `wye init --shared`, each service gets a token of its own and sends it as its API key:
+
+```bash
+wye token issue support-bot -c wye.toml --ttl 30d --out support-bot.token
+```
+
+The log then says which service sent a request, and `--models` and `--max-output-tokens` limit what it may ask for. 30 days is the longest a token can last, and only if the config sets `max_gateway_token_ttl = "30d"`, so plan a job that issues new ones. Running the gateway is the same as [for a team](teams.md#starting-the-gateway).
+
+A service can also ask for a name such as `support-reply` and leave the choice of model to the gateway's config. [Changing models](models.md) shows how.
+
+## What goes through
+
+| Endpoint | Used by |
+|---|---|
+| `/v1/messages`, `/v1/messages/count_tokens` | Anthropic's SDKs, Claude Code |
+| `/v1/responses` | OpenAI's SDKs, Codex |
+| `/v1/chat/completions` | OpenAI's SDKs and tools that copy its API |
+
+Everything else gets a 404, including embeddings, batches and file uploads. Send those to the provider directly.
+
+A streamed chat completion reports its tokens only if the request has `stream_options={"include_usage": True}`. Wye doesn't add that, so without it the log has the request but no tokens.
+
+[examples/app/wye.toml](../examples/app/wye.toml) is a config for a product's backend, with a token per service, a second provider to fall back to, and model names that the config decides.

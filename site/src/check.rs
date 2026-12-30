@@ -1,32 +1,77 @@
-//! Checks on the built site: everything a page or its script loads comes from
-//! the site itself (no request to another origin, so nothing tracks a
-//! reader), every local link and anchor resolves, every link into the
-//! repository names a file it has, and no directive is left unexpanded.
+//! Checks on the built site: everything a page loads comes from the site
+//! itself (no request to another origin, so nothing tracks a reader), its
+//! scripts load nothing, every link and anchor resolves, those into the
+//! repository too, and no directive is left unexpanded.
+//!
+//! And on the repository, for the way between the two: every link in one of
+//! its documents resolves, and every address of the site that one of its
+//! files gives, in a document or in what `wye` prints, is one of its pages.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-/// Files by their path under `out/`, with the text of pages.
+use crate::markdown;
+use crate::sources::{Sources, git};
+
+/// Files by their path, under `out/` or in the repository, with the HTML of
+/// pages and documents, and the text of scripts.
 type Files = BTreeMap<String, Option<String>>;
 
-/// The repository the pages link into: where its files are on GitHub at the
-/// page's commit, and whether a path names one of them.
-pub struct Repo<'a> {
-    pub files_url: &'a str,
-    pub exists: &'a dyn Fn(&str) -> bool,
+/// The repository the pages link into, and that links to them.
+pub struct Repo {
+    /// The site's own address.
+    homepage: String,
+    /// Where its files are on GitHub at the page's commit.
+    files_url: String,
+    /// The files Git tracks: a new one counts once it is added.
+    files: Files,
+    /// What follows the site's address wherever a file gives it, with the
+    /// file's name before it.
+    addresses: Vec<(String, String)>,
 }
 
-/// Every problem in the built site under `out`, all reported at once.
+impl Repo {
+    pub fn read(root: &Path, sources: &Sources) -> Result<Self, String> {
+        let mut files = Files::new();
+        for name in git(root, &["ls-files", "-z"])?.split_terminator('\0') {
+            let path = root.join(name);
+            let document = name.ends_with(".md").then(|| {
+                let text = fs::read_to_string(&path).map_err(|e| crate::io_error(&path, e))?;
+                Ok::<_, String>(markdown::to_html(&text, str::to_owned))
+            });
+            files.insert(name.to_owned(), document.transpose()?);
+        }
+        let address = format!("{}[a-z0-9/#_-]*", sources.homepage);
+        let addresses = git(root, &["grep", "-zIoE", &address])?
+            .lines()
+            .filter_map(|line| line.split_once('\0'))
+            .filter_map(|(file, address)| {
+                let page = address.strip_prefix(&sources.homepage)?;
+                Some((file.to_owned(), page.to_owned()))
+            })
+            .collect();
+        Ok(Self {
+            homepage: sources.homepage.clone(),
+            files_url: sources.files_url(),
+            files,
+            addresses,
+        })
+    }
+}
+
+/// Every problem in the built site under `out` and on the way to it from the
+/// repository, all reported at once.
 pub fn check(out: &Path, repo: &Repo) -> Result<(), String> {
     let mut files = Files::new();
     collect(out, "", &mut files)?;
-    let problems = problems(&files, repo);
+    let mut problems = problems(&files, repo);
+    problems.extend(problems_in_repository(&files, repo));
     if problems.is_empty() {
         return Ok(());
     }
     Err(format!(
-        "the built site has {} problem(s):\n  {}",
+        "{} problem(s):\n  {}",
         problems.len(),
         problems.join("\n  ")
     ))
@@ -46,7 +91,7 @@ fn collect(dir: &Path, prefix: &str, files: &mut Files) -> Result<(), String> {
         if path.is_dir() {
             collect(&path, &relative, files)?;
         } else {
-            let text = if relative.ends_with(".html") {
+            let text = if relative.ends_with(".html") || relative.ends_with(".js") {
                 Some(fs::read_to_string(&path).map_err(|e| crate::io_error(&path, e))?)
             } else {
                 None
@@ -59,41 +104,33 @@ fn collect(dir: &Path, prefix: &str, files: &mut Files) -> Result<(), String> {
 
 fn problems(files: &Files, repo: &Repo) -> Vec<String> {
     let mut found = Vec::new();
-    if !files.contains_key("index.html") {
-        found.push("no index.html".to_owned());
-    }
+    let in_full = format!("=\"{}", repo.homepage);
     for (path, text) in files {
-        if path.ends_with(".js") {
-            found.push(format!("{path}: only scripts inside a page are checked"));
+        if path.ends_with(".css") {
+            found.push(format!("{path}: only what is inside a page is checked"));
         }
         let Some(text) = text else { continue };
-        for target in elements(text, "script").into_iter().flat_map(script_urls) {
-            match target {
-                Some(target) => check_resource(files, path, target, &mut found),
-                None => found.push(format!("{path}: loads a URL the check cannot read")),
-            }
-        }
         if text.contains("{{") {
             found.push(format!("{path}: an unexpanded directive"));
         }
-        // A base moves every relative URL, so it can only be the site's own
-        // address, which the front page's canonical link names.
-        let home = files
-            .get("index.html")
-            .and_then(Option::as_deref)
-            .and_then(canonical);
-        for base in bases(text) {
-            if Some(base) != home {
-                found.push(format!("{path}: its base {base} is not the site's address"));
-            }
+        let script = path.ends_with(".js");
+        let scripts = if script {
+            vec![text.as_str()]
+        } else {
+            elements(text, "script")
+        };
+        for call in scripts.into_iter().flat_map(loads) {
+            found.push(format!("{path}: a script loads something with {call}"));
         }
-        // A share card's image is a full URL under the page's own address,
-        // which no tag loads; it must still name a file of the site.
-        if let Some(home) = canonical(text).filter(|home| home.contains("://")) {
-            for value in attribute_values(text, "content") {
-                if let Some(file) = value.strip_prefix(home).filter(|file| !file.is_empty()) {
-                    check_resource(files, path, file, &mut found);
-                }
+        if script {
+            continue;
+        }
+        // Where a page gives the site's address in full, as in its canonical
+        // link and its share card, one of the site's files comes after it.
+        for rest in text.split(&in_full).skip(1) {
+            let address = rest.split('"').next().unwrap_or_default();
+            if let Some(fault) = fault(files, "index.html", address) {
+                found.push(format!("{path}: the site's {address} {fault}"));
             }
         }
         for target in elements(text, "style").into_iter().flat_map(css_urls) {
@@ -111,26 +148,10 @@ fn problems(files: &Files, repo: &Repo) -> Vec<String> {
 
 /// A file the browser fetches on its own: it must be part of the site.
 fn check_resource(files: &Files, from: &str, target: &str, found: &mut Vec<String>) {
-    if target.starts_with("data:") {
-        return;
-    }
     if target.contains("://") || target.starts_with("//") {
         found.push(format!("{from}: loads {target} from another origin"));
-        return;
-    }
-    let (path, anchor) = target.split_once('#').unwrap_or((target, ""));
-    let path = path.split('?').next().unwrap_or(path);
-    let Some(page) = resolve(from, path).filter(|page| files.contains_key(page)) else {
+    } else if !resolve(from, target).is_some_and(|file| files.contains_key(&file)) {
         found.push(format!("{from}: {target} is not in the site"));
-        return;
-    };
-    // A fragment names an element the page must have: a gradient in
-    // url(#…), a symbol in href="#…".
-    let text = files.get(&page).and_then(Option::as_deref);
-    if let (false, Some(text)) = (anchor.is_empty(), text)
-        && !attribute_values(text, "id").contains(&anchor)
-    {
-        found.push(format!("{from}: {target} names a missing id"));
     }
 }
 
@@ -138,19 +159,46 @@ fn check_resource(files: &Files, from: &str, target: &str, found: &mut Vec<Strin
 /// repository must name a file it has, and local ones must resolve.
 fn check_link(files: &Files, repo: &Repo, from: &str, target: &str, found: &mut Vec<String>) {
     if let Some(file) = target
-        .strip_prefix(repo.files_url)
+        .strip_prefix(&repo.files_url)
         .and_then(|rest| rest.strip_prefix('/'))
     {
         let file = file.split(['#', '?']).next().unwrap_or(file);
-        if !(repo.exists)(file) {
+        if !repo.files.contains_key(file) {
             found.push(format!(
                 "{from}: the link {target} names no file in the repository"
             ));
         }
         return;
     }
+    if let Some(fault) = fault(files, from, target) {
+        found.push(format!("{from}: the link {target} {fault}"));
+    }
+}
+
+/// Every link in the repository's documents, and every address of the site
+/// in its files, that does not resolve.
+fn problems_in_repository(site: &Files, repo: &Repo) -> Vec<String> {
+    let mut found = Vec::new();
+    for (document, text) in &repo.files {
+        for (_, target) in references(text.as_deref().unwrap_or_default()) {
+            if let Some(fault) = fault(&repo.files, document, target) {
+                found.push(format!("{document}: the link {target} {fault}"));
+            }
+        }
+    }
+    for (file, address) in &repo.addresses {
+        if let Some(fault) = fault(site, "index.html", address) {
+            found.push(format!("{file}: the site's {address} {fault}"));
+        }
+    }
+    found
+}
+
+/// What is wrong with a link among `files`, in the one named `from`. A link
+/// to another site is not checked.
+fn fault(files: &Files, from: &str, target: &str) -> Option<&'static str> {
     if target.contains("://") || target.starts_with("mailto:") {
-        return;
+        return None;
     }
     let (path, anchor) = target.split_once('#').unwrap_or((target, ""));
     let page = if path.is_empty() {
@@ -158,20 +206,12 @@ fn check_link(files: &Files, repo: &Repo, from: &str, target: &str, found: &mut 
     } else {
         resolve(from, path)
     };
-    let Some(page) = page.filter(|page| files.contains_key(page)) else {
-        found.push(format!("{from}: the link {target} leads nowhere"));
-        return;
+    let Some(text) = page.and_then(|page| files.get(&page)) else {
+        return Some("leads nowhere");
     };
-    if anchor.is_empty() {
-        return;
-    }
-    let text = files
-        .get(&page)
-        .and_then(Option::as_deref)
-        .unwrap_or_default();
-    if !attribute_values(text, "id").contains(&anchor) {
-        found.push(format!("{from}: the link {target} names a missing anchor"));
-    }
+    let text = text.as_deref().unwrap_or_default();
+    let named = anchor.is_empty() || attribute_values(text, "id").contains(&anchor);
+    (!named).then_some("names a missing anchor")
 }
 
 /// `target` relative to the page `from`, as a path under `out/`; a
@@ -196,13 +236,16 @@ fn resolve(from: &str, target: &str) -> Option<String> {
 
 #[derive(Clone, Copy)]
 enum Reference {
-    /// Followed by the reader: `<a>`, and a canonical `<link>`.
+    /// Followed by the reader: `<a>`.
     Link,
     /// Fetched by the browser on its own: everything else.
     Resource,
 }
 
-/// Every `href` and `src` in the page, with what the browser does with it.
+/// Every `href`, `src` and `data-source` in the page, with what the browser
+/// does with it. An attribute with other quotes or none, `srcset`, `ping`, a
+/// `style` attribute, or `@import` with a string would pass unseen. The site
+/// has none.
 fn references(html: &str) -> Vec<(Reference, &str)> {
     let mut found = Vec::new();
     let mut rest = html;
@@ -215,21 +258,17 @@ fn references(html: &str) -> Vec<(Reference, &str)> {
             .take_while(char::is_ascii_alphanumeric)
             .collect();
         let name = name.to_ascii_lowercase();
-        // A closing tag, a comment, or the doctype has no name here; a base
-        // loads nothing itself (bases).
-        if name.is_empty() || name == "base" {
+        // A closing tag, a comment, or the doctype has no name here. A base
+        // and a canonical link give an address, and nothing loads it.
+        if name.is_empty() || name == "base" || tag.contains("rel=\"canonical\"") {
             continue;
         }
-        // A canonical link names the page's address; nothing loads it, so it
-        // is checked as a link, which may point anywhere.
-        let reference = if name == "a"
-            || (name == "link" && attribute_values(tag, "rel").contains(&"canonical"))
-        {
+        let reference = if name == "a" {
             Reference::Link
         } else {
             Reference::Resource
         };
-        for attribute in ["href", "src"] {
+        for attribute in ["href", "src", "data-source"] {
             found.extend(
                 attribute_values(tag, attribute)
                     .into_iter()
@@ -257,24 +296,6 @@ fn attribute_values<'a>(text: &'a str, name: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// What each `<base>` in a page resolves its relative URLs against.
-fn bases(html: &str) -> impl Iterator<Item = &str> {
-    html.split("<base ")
-        .skip(1)
-        .filter_map(|rest| rest.split_once("href=\"")?.1.split_once('"'))
-        .map(|(href, _)| href)
-}
-
-/// The address a page names as its own, its canonical link's `href`.
-fn canonical(html: &str) -> Option<&str> {
-    let at = html.find("rel=\"canonical\"")?;
-    let start = html.get(..at)?.rfind('<')?;
-    let end = at + html.get(at..)?.find('>')?;
-    attribute_values(html.get(start..end)?, "href")
-        .first()
-        .copied()
-}
-
 /// The text of each element `name` in a page, a `<style>` or a `<script>`.
 fn elements<'a>(html: &'a str, name: &str) -> Vec<&'a str> {
     let close = format!("</{name}>");
@@ -284,48 +305,29 @@ fn elements<'a>(html: &'a str, name: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// The first argument of each call a script makes that loads a URL: the
-/// literal, or None where it is not one (a variable, a template with `${`),
-/// which the check cannot follow.
-fn script_urls(script: &str) -> Vec<Option<&str>> {
-    const LOADS: [&str; 8] = [
-        "new Worker(",
-        "new SharedWorker(",
+/// The calls with which `script` loads something, but for two: a worker that
+/// starts from text in the page, and what an element of the page names in its
+/// `data-source`, which is checked like every other file the page loads.
+fn loads(script: &str) -> Vec<&'static str> {
+    const LOADS: [&str; 9] = [
+        "Worker(",
         "importScripts(",
-        "fetch(",
         "import(",
-        "new EventSource(",
-        "new WebSocket(",
+        "fetch(",
+        "XMLHttpRequest(",
+        "EventSource(",
+        "WebSocket(",
         "sendBeacon(",
+        ".src",
     ];
-    let mut found = Vec::new();
-    for call in LOADS {
-        for (at, _) in script.match_indices(call) {
-            let named = script
-                .get(..at)
-                .and_then(|before| before.chars().last())
-                .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '$');
-            if named && !call.starts_with("new ") {
-                continue; // prefetch(, myimport(: another function
-            }
-            let argument = script
-                .get(at + call.len()..)
-                .unwrap_or_default()
-                .trim_start();
-            if argument.starts_with("URL.createObjectURL(") {
-                continue; // text the page already has
-            }
-            let literal = argument
-                .chars()
-                .next()
-                .filter(|c| matches!(c, '"' | '\'' | '`'));
-            found.push(literal.and_then(|quote| {
-                let (url, _) = argument.get(1..)?.split_once(quote)?;
-                (!url.contains("${")).then_some(url)
-            }));
-        }
-    }
-    found
+    let script = script
+        .replace("Worker(URL.createObjectURL(", "")
+        .replace("fetch(element.dataset.source)", "")
+        .replace("import(dialog.dataset.source)", "");
+    LOADS
+        .into_iter()
+        .filter(|call| script.contains(call))
+        .collect()
 }
 
 fn css_urls(css: &str) -> Vec<&str> {
@@ -342,16 +344,21 @@ fn css_urls(css: &str) -> Vec<&str> {
 mod tests {
     use super::*;
 
+    const HOMEPAGE: &str = "https://askrid.github.io/wye/";
     const FILES_URL: &str = "https://github.com/askrid/wye/blob/abc";
 
+    fn repo(documents: &[(&str, &str)], addresses: &[(&str, &str)]) -> Repo {
+        let owned = |(a, b): &(&str, &str)| ((*a).to_owned(), (*b).to_owned());
+        Repo {
+            homepage: HOMEPAGE.to_owned(),
+            files_url: FILES_URL.to_owned(),
+            files: site(documents, &["LICENSE"]),
+            addresses: addresses.iter().map(owned).collect(),
+        }
+    }
+
     fn problems(files: &Files) -> Vec<String> {
-        super::problems(
-            files,
-            &Repo {
-                files_url: FILES_URL,
-                exists: &|file| file != "docs/gone.md",
-            },
-        )
+        super::problems(files, &repo(&[("docs/how.md", "")], &[]))
     }
 
     fn site(pages: &[(&str, &str)], others: &[&str]) -> Files {
@@ -407,37 +414,41 @@ mod tests {
     }
 
     #[test]
-    fn a_base_is_the_sites_own_address() {
-        let front = "<link rel=\"canonical\" href=\"https://askrid.github.io/wye/\">";
-        let lost = |base: &str| format!("<base href=\"{base}\"><a href=\"./\">home</a>");
-        let check = |base: &str| {
-            problems(&site(
-                &[("index.html", front), ("404.html", lost(base).as_str())],
-                &[],
-            ))
-        };
-        assert_eq!(check("https://askrid.github.io/wye/"), Vec::<String>::new());
+    fn scripts_load_nothing() {
+        let page = "<script type=\"text/plain\" id=\"w\">importScripts(\"a.js\")</script>\
+                    <script>new Worker(URL.createObjectURL(new Blob([w])));\
+                    fetch(url); new Worker(\"b.js\")</script>";
+        let file = "import(dialog.dataset.source); import(\"b.js\")";
         assert_eq!(
-            check("https://t.example/"),
-            ["404.html: its base https://t.example/ is not the site's address"]
+            problems(&site(&[("index.html", page), ("a.js", file)], &["b.css"])),
+            [
+                "a.js: a script loads something with import(",
+                "b.css: only what is inside a page is checked",
+                "index.html: a script loads something with importScripts(",
+                "index.html: a script loads something with Worker(",
+                "index.html: a script loads something with fetch(",
+            ]
         );
     }
 
     #[test]
-    fn a_scripts_loads_come_from_the_site_too() {
-        let page = "<script type=\"text/plain\" id=\"w\">importScripts(\"assets/gone.js\")</script>\
-                    <script>new Worker(URL.createObjectURL(new Blob([w]))); fetch(\"assets/a.txt\");\
-                    fetch(\"https://t.example/p\"); fetch(url); prefetch(x)</script>";
+    fn the_sites_address_leads_to_its_files() {
+        let page = |canonical: &str, image: &str| {
+            format!(
+                "<base href=\"{HOMEPAGE}\"><link rel=\"canonical\" href=\"{HOMEPAGE}{canonical}\">\
+                 <meta property=\"og:image\" content=\"{HOMEPAGE}{image}\">"
+            )
+        };
+        let (front, docs) = (page("docs/", "s.jpg"), page("docs/gone/", "t.jpg"));
+        let files = site(
+            &[("index.html", &front), ("docs/index.html", &docs)],
+            &["s.jpg"],
+        );
         assert_eq!(
-            problems(&site(
-                &[("index.html", page)],
-                &["assets/a.txt", "assets/b.js"]
-            )),
+            problems(&files),
             [
-                "assets/b.js: only scripts inside a page are checked",
-                "index.html: assets/gone.js is not in the site",
-                "index.html: loads https://t.example/p from another origin",
-                "index.html: loads a URL the check cannot read",
+                "docs/index.html: the site's docs/gone/ leads nowhere",
+                "docs/index.html: the site's t.jpg leads nowhere",
             ]
         );
     }
@@ -445,7 +456,7 @@ mod tests {
     #[test]
     fn links_into_the_repository_name_its_files() {
         let page = format!(
-            "<a href=\"{FILES_URL}/docs/guide.md#aliases\">g</a> <a href=\"{FILES_URL}/docs/gone.md\">x</a>"
+            "<a href=\"{FILES_URL}/docs/how.md#aliases\">g</a> <a href=\"{FILES_URL}/docs/gone.md\">x</a>"
         );
         assert_eq!(
             problems(&site(&[("index.html", &page)], &[])),
@@ -456,20 +467,42 @@ mod tests {
     }
 
     #[test]
-    fn fragments_share_images_and_the_home_page_are_checked() {
-        let page = "<link rel=\"canonical\" href=\"https://x.example/\">\
-                    <meta property=\"og:image\" content=\"https://x.example/assets/gone.png\">\
-                    <svg><linearGradient id=\"fade\"></linearGradient><use href=\"#gone\"/></svg>\
-                    <style>.a{stroke:url(#fade)}.b{stroke:url(#missing)}</style>";
+    fn the_repository_leads_to_its_files_and_the_sites_pages() {
+        let documents = [
+            (
+                "README.md",
+                "<a href=\"docs/a.md#b\">b</a> <a href=\"docs/a.md#c\">c</a> \
+                 <a href=\"docs\">d</a> <a href=\"https://x.example/\">x</a>",
+            ),
+            (
+                "docs/a.md",
+                "<h2 id=\"b\">b</h2><a href=\"#b\">b</a> <a href=\"../LICENSE\">l</a> \
+                 <img src=\"../gone.png\">",
+            ),
+        ];
+        let addresses = [
+            ("src/init.rs", ""),
+            ("src/init.rs", "docs/server/#https"),
+            ("src/init.rs", "docs/server/#http"),
+            ("wye.toml", "docs/gone/"),
+        ];
+        let site = site(
+            &[
+                ("index.html", ""),
+                ("docs/server/index.html", "<h2 id=\"https\">HTTPS</h2>"),
+            ],
+            &[],
+        );
         assert_eq!(
-            problems(&site(&[("index.html", page)], &[])),
+            problems_in_repository(&site, &repo(&documents, &addresses)),
             [
-                "index.html: assets/gone.png is not in the site",
-                "index.html: #missing names a missing id",
-                "index.html: #gone names a missing id",
+                "README.md: the link docs/a.md#c names a missing anchor",
+                "README.md: the link docs leads nowhere",
+                "docs/a.md: the link ../gone.png leads nowhere",
+                "src/init.rs: the site's docs/server/#http names a missing anchor",
+                "wye.toml: the site's docs/gone/ leads nowhere",
             ]
         );
-        assert_eq!(problems(&site(&[], &["assets/x.png"])), ["no index.html"]);
     }
 
     #[test]

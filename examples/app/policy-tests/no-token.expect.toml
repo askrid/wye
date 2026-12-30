@@ -1,4 +1,4 @@
-# A caller without a gateway token gets nothing.
+# Nobody gets in without a token.
 decision = "refuse"
 status = 401
 error = "authentication_error"

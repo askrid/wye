@@ -6,70 +6,92 @@
 //! - `{{files}}`: where its files are on GitHub, at the page's commit.
 //! - `{{homepage}}`: the site's own address, `homepage` in site/Cargo.toml, so
 //!   a move changes one line.
-//! - `{{stylesheet}}`: site/pages/site.css minified, for a `<style>` element,
-//!   so the page draws without waiting for a second file.
-//! - `{{script FILE}}`: site/pages/FILE without its comments, for a `<script>`
-//!   element, for the same reason.
+//! - `{{style FILE}}`: the stylesheet site/pages/FILE minified, for a `<style>`
+//!   element, so the page draws without waiting for a second file.
+//! - `{{script FILE}}`: the script site/pages/FILE without its comments, for a
+//!   `<script>` element, for the same reason.
 //! - `{{opening FILE|PART}}`: how FILE opens: its bold `tagline`, or the
 //!   paragraph after it, rendered (`lede`) or as plain `text`.
-//! - `{{fence FILE|START|END}}`: the code of the first fenced block whose
-//!   first line starts with START, up to the first line that starts with END.
-//! - `{{table FILE|HEADING|FIRST}}`: the table under `## HEADING` whose first
-//!   column is headed FIRST.
+//! - `{{fence FILE|START}}`: the code of the first fenced block whose first
+//!   line starts with START, for a `<pre>`, with the class `run` if the block
+//!   is `bash` or `console`.
+//! - `{{table FILE|HEADING}}`: the table under `## HEADING`.
 //! - `{{check FILE|PHRASE}}`: nothing on the page, but the build fails unless
 //!   FILE says PHRASE. The page's own sentences restate what the documents
 //!   say; a check beside one has it read again when its source changes.
+//! - `{{reference FILE}}`: a config file with a comment for every setting, as
+//!   Markdown (`reference.rs`).
+//!
+//! The frame of a documentation page has values of its own (`docs.rs`).
 
-use crate::markdown;
+use std::collections::HashMap;
+
+use crate::markdown::{self, Link};
+use crate::reference;
 use crate::sources::Sources;
 
+/// What a page's own directives become, by their names. `root` is the way
+/// from the page to the site's root, nothing where it is not given.
+pub type Values = HashMap<&'static str, String>;
+
 impl Sources {
-    fn expand(&self, directive: &str) -> Result<String, String> {
+    fn expand(&self, directive: &str, values: &Values) -> Result<String, String> {
+        if let Some(value) = values.get(directive) {
+            return Ok(value.clone());
+        }
+        let root = values.get("root").map_or("", String::as_str);
+        let link = |from| Link {
+            sources: self,
+            from,
+            root,
+        };
         let (name, args) = directive.split_once(' ').unwrap_or((directive, ""));
-        let args: Vec<&str> = match args.trim() {
-            "" => Vec::new(),
-            args => args.split('|').map(str::trim).collect(),
+        let args: Vec<&str> = match (name, args.trim()) {
+            (_, "") => Vec::new(),
+            // A phrase can hold a `|`, as a row of a table does.
+            ("check", args) => args.splitn(2, '|').map(str::trim).collect(),
+            (_, args) => args.split('|').map(str::trim).collect(),
         };
         match (name, args.as_slice()) {
             ("repo", []) => Ok(markdown::escape(&self.repo_url)),
             ("files", []) => Ok(markdown::escape(&self.files_url())),
             ("homepage", []) => Ok(markdown::escape(&self.homepage)),
-            ("stylesheet", []) => Ok(self.stylesheet.clone()),
-            ("script", [file]) => match self.scripts.get(*file) {
+            // Its files are named from the site's root.
+            ("style", [file]) => Ok(self
+                .inline(file)?
+                .replace("url(\"", &format!("url(\"{root}"))),
+            ("script", [file]) => {
+                let script = self.inline(file)?;
                 // Either would end the script, or hide its end, in HTML.
-                Some(script) if ["</script", "<!--"].iter().any(|end| script.contains(end)) => {
-                    Err("the script holds </script or <!--".to_owned())
+                if ["</script", "<!--"].iter().any(|end| script.contains(end)) {
+                    return Err("the script holds </script or <!--".to_owned());
                 }
-                Some(script) => Ok(script.clone()),
-                None => Err("site/pages has no such script".to_owned()),
-            },
+                Ok(script.to_owned())
+            }
             ("opening", [file, part]) => {
                 let (tagline, lede) = markdown::opening(self.document(file)?)
                     .ok_or_else(|| format!("{file}: no bold tagline with a paragraph after it"))?;
                 match *part {
                     "tagline" => Ok(markdown::escape(tagline)),
-                    "lede" => Ok(markdown::to_html(lede, &self.files_url(), file)),
+                    "lede" => Ok(markdown::to_html(lede, |dest| link(file).url(dest))),
                     "text" => Ok(markdown::escape(&markdown::plain(lede))),
                     _ => Err("the part is not tagline, lede, or text".to_owned()),
                 }
             }
-            ("fence", [file, start, end]) => {
-                let code = markdown::fence(self.document(file)?, start)
-                    .ok_or_else(|| format!("{file}: no fenced block starts with {start:?}"))?;
-                let (kept, _) = code
-                    .split_once(&format!("\n{end}"))
-                    .ok_or_else(|| format!("{file}: no line of that block starts with {end:?}"))?;
-                Ok(markdown::escape(kept.trim_end()))
-            }
-            ("table", [file, heading, first]) => {
+            ("fence", [file, start]) => markdown::fence(self.document(file)?, start)
+                .ok_or_else(|| format!("{file}: no fenced block starts with {start:?}")),
+            ("table", [file, heading]) => {
                 let section = markdown::section(self.document(file)?, heading)
                     .ok_or_else(|| format!("{file}: no section \"## {heading}\""))?;
-                markdown::table(section, first, |name| {
-                    markdown::to_html(name, &self.files_url(), file)
-                })
-                .ok_or_else(|| {
-                    format!("{file}: no table under \"## {heading}\" has a first column {first:?}")
-                })
+                let in_table = |line: &&str| line.starts_with('|');
+                let lines = section.lines().skip_while(|line| !in_table(line));
+                let table: Vec<&str> = lines.take_while(in_table).collect();
+                if table.is_empty() {
+                    return Err(format!("{file}: no table under \"## {heading}\""));
+                }
+                Ok(markdown::to_html(&table.join("\n"), |dest| {
+                    link(file).url(dest)
+                }))
             }
             ("check", [file, phrase]) => {
                 if self.document(file)?.contains(phrase) {
@@ -79,13 +101,33 @@ impl Sources {
                     "{file} no longer says this: change the page to match it, then the check"
                 ))
             }
+            ("reference", [file]) => Ok(reference::to_markdown(self.document(file)?, &link(file))),
             _ => Err("no such directive with these arguments".to_owned()),
         }
     }
+
+    /// The stylesheet or script site/pages/FILE, as a page gets it.
+    pub fn inline(&self, file: &str) -> Result<&str, String> {
+        self.inline
+            .get(file)
+            .map(String::as_str)
+            .ok_or_else(|| "site/pages has no such file".to_owned())
+    }
 }
 
-/// Expands every `{{directive}}` in a page.
-pub fn render(template: &str, sources: &Sources) -> Result<String, String> {
+/// A page as written, without its comments. They are for whoever changes it.
+pub fn without_comments(page: &str) -> String {
+    let mut parts = page.split("<!--");
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let rest = part.split_once("-->").map_or("", |(_, rest)| rest);
+        out.push_str(rest.strip_prefix('\n').unwrap_or(rest));
+    }
+    out
+}
+
+/// Expands every `{{directive}}` in a page, `values` first.
+pub fn render(template: &str, sources: &Sources, values: &Values) -> Result<String, String> {
     let mut out = String::with_capacity(template.len() * 2);
     let mut rest = template;
     while let Some((before, open)) = rest.split_once("{{") {
@@ -93,7 +135,7 @@ pub fn render(template: &str, sources: &Sources) -> Result<String, String> {
         let (directive, after) = open.split_once("}}").ok_or("a {{ without its }}")?;
         let directive = directive.trim();
         let text = sources
-            .expand(directive)
+            .expand(directive, values)
             .map_err(|e| format!("{{{{{directive}}}}}: {e}"))?;
         out.push_str(&text);
         // A line that only checks leaves none behind.
@@ -109,50 +151,44 @@ pub fn render(template: &str, sources: &Sources) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn sources() -> Sources {
-        Sources {
-            commit: "81e7951".into(),
-            repo_url: "https://github.com/askrid/wye".into(),
-            homepage: "https://askrid.github.io/wye/".into(),
-            stylesheet: "nav > a { color: #ededed }".into(),
-            scripts: [("a.js", "if (1 < 2) go();"), ("b.js", "say(`</script>`)")]
-                .map(|(name, script)| (name.to_owned(), script.to_owned()))
-                .into(),
-            documents: [(
-                "README.md",
-                "# Wye\n\n**LLM gateway without bloat.**\n\n\
-                 Small and [fast](#performance): one\n`binary`.\n\n\
-                 ```toml\n[server]\nurl = \"a\"\n\n[pricing]\nx = 1\n```\n\n\
-                 ## Performance\n\n\
-                 | Gateway | Plain | TLS & h2 |\n|---|---|---|\n| [Other](docs/b.md) 1.7 | 2.8× | |\n"
-                    .to_owned(),
-            )]
-            .into_iter()
-            .collect(),
-        }
-    }
+    use crate::sources::tests::sources;
 
     fn page(template: &str) -> String {
-        render(template, &sources()).unwrap()
+        render(template, &sources(), &Values::default()).unwrap()
     }
 
     fn error(template: &str) -> String {
-        render(template, &sources()).unwrap_err()
+        render(template, &sources(), &Values::default()).unwrap_err()
     }
 
     #[test]
     fn expands_values() {
         assert_eq!(page("at {{ repo }}"), "at https://github.com/askrid/wye");
-        // The stylesheet and scripts go in as written: escaping would break
-        // `>` and `<`.
+        // Stylesheets and scripts go in as written: escaping would break `>`
+        // and `<`.
         assert_eq!(
-            page("<style>{{stylesheet}}</style><script>{{script a.js}}</script>"),
-            "<style>nav > a { color: #ededed }</style><script>if (1 < 2) go();</script>"
+            page("<style>{{style a.css}}</style><script>{{script a.js}}</script>"),
+            "<style>nav > a { src: url(\"assets/a.woff2\") }</style>\
+             <script>if (1 < 2) go();</script>"
+        );
+        // A page's own values come first, and a stylesheet's files are found
+        // from any folder.
+        let values = Values::from([("root", "../../".to_owned()), ("title", "T".to_owned())]);
+        assert_eq!(
+            render("{{title}} {{style a.css}}", &sources(), &values).unwrap(),
+            "T nav > a { src: url(\"../../assets/a.woff2\") }"
         );
         assert_eq!(
             page("{{files}}/a.md"),
             "https://github.com/askrid/wye/blob/81e7951/a.md"
+        );
+    }
+
+    #[test]
+    fn comments_stay_in_the_source() {
+        assert_eq!(
+            without_comments("<p>a</p>\n<!-- why\nso -->\n<p>b<!-- c --> d</p>\n"),
+            "<p>a</p>\n<p>b d</p>\n"
         );
     }
 
@@ -171,27 +207,28 @@ mod tests {
     }
 
     #[test]
-    fn prints_a_block_of_code_up_to_a_line() {
+    fn prints_a_block_of_code() {
         assert_eq!(
-            page("{{fence README.md|[server]|[pricing]}}"),
-            "[server]\nurl = &quot;a&quot;"
+            page("{{fence README.md|[server]}}"),
+            "<b>[server]</b>\nurl = <span class=\"s\">&quot;a&quot;</span>\n"
         );
     }
 
     #[test]
     fn prints_a_table() {
         assert_eq!(
-            page("{{table README.md|Performance|Gateway}}"),
-            "<table><thead><tr><th scope=\"col\">Gateway</th><th scope=\"col\">Plain</th>\
-             <th scope=\"col\">TLS &amp; h2</th></tr></thead><tbody><tr><th scope=\"row\">\
+            page("{{table README.md|Performance}}"),
+            "<div class=\"table\"><table><thead><tr><th>Gateway</th><th>Plain</th>\
+             <th>TLS &amp; h2</th></tr></thead><tbody>\n<tr><th scope=\"row\">\
              <a href=\"https://github.com/askrid/wye/blob/81e7951/docs/b.md\">Other</a> 1.7</th>\
-             <td>2.8×</td><td></td></tr></tbody></table>"
+             <td>2.8×</td><td></td></tr>\n</tbody></table>\n</div>\n"
         );
     }
 
     #[test]
     fn a_check_prints_nothing_and_fails_when_the_phrase_is_gone() {
         assert_eq!(page("a\n{{check README.md|Small and}}\nb"), "a\nb");
+        assert_eq!(page("{{check README.md|1.7 | 2.8×}}"), "");
         assert_eq!(
             error("{{ check README.md|Large and }}"),
             "{{check README.md|Large and}}: README.md no longer says this: \
@@ -203,14 +240,14 @@ mod tests {
     fn refuses_what_it_cannot_fill() {
         for (template, reason) in [
             ("{{opening README.md|title}}", "not tagline, lede, or text"),
-            ("{{fence README.md|no|[no]}}", "no fenced block starts with"),
-            ("{{fence README.md|[server]|[no]}}", "no line of that block"),
-            ("{{table README.md|No|Gateway}}", "no section \"## No\""),
-            ("{{table README.md|Performance|No}}", "has a first column"),
-            ("{{check docs/no.md|x}}", "not a site source"),
-            ("{{table README.md|Performance}}", "no such directive"),
+            ("{{fence README.md|no}}", "no fenced block starts with"),
+            ("{{table README.md|No}}", "no section \"## No\""),
+            ("{{table README.md|Empty}}", "no table under \"## Empty\""),
+            ("{{check docs/no.md|x}}", "does not read docs/no.md"),
+            ("{{table README.md}}", "no such directive"),
             ("{{script b.js}}", "holds </script or <!--"),
-            ("{{script c.js}}", "no such script"),
+            ("{{script c.js}}", "no such file"),
+            ("{{title}}", "no such directive"),
             ("{{nonsense}}", "no such directive"),
             ("{{repo", "a {{ without its }}"),
         ] {

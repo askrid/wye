@@ -1,0 +1,75 @@
+# Errors
+
+An error from the provider reaches you as the provider wrote it. When Wye itself has to refuse a request, or can't reach the provider, it answers in the same format, so Claude Code, Codex and the SDKs treat it like any other API error.
+
+`wye report` counts the errors at its top. This lists the latest requests that didn't end well, with their times in UTC:
+
+```bash
+jq -r 'select(.outcome != "completed") | [(.unix_ms / 1000 | todate), .status, .outcome, .upstream_error] | @tsv' ~/.wye/usage.jsonl | tail
+```
+
+`refused` means Wye turned the request down, and `upstream_error` that it got no answer from the provider. A provider's own error counts as `completed`, with its `status`.
+
+## The gateway isn't running
+
+`wye claude` then says `no gateway at http://127.0.0.1:8080`. If you installed the service, `wye service status` tells you its state and `~/.wye/wye.log` ends with the reason:
+
+| Message | What to do |
+|---|---|
+| `the port is in use` | Something else has the port, often another gateway. Stop it, or change `listen` in the config and set `WYE_URL` to the new address |
+| `environment variable … is not set` | A service doesn't see your shell's variables. Put the key in a file and write `provider_key = { file = "anthropic.key" }` |
+| `unknown field` | A name in the config is misspelt. The message has the line, and the names that exist |
+| `… is not a loopback address` | Only a gateway with [tokens](tokens.md) may listen beyond its own machine |
+
+`wye doctor` finds a misspelt name, a missing key or a provider it can't reach before you start anything.
+
+## Answers from Wye
+
+| Status | Message | Why |
+|---|---|---|
+| 400 | `request has no model`, and others like it | The body isn't the JSON that the API expects |
+| 401 | `invalid or missing gateway token` | `wye explain` [knows the reason](tokens.md#when-a-token-is-refused) |
+| 403 | `… may not use the model …` | [The token or the config](tokens.md#models) doesn't allow it |
+| 403 | `… exceeds the output-token ceiling …` or `… is required: the output-token ceiling is …` | The request asks for more output than allowed, or doesn't say how much. [Claude Code and Codex](tokens.md#output-tokens) both run into this |
+| 403 | `a gateway without [auth] serves programs on this machine …` | The request came from a web page, or used a name other than `localhost` ([more](tokens.md#without-tokens)) |
+| 404 | `no route serves …` | The config has no provider for this API. The message says what to add |
+| 404 | `unsupported endpoint` | Wye passes on only [these](apps.md#what-goes-through) |
+| 408 | `request body stalled …` | Wye was waiting for the model's name in the request, and nothing came for a minute or it took over five |
+| 413 | `request body exceeds the gateway limit` | It's over 32 MiB, or the `max_request_body_bytes` you set |
+| 415 | `the request body must …` | To check or change the model, Wye has to read the body, so it can't be compressed |
+| 502 | `upstream request failed` | [No answer from the provider](#when-a-provider-fails) |
+| 504 | `upstream did not respond in time` | The same, after waiting 10 minutes |
+| 529 | `gateway is …` | More requests at once than `max_concurrent_requests`, or too many bytes in them. The OpenAI endpoints get a 503. Clients try again by themselves |
+
+A 529 with any other message is the provider's.
+
+## When a provider fails
+
+The caller sees only that it failed, as a 502, a 504 or an answer that breaks off. The reason is `upstream_error` in the record:
+
+| Value | What happened |
+|---|---|
+| `connect_dns` | The provider's name couldn't be looked up, usually because this machine is offline |
+| `connect_refused`, `connect_unreachable` | Nothing answers at that address, or no network leads there |
+| `connect_timeout` | No connection after 10 seconds |
+| `connect_tls` | The certificate isn't trusted, or the connection was cut before it was encrypted. If a company proxy opens encrypted traffic, name its certificate with `ca_file` |
+| `timeout` | Connected, but no answer after 10 minutes |
+| `idle_timeout` | A stream was silent for 2 minutes |
+| `closed`, `reset`, `lost` | The connection ended while Wye was waiting or reading |
+| `goaway`, `stream_reset` | The provider broke off over HTTP/2, and `h2_error_code` has its reason |
+| `protocol` | What came back wasn't valid HTTP |
+| `connect_other`, `other` | None of these. The gateway's messages have the whole error |
+
+The three waiting times are [settings of each upstream](config.md).
+
+With [a second provider](providers.md), a request of up to 8 MiB that couldn't connect goes there, and you see an error only if that fails too.
+
+## Answers that stop halfway
+
+A stream that breaks is never started again, because part of the answer is already with you. On `/v1/messages`, Wye ends it with an `overloaded_error` event where it can, which clients take as an error they may retry. On the OpenAI endpoints it just ends, and Codex and OpenAI's SDKs notice that the end is missing.
+
+When you stop an answer yourself, Wye cancels it at the provider too. The record says `cancelled`, and its token counts are only what had arrived by then.
+
+## A 429 at the start of a session
+
+With a claude.ai login, many sessions begin with a 429. It comes from a small request that Claude Code makes on the side, marked `auxiliary` in the record, and nothing is wrong.

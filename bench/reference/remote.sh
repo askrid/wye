@@ -7,7 +7,7 @@
 #   bench/reference/remote.sh <commit> <run-id> <bucket>
 #
 # Records the machine, builds Wye, fetches each competitor at the version
-# docs/benchmarks.md compared against (verified by SHA-256), gives the gateway
+# docs/benchmarks.md names (verified by SHA-256), gives the gateway
 # whole physical cores and the load generator and mock the rest, runs
 # `wye-bench run` with every competitor, and uploads everything to
 # s3://<bucket>/runs/<run-id>/, also when a step fails.
@@ -40,7 +40,7 @@ awscli_sha256=e6d3c672fb36ed4b12c354c39a993eee2b34da1437cafb10bac4480840cfa83f
 bifrost_version=v2.3.2
 bifrost_url=https://downloads.getmaxim.ai/bifrost/v2.3.2/linux/amd64/bifrost-http
 bifrost_sha256=29ba0456fdad1e4eeaadec36ca6034dd6a77c335882aad91a5e20fff26673d15
-# The release build of 26f5aeb, the commit docs/benchmarks.md built from
+# The release build of 26f5aeb, the commit earlier comparisons built from
 # source: release profile (fat LTO, one codegen unit), default features
 # (jemalloc), musl.
 agentgateway_version=v1.7.0

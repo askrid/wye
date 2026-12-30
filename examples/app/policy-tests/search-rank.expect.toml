@@ -1,4 +1,4 @@
-# The search service ranks results with OpenAI Responses.
+# The search service uses OpenAI.
 decision = "forward"
 endpoint = "/v1/responses"
 upstream = "openai"

@@ -1,253 +1,197 @@
-# Wye configuration reference: every field, with its default and limits.
-# As it stands, this file runs Claude Code with one Anthropic API key. Live
-# sections set every field to its default; optional sections and alternatives
-# are commented out, since each changes what Wye does. On a claude.ai
-# subscription, start from examples/developer/wye.toml instead.
+# Every setting of Wye. https://askrid.github.io/wye/docs/config/ is made from
+# this file, and easier to read.
 #
-#   ANTHROPIC_API_KEY=... wye serve -c examples/wye.toml
-#   wye claude                  # or: ANTHROPIC_BASE_URL=http://127.0.0.1:8080 claude
-#
-# Only an [[upstreams]] entry with a provider key (or
-# forward_caller_credential) is required, and a base_url for providers whose
-# URL names a region (claude-platform-aws, bedrock). Unknown fields are an error at startup.
-# Durations are a whole number and a unit: "30s", "10m", "8h", "7d"; timers
-# are at most "1d".
-# Paths are relative to this file. Secrets are never written here: each is
-# { env = "NAME" }, an environment variable, or { file = "path" }, a file
-# readable only by its owner (`wye doctor` fails, and `serve` warns, when
-# group or others may open it), read once at startup.
+# As it stands, it runs Claude Code with a key for the Anthropic API, and every
+# value in use is the default. A line that begins with `#` and no space is a
+# setting that is off.
 
 [server]
-# Beyond loopback only with [auth]. Without [auth], every local user and
-# program may use the gateway, but no web page: requests need a loopback Host
-# (localhost, 127.0.0.1, [::1]) and no Origin (docs/policy.md). The address
-# `wye claude`, `wye codex`, and `wye probe` use unless told another:
+# The address Wye listens on. If other machines can reach it, Wye needs
+# `[auth]`.
 listen = "127.0.0.1:8080"
-# Anthropic's request size limit. Request bytes held while Wye reads `model`
-# (the hold), all requests together, are at most twice this, so one body may
-# be held whole; beyond it, an overload error. The other memory bounds are
-# fixed (docs/policy.md, "Local resource bounds"):
+# The largest request in bytes, 32 MiB. Anthropic takes up to 128 MB, Claude
+# Platform on AWS 32 MB, and Bedrock 20 MB.
 max_request_body_bytes = 33554432
-# Requests in flight before new ones get an overload error (529 on the
-# Messages API, 503 on the OpenAI APIs). Open client connections, idle ones
-# included, are at most twice this; at the limit, new connections wait in
-# the kernel's listen queue until one closes. Needs an open-file limit about
-# four times this (docs/operations.md, "Running as a service"):
+# How many requests Wye handles at once. It answers the next one with an
+# overload error, and Claude Code and the SDKs try again. Allow the process
+# four times as many open files.
 max_concurrent_requests = 10000
-# Behind a load balancer: keep serving with /readyz failing this long after
-# SIGTERM, so traffic moves away before connections are refused:
+# When told to stop, how long to go on as usual while `/readyz` fails, so that
+# a load balancer turns away first.
 drain_delay = "0s"
-shutdown_grace = "30s"                 # then remaining requests are cancelled
+# How long the requests still running then get to finish.
+shutdown_grace = "30s"
 
-# Upstreams: one [[upstreams]] entry per provider account. Each serves the
-# route its provider speaks: anthropic, claude-platform-aws, and bedrock the
-# Claude route (Anthropic Messages, for Claude Code and the Anthropic SDKs);
-# openai the OpenAI route (Responses and Chat Completions, for Codex and the
-# OpenAI SDKs). Up to 16 per route. Here one upstream, one Anthropic account.
-# The upstreams of a route that are not standby share its sessions by
-# weight: each Claude Code or Codex session stays on one, chosen from the
-# session id the same way on every replica, so its prompt cache stays warm.
-# With two or more, a request the upstream rejects before processing it
-# (429, 529, a connection refused or cut before the body was sent whole, or
-# an HTTP/2 stream the upstream refused) goes to the session's next
-# upstream in the same turn, then to the standbys in config order: never
-# after a response byte, and never a body over 8 MiB.
+# One of these for each account you have with a provider. The entries for
+# `anthropic`, `claude-platform-aws` and `bedrock` serve the Anthropic API, and
+# those for `openai` the OpenAI API, with up to 16 for each API. If there are
+# several, [each session stays with one of
+# them](https://askrid.github.io/wye/docs/providers/).
 [[upstreams]]
-# Names the upstream in usage records, OTLP, and prices; unique across all
-# upstreams. Default: the provider's name ("anthropic"); required when two
-# upstreams share a provider:
-# id = "main"
-provider = "anthropic"                 # or "claude-platform-aws", "bedrock", "openai" (below)
-weight = 1                             # share of sessions, 1 to 1000
-# Takes requests only on failover past every upstream of its route that is
-# not standby, in config order; takes no weight. A route needs one that is
-# not standby:
-standby = false
-# Without /v1; http only for loopback hosts. Default: the provider's API
-# for anthropic (this) and openai; claude-platform-aws and bedrock name a
-# region, so set it:
+# Its name in the usage log and the price list. If you leave it out, that is
+# the provider's name. Two entries for one provider each need their own.
+#id = "anthropic"
+# `anthropic`, `claude-platform-aws`, `bedrock` or `openai`.
+provider = "anthropic"
+# Where its API is, without `/v1`. For `openai`, the default is
+# `https://api.openai.com`. The two on AWS have your region in the address and
+# no default: `https://aws-external-anthropic.<region>.api.aws` for
+# `claude-platform-aws`, and
+# `https://bedrock-mantle.<region>.api.aws/anthropic` for `bedrock`.
 base_url = "https://api.anthropic.com"
+# The key Wye uses there.
 provider_key = { env = "ANTHROPIC_API_KEY" }
-# Or from a mounted secret file (Docker or Kubernetes secrets, systemd
-# credentials, or one next to this config, as `wye init` writes it):
-# provider_key = { file = "/run/secrets/anthropic_api_key" }
-# Or forward each caller's own credential: a claude.ai login or an API key,
-# which bills the API (its route's only upstream, loopback only, no [auth];
-# `wye init` writes this):
-# forward_caller_credential = true
-connect_timeout = "10s"                # TCP and the TLS handshake together
-# Non-streaming generations send no headers until they finish:
+# Set this to `true` in place of `provider_key`, and Wye passes on what each
+# caller sends, such as your Claude login. The default is `false`. It works only
+# on your own machine, without `[auth]`, and with one entry for that API.
+#forward_caller_credential = true
+# Your workspace, which `claude-platform-aws` needs and the others don't take.
+#workspace_id = "wrkspc_01AbCdEf23GhIj"
+# How many sessions it gets compared with the others, from 1 to 1000.
+weight = 1
+# Use it only when the others can't take a request. A standby has no weight.
+standby = false
+# How long connecting may take, the TLS handshake included.
+connect_timeout = "10s"
+# How long until the answer begins. An answer that isn't streamed begins only
+# when all of it is written, so don't set this much lower.
 response_header_timeout = "10m"
-# Longer than the provider's SSE ping interval:
+# How long a stream may be silent before Wye gives up on it.
 stream_idle_timeout = "2m"
-# "auto" negotiates HTTP/2 when the upstream offers it; "1.1" avoids HTTP/2
-# flow control on large uploads at the cost of one connection per request:
+# `auto` uses HTTP/2 if the provider has it. `1.1` opens a connection for each
+# request at a time, which can make large uploads faster.
 http_version = "auto"
-# PEM file of extra trusted root certificates (a TLS-inspecting proxy):
-# ca_file = "corporate-ca.pem"
+# Certificates to trust besides the public ones built into Wye, for a company
+# proxy that opens encrypted traffic. Wye doesn't read `HTTPS_PROXY`, so the
+# traffic has to reach the proxy by itself.
+#ca_file = "corporate-ca.pem"
 
-# Several accounts or providers: one more entry each, with an id where two
-# share a provider. Each takes every field above except
-# forward_caller_credential.
-# [[upstreams]]
-# id = "team-a"
-# weight = 2
-# base_url = "https://api.anthropic.com"
-# provider_key = { env = "ANTHROPIC_KEY_TEAM_A" }
-#
-# [[upstreams]]
-# id = "aws-us-west-2"
-# provider = "claude-platform-aws"     # the provider key goes as a bearer token
-# workspace_id = "wrkspc_01AbCdEf23GhIj"   # required for this provider
-# base_url = "https://aws-external-anthropic.us-west-2.api.aws"
-# provider_key = { env = "CLAUDE_PLATFORM_AWS_KEY" }
-#
-# [[upstreams]]
-# id = "bedrock-us-east-1"
-# provider = "bedrock"                 # model ids go upstream as anthropic.<model>
-# standby = true                       # only when the others reject
-# base_url = "https://bedrock-mantle.us-east-1.api.aws/anthropic"
-# provider_key = { env = "BEDROCK_API_KEY" }
+# Who may use the gateway. Without this section, Wye serves every program on
+# its machine and nobody else. With it, each request needs a token
+# ([Tokens and permissions](https://askrid.github.io/wye/docs/tokens/)).
+#[auth]
+# The gateway's name in its tokens. A token made for another name is refused,
+# so give every gateway its own.
+#audience = "wye"
+# The public keys of those who may make tokens, as `wye token keygen` prints
+# them. While you change keys, list the old one and the new one.
+#signing_keys = ["<printed by wye token keygen>"]
+# The longest life a token may have. The default is 7 days. More than 30 isn't
+# possible, since a token can't be taken back.
+#max_gateway_token_ttl = "7d"
+# The models that may be used, by name or by how the name begins. A token can
+# narrow this for its owner. If you leave it out, all may be used.
+#models = ["claude-sonnet-*", "claude-haiku-*"]
+# The most output tokens that one request may ask for. A token can lower it. If
+# you leave it out, there is no limit. Claude Code asks for 128000, and under a
+# lower limit it gets a 403, unless its `CLAUDE_CODE_MAX_OUTPUT_TOKENS` is lower
+# too.
+#max_output_tokens = 32000
 
-# The OpenAI route, beside or instead of the Claude route: clients use base
-# URL http://<gateway>/v1; the provider key goes upstream as
-# Authorization: Bearer. Several upstreams, weight, standby, and failover
-# work as above. forward_caller_credential works as above too, with the
-# caller's OPENAI_API_KEY (`wye codex` sends it): a ChatGPT sign-in talks to
-# another service and cannot pass through a gateway.
-# [[upstreams]]
-# provider = "openai"
-# base_url = "https://api.openai.com"  # the default; without /v1
-# provider_key = { env = "OPENAI_API_KEY" }
-# forward_caller_credential = true
+# Lets in tokens from your company's sign-in or from GitHub Actions. With one
+# of these you can leave out `audience` and `signing_keys`.
+#[[auth.identity_providers]]
+# Who makes the tokens and for whom, exactly as they say it in `iss` and `aud`.
+#issuer = "https://token.actions.githubusercontent.com"
+#audience = "wye"
+# How they are signed: `RS256`, `ES256` or `EdDSA`.
+#algorithm = "RS256"
+# A copy of the issuer's public keys. Wye doesn't fetch them, so save the file
+# again when the issuer changes its keys.
+#jwks_file = "github.jwks"
+# Which part of the token names the caller in the usage log. The default is
+# `sub`.
+#subject_claim = "repository"
 
-# Gateway tokens; incompatible with forward_caller_credential. `wye init
-# --shared` writes this section and a signing key; issue gateway tokens with
-# it offline, away from the hosts that serve (`serve` never reads the key):
-#   wye token issue alice --ttl 1d
-# Claude Code sends one with ANTHROPIC_AUTH_TOKEN (or ANTHROPIC_API_KEY).
-# [auth]
-# The aud of Wye's own gateway tokens; give each gateway its own. Their iss
-# is always "wye":
-# audience = "wye-prod"
-# Ed25519 public keys that verify Wye's own gateway tokens, as `wye token
-# keygen` prints them; several during a rotation. A token names its key by
-# the key's JWK thumbprint (RFC 7638), which `wye explain` shows:
-# signing_keys = ["<printed by wye token keygen>"]
-# Longest accepted exp - iat: one week; at most "30d", since a gateway token
-# cannot be revoked before it expires:
-# max_gateway_token_ttl = "7d"
-# Model permissions: the models any gateway token may use (exact names, or
-# prefixes ending in *); a gateway token issued with --models narrows this
-# further. Omit to allow all:
-# models = ["claude-sonnet-*", "claude-haiku-*"]
-# Output-token ceiling: the largest output-token value a request may ask for
-# max_tokens, max_output_tokens, or max_completion_tokens, per API; a gateway
-# token issued with --max-output-tokens can only lower it:
-# max_output_tokens = 32000
-#
-# Identity-provider tokens, verified directly: CI workload identity or the
-# team's IdP (through Claude Code's apiKeyHelper). Commit the IdP's JWKS next
-# to this file (for GitHub Actions:
-# https://token.actions.githubusercontent.com/.well-known/jwks) and update it
-# when the IdP rotates keys; Wye never fetches it. With identity providers,
-# audience and signing_keys above are optional. Below the [auth] fields: in
-# TOML, every key after a table header belongs to that table.
-# [[auth.identity_providers]]
-# issuer = "https://token.actions.githubusercontent.com"
-# audience = "wye-prod"
-# algorithm = "RS256"                  # or ES256, EdDSA; never read from the token
-# jwks_file = "github.jwks"            # read at startup
-# subject_claim = "repository"         # names the subject; default "sub"
-# Models by claim value (a string claim equal to value, or a list containing
-# it). An identity-provider token matching no grant may use no model; omit
-# grants to leave [auth] models in charge.
-# [[auth.identity_providers.grants]]
-# claim = "repository_owner"
-# value = "acme"
-# models = ["claude-haiku-*"]
+# Gives models to the tokens that say a certain thing. A token that matches no
+# grant may use no model. **Without any grant, every token of this issuer is
+# let in, and at GitHub anyone can get one.**
+#[[auth.identity_providers.grants]]
+# What the token has to say. If it has a list there, the value has to be in it.
+#claim = "repository_owner"
+#value = "acme"
+# The models it gets, out of those that `[auth]` allows.
+#models = ["claude-haiku-*"]
 
-# Cache diagnostics: keyed hashes of a request's prompt sections, naming which
-# section changed before a cache miss (docs/architecture.md, "Cache
-# diagnostics"). No Wye command reads the hashes yet; cache-break forensics
-# in docs/research.md is the planned reader. Scanning adds CPU time per
-# uploaded MB; sample_percent diagnoses that share of Claude Code sessions,
-# each completely. The key
-# (required, at least 32 bytes: `openssl rand -hex 32`) and sample_percent
-# must match on every replica. The key, like every secret, is { env } or
-# { file }:
-# [cache_diagnostics]
-# hash_key = { env = "WYE_CACHE_HASH_KEY" }
-# sample_percent = 100
+# What the models cost. With this, the records and `wye report` say what the
+# requests cost. Wye knows no prices by itself. There is [a list to
+# copy](https://askrid.github.io/wye/docs/usage/#adding-prices).
+#[pricing]
+# The list's name, which goes into every record. If you leave it out, that is a
+# hash of the prices.
+#version = "anthropic-2026-12-30"
 
-# Usage records as OTLP logs, metrics, and per-session traces (OTLP/HTTP,
-# JSON) to a collector or an OpenTelemetry backend that accepts OTLP
-# directly, at {otlp_endpoint}/v1/logs, /v1/metrics, and /v1/traces. Records
-# also stay in the usage log. Plain http only to a loopback host, as for
-# base_url: beyond this machine, records and OTLP headers need https.
-# [telemetry]
-# otlp_endpoint = "http://localhost:4318"  # no credentials in the URL
-# otlp_headers = { env = "OTLP_HEADERS" }  # "key=value,...": a backend's API key
-# service_name = "wye"
+# One of these for each model, up to 256, in US dollars per million tokens. If
+# several match, the first one counts.
+#[[pricing.prices]]
+# The names the provider answers with, or how they begin.
+#models = ["claude-haiku-5-5"]
+# Only for requests that these entries served, such as one in a region that
+# costs more. Such a price is tried before the general ones.
+#upstreams = ["anthropic"]
+# For what is sent and what is written. Both are needed, in quotes.
+#input = "0.10"
+#output = "0.50"
+# For the prompt cache. These can be left out, but then the cost of a request
+# that used the cache is too low, and its record says `partial`.
+#cache_read = "0.01"
+#cache_write_5m = "0.125"
+#cache_write_1h = "0.20"
 
-# Model catalog for GET /v1/models (absent without this section): Claude
-# Code's /model picker lists these when developers set
-# CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1. Up to 1000 models; each
-# caller sees only those its gateway token may use. Claude Code keeps ids
-# that contain "claude" or "anthropic".
-# [discovery]
-# models = [
-#   { id = "claude-sonnet-5-5", display_name = "Claude Sonnet 5.5", description = "Everyday coding" },
-#   { id = "claude-haiku-5-5" },       # display_name and description are optional
-# ]
+# Other prices for long prompts, up to 8 of them.
+#[[pricing.prices.tiers]]
+# If the prompt is longer than this many tokens, with the cached ones, the
+# whole request is counted at these prices.
+#above_prompt_tokens = 100000
+# Only what differs from the prices above. A tier takes over nothing from
+# another tier.
+#input = "0.50"
+#output = "2.50"
+#cache_read = "0.05"
+#cache_write_5m = "0.625"
+#cache_write_1h = "1.00"
 
-# Model aliases (up to 256): clients send an alias name, config decides the
-# model, and a model upgrade is one reviewed change here. Model permissions
-# apply to the served model; usage records show both (requested_model,
-# model). `when` rules (up to 32, first match by subject) move matching
-# subjects first. Claude Code's picker lists only names containing "claude"
-# or "anthropic".
-# [[aliases]]
-# name = "claude-coding"
-# model = "claude-sonnet-5"
-# when = [{ subjects = ["team-canary-*"], model = "claude-sonnet-5-5" }]
+# Sends the records to a backend too
+# ([OpenTelemetry](https://askrid.github.io/wye/docs/opentelemetry/)).
+#[telemetry]
+# Where it takes OTLP over HTTP. Beyond this machine it has to be `https`.
+#otlp_endpoint = "http://localhost:4318"
+# Headers it wants, such as an API key, as `name=value` with commas between.
+#otlp_headers = { env = "OTLP_HEADERS" }
+# What Wye is called there. The default is `wye`.
+#service_name = "wye"
 
-# The price table, so every usage record carries its cost. Copy prices from
-# the provider's pricing page. USD per million tokens as decimal strings, at
-# most 6 decimals. Up to 256 entries, matched by the model the provider
-# reported: entries scoped to the serving upstream first, then the first
-# unscoped match. A model no entry matches costs "unknown", never $0 (rules:
-# docs/policy.md, "Price table").
-# [pricing]
-# Recorded with every cost. Default: 16 hex digits of a hash of the prices
-# below, the same on every replica and changed by any price:
-# version = "anthropic-2026-11-01"
-# [[pricing.prices]]
-# models = ["claude-opus-5-5"]
-# upstreams = ["aws-us-west-2"]        # only when one of these serves (regional prices)
-# input = "4.00"
-# output = "20.00"
-# cache_read = "0.20"                  # optional, like the cache writes below
-# cache_write_5m = "5.00"
-# cache_write_1h = "8.00"
-#
-# [[pricing.prices]]
-# models = ["claude-haiku-5-5"]
-# input = "0.10"
-# output = "0.50"
-# Up to 8 tiers per entry: prices above a prompt length (input plus cache
-# reads and writes), the rest inherited from the entry:
-# [[pricing.prices.tiers]]
-# above_prompt_tokens = 100000
-# input = "0.50"
-# output = "2.50"
+# Model names of your own. Callers ask for the name, and the model behind it
+# changes here ([Changing models](https://askrid.github.io/wye/docs/models/)).
+# There can be 256.
+#[[aliases]]
+#name = "claude-coding"
+#model = "claude-sonnet-5"
+# Another model for some callers, by the name in their token. The first match
+# counts.
+#when = [{ subjects = ["canary-*"], model = "claude-sonnet-5-5" }]
 
-# Upgrade checks: before an alias or a client moves to a newer model, report
-# which requests that model would reject (a manual thinking budget, forced
-# tool_choice, prefill, ...). Anthropic Messages requests only. Report only;
-# requests are never changed.
-# Results: upgrade_issues in usage records, wye.upgrade.issues in OTLP,
-# `wye report`, and `wye explain --config wye.toml --target-model <model> request.json`.
-# [upgrade_check]
-# targets = ["claude-sonnet-5-5"]      # up to 16 models
-# sample_percent = 100                 # share of sessions (or clients) checked
+# The models to list at `/v1/models`, which Claude Code can show in its
+# `/model` menu. A caller sees only those the token allows.
+#[discovery]
+# Up to 1000. Only the `id` is needed. There can be a `description` too. Claude
+# Code ignores a model without `claude` or `anthropic` in its `id`.
+#models = [{ id = "claude-sonnet-5-5", display_name = "Claude Sonnet 5.5" }]
+
+# Notes in the records which requests another model would refuse
+# ([Changing models](https://askrid.github.io/wye/docs/models/)).
+#[upgrade_check]
+# Up to 16 models, of those [Wye has rules
+# for](https://askrid.github.io/wye/docs/models/#before-the-change).
+#targets = ["claude-sonnet-5-5"]
+# How many of the sessions to check, in percent. The default is all of them.
+#sample_percent = 100
+
+# Puts hashes of a prompt's parts into the records, to find out which part
+# changed when the prompt cache wasn't used. No command of Wye reads them yet.
+#[cache_diagnostics]
+# A secret of at least 32 bytes, such as `openssl rand -hex 32` makes. If you
+# run several gateways, give them the same secret.
+#hash_key = { env = "WYE_CACHE_HASH_KEY" }
+# How many of the sessions to cover, in percent. The default is all of them.
+#sample_percent = 100

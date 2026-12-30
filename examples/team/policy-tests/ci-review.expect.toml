@@ -1,4 +1,4 @@
-# A GitHub Actions job in the acme organization reviews with Sonnet.
+# A job on GitHub Actions may use Sonnet.
 decision = "forward"
 [token]
 subject = "acme/payments"

@@ -1,4 +1,4 @@
-# A contractor may not (the "contractors" grant has no Opus).
+# A contractor may not.
 decision = "refuse"
 status = 403
 error = "permission_error"

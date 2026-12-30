@@ -14,8 +14,8 @@ Metadata:
       - no inbound access of any kind; SSM only
       - the instance must stop costing money after MaxLifetimeMinutes without any outside action
     ref:
-      - at: docs/benchmarks.md
-        has: Reference environment section, how to reproduce, cost
+      - at: bench/reference/run.sh
+        has: how to run it and what it costs, in the comment at its top
         scope: repo
 
 Parameters:

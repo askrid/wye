@@ -2,10 +2,25 @@
 // them: in lines that follow each pipe and grow thick where it is dark. No
 // picture is loaded, the lines are worked out here. A double wye stands in a
 // tangle, and as the reader goes down the page the other pipes draw back, the
-// nearest first, until the wye is alone.
+// nearest first, until the wye is alone. With reduced motion nothing moves,
+// and without WebGL 2 or scripts, and on paper, there are only the words.
 //
-// index.js runs this in a worker, because a browser can take a third of a
-// second to get the shaders ready and the page would hang for as long.
+// The wye and the mouths of the pipes are modelled on Fig. 407, Double Y
+// Branches, on page 102 of the illustrated catalogue of the Walworth
+// Manufacturing Company, Boston, 1878
+// (https://archive.org/details/illustratedcatal00walw).
+//
+// index.js runs this in a worker. On a first visit the graphics driver takes
+// 0.2 to 0.4 seconds to get the shaders ready, and whoever asks whether they
+// are waits for them. Chrome can say without waiting, Firefox and Safari
+// cannot, and when the page itself asked it stood still for that long before
+// its first paint. A second visit finds the shaders in a cache, so measure
+// this with a number in them that is new each time.
+//
+// A frame is drawn only while something moves. It takes about 13 ms on the
+// built-in graphics of a 2019 MacBook Pro (Intel UHD 630) at 1744 by 2240
+// pixels, and a 60 Hz screen allows 16.7, so measure again after a change to
+// the shaders or the shapes.
 //
 // Lengths are in radii of a pipe. x runs right, y up, and z towards the
 // reader, whose eye is this far away.
@@ -14,7 +29,9 @@ const EYE = 60;
 // The tangle runs through a grid of cells, seen a little from its right and
 // from above. A route is the cell a pipe comes in at and a letter for each
 // step: right, left, up, down, front, or back. They were grown at random, no
-// two through one cell, and this set was picked by eye. The nearest is first.
+// two through one cell, and this set was picked by eye. Nothing checks one
+// that is changed by hand, and two pipes in one cell run through each other.
+// The nearest is first.
 const CELL = 4.8;
 const RIGHT = [0.9211, 0, 0.3894];
 const UP = [-0.085, 0.9759, 0.201];

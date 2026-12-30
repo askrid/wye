@@ -1,0 +1,178 @@
+# Contributing
+
+Bug reports, questions and changes are welcome. I maintain Wye alone, so please open an issue before a larger change, and we can see first whether it fits. [The roadmap](docs/roadmap.md) says what I plan to build and what I've decided against. A vulnerability goes [through a private report](SECURITY.md).
+
+A bug is easiest to find with the output of `wye --version`, your config without its keys, and the request's line from `~/.wye/usage.jsonl`. That line holds no prompt and no key.
+
+## Building and testing
+
+```bash
+git clone https://github.com/askrid/wye && cd wye
+ulimit -n 8192
+cargo test
+```
+
+rustup installs the pinned toolchain by itself. `ulimit` is for macOS, which allows 256 open files. The tests talk to a stand-in for the providers, so they need no key and cost nothing. For an editor, run `rustup component add rust-analyzer rust-src` as well.
+
+To try your build next to a gateway you already run, give it a folder and a port of its own:
+
+```bash
+export WYE_HOME=$PWD/target/home WYE_URL=http://127.0.0.1:8081
+cargo run -p wye -- init
+printf '\n[server]\nlisten = "127.0.0.1:8081"\n' >> "$WYE_HOME/wye.toml"
+cargo run -p wye -- serve
+```
+
+In a second terminal with the same two variables, `cargo run -p wye -- claude` then starts Claude Code through it.
+
+| Path | What's in it |
+|---|---|
+| `crates/gateway-core` | Every decision: config, tokens, models, choice of provider, prices, and the readers of request and response bodies |
+| `crates/wye` | The program: server, connections to providers, usage log, commands |
+| `crates/wye-testkit` | What tests share: a stand-in provider, certificates, keys |
+| `crates/wye-bench` | The benchmark. The comment at the top of its `main.rs` explains what it measures |
+| `bench/` | The published results, and the scripts that made them |
+| `docs/` | [The documentation](docs/README.md). [How Wye works](docs/architecture.md) is the part to read before a change |
+| `examples/` | A config with every setting, and one each for a team and an app |
+| `site/` | The front page, and the program that makes the website from it and from `docs/` |
+
+## What a change has to pass
+
+GitHub runs these for every pull request, the tests on both Linux and macOS:
+
+```bash
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
+RUSTDOCFLAGS='-D warnings' cargo doc --locked --no-deps --workspace --document-private-items
+cargo test --locked
+site/check.sh
+```
+
+The last one builds the website and follows every link. GitHub also runs `cargo deny`, which looks at the licenses and known vulnerabilities of the dependencies. And there's `bench`. For now it [never finishes](docs/roadmap.md#known-bugs), whatever you changed.
+
+### The gate
+
+Wye should never be what a request waits for, so a change to the code is measured as well. I do that on a Mac before it goes in, and you don't have to. If you have a Mac and want to know beforehand, `git config core.hooksPath .githooks` makes every commit run `scripts/check.sh`, which takes 8 to 10 minutes. A commit that only touches the site or Markdown takes seconds. On Linux, leave the hook off, because the script [doesn't end there](docs/roadmap.md#known-bugs).
+
+After the checks above, the script builds the commit and its parent and benchmarks them in turn, three rounds each. It fails when a request or stream fails, or when a number is worse than the parent's by more than a set margin, twice in a row. For the time added to a small request the margin is 20% plus 40 µs. A single extra allocation per stream event is already too much.
+
+- Fix a change that fails, or drop it. Don't loosen a test or a margin to get it through, and don't use `--no-verify`.
+- Some slowdowns are worth it. `WYE_GATE_ACCEPT=<metric> git commit` lets one through, and the commit message then says why, with the numbers before and after.
+- A series that leaves the path of a request alone, such as renames or messages, can be benchmarked once. Commit each part with `WYE_GATE_BENCH=series`, and run `WYE_GATE_AGAINST=<commit before the series> scripts/check.sh` before you push.
+- Small losses add up without failing once. Before a release, compare with the last one: `WYE_GATE_AGAINST=v0.2.0 scripts/check.sh`.
+- An optimization goes in when it wins twice in `scripts/bench.sh ab <wye-a> <wye-b>`, which runs two builds in turn and prints every metric. If it makes something else worse, the commit says why it's worth it.
+
+## Documentation
+
+`docs/` holds the documentation, and each file in it is a page of [the website](https://askrid.github.io/wye/docs/). `docs/README.md` lists them, and the site shows them in its order. What only matters to someone changing Wye is here, or beside the code it explains. The README is for people who have never heard of Wye, and leaves the rest to the site.
+
+`site/check.sh` writes the site to `site/out` and follows every link. `python3 -m http.server --directory site/out 8000` shows it on `http://localhost:8000`.
+
+- A change and its documentation go in one commit.
+- Each fact has one home, and other pages link to it. The settings live in `examples/wye.toml`, which the site turns into its Configuration page. Tests check that every setting is in it, and that every config in the documentation loads.
+- The site shows `main`. Something that isn't released yet says which version brings it.
+- Describe what exists. Plans belong in the roadmap.
+- Take commands, output and messages from the program, not from memory.
+- Don't claim a speed without published results that others can repeat, and say when a number comes from a test.
+- Say which API, provider and feature you mean, because the others often differ.
+- One line per paragraph and list item. Tables hold short values.
+- Link to another page by its file, as in `teams.md#limits`. That works on GitHub, and the build turns it into the page's address.
+- Commands go in a `bash` block, which wraps, and a file in a block with its language and its name, as in `toml ~/.wye/wye.toml`, where a line has room for 79 characters. Each block gets a button that copies it, so it has to work when it's pasted as a whole.
+- In `examples/wye.toml`, a line that begins with `# ` explains what comes after it, `#key = value` without the space is a setting that is off, and a `#` alone starts a new paragraph.
+- The front page has sentences of its own. Where one repeats a fact, `{{check FILE|PHRASE}}` above it names the words it relies on, and the build fails once they're gone. Then read the sentence again, and don't just change the check.
+
+## Writing code
+
+Requests have to arrive as they were sent, and that comes before speed. After that, the path of a request avoids copies, locks and waiting.
+
+### Structure
+
+- `gateway-core` makes the decisions. It opens no socket or file and never asks for the time, so a test can call every decision directly. The rest is in `wye`. Its commands call `gateway-core` too, and never reach into the path of a request.
+- Write each decision once. `wye explain` and `wye policy-test` call the same functions as the gateway, so their answers can't differ from it.
+- Turn input into a type where it's read. Later code then only meets configs, tokens, patterns and prices that have been checked.
+- Use a guard for anything that has to be given back, such as a permit, a counter, a share of a budget or the record of a request. Tokio cancels a task by dropping it, and then only a guard's `Drop` still runs.
+- Give every buffer, queue and wait a limit, and count what a thing really takes. A body sent byte by byte needs far more memory than its length, so each piece that's held counts as at least 1 KiB.
+- Closed sets are enums, matched without `dyn`. A trait needs two implementations, and a public item more than one user.
+- A new provider is a value of an enum. It doesn't get a crate.
+
+### The path of a request
+
+- Pass bodies on in the pieces they arrive in. Don't collect a streamed answer, and don't write a request again from parsed JSON. To change one value, replace its bytes.
+- Don't block a worker. More than about 100 µs of CPU goes to `spawn_blocking`.
+- Don't take a lock. Where one can't be avoided, never hold it across an `.await`.
+- Don't panic. `unwrap`, `expect` and indexing fail the lint outside tests.
+- Prepare at startup whatever doesn't depend on the request. A stream event should allocate nothing.
+- Each spawned task has an owner that waits for it or stops it. Each `select!` says what happens to the branch that loses.
+- Usage records never slow a request. When their queue is full, they're dropped and counted.
+
+### Everywhere
+
+- Errors are enums, one for each concern. No `anyhow`.
+- Money is a whole number of pico-dollars. If a sum overflows, the cost is unknown.
+- The type of a secret hides it from `Debug` and can't be serialized.
+- `unsafe` appears only in `alloc_stats.rs`, which no release contains.
+- Every module and public item has a doc comment. Its first line says what the thing is, and the rest gives the reasons. Comments wrap at 80 columns.
+- A module with children is `foo.rs` and `foo/`. A file that passes 400 lines needs a reason.
+- A dependency needs a reason in its commit, and `default-features = false`.
+- Tests don't depend on real time or a real provider. Code that parses what strangers send gets property tests.
+- A fix comes with a test that fails without it.
+- Tuning such as `#[inline]`, SIMD or a build profile needs a measurement before and after. [How Wye works](docs/architecture.md#what-was-tried) says what was tried already.
+
+### Commands
+
+Someone who has learned one command should be able to guess the next.
+
+- The result goes to stdout, everything about running the command to stderr. There's no `--json` or `--filter`, because `jq` exists.
+- What a command works on is an argument, and how it works is a flag. A flag means the same everywhere, with the same default.
+- A key or token never goes in a flag, because `ps` shows it to everyone. It comes from a file or an environment variable.
+- Wye writes a file itself only when the shell can't: to create one that only you can read (`--out`), or to rotate a log.
+- Before it changes something it didn't make, a command shows what it will do and asks. `--yes` skips the question and `--dry-run` stops there.
+- It exits with `0` when done, `1` when something failed, `2` when it was called wrongly, and `3` when it worked and a script should look at the result.
+- Color appears only on a terminal, and only where it means something.
+
+## Commits
+
+[Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), such as `fix(usage): count reasoning tokens once`. The body says why, with the measurements and what you decided against.
+
+- One type for each commit: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`, `ci`, `chore` or `revert`.
+- `perf` needs a measured gain. `refactor` changes no behavior and says so.
+- The first line is imperative and lowercase, has no period, and stays under 72 characters.
+
+| Scope | Covers |
+|---|---|
+| `gateway` | The path of a request in `crates/wye`: connections, forwarding, streaming, timeouts, shutdown |
+| `routing` | Choosing a provider, failover, what differs between providers |
+| `policy` | Tokens, model permissions, output limits, aliases, the model list |
+| `usage` | Records, costs, prices, reasons for a cache miss |
+| `telemetry` | OpenTelemetry |
+| `upgrade` | The upgrade check |
+| `config` | Settings and their validation |
+| `cli` | Commands |
+| `bench`, `gate`, `testkit` | The benchmark, the commit checks, what tests share |
+| `site`, `readme`, `changelog` | The site, the README, the changelog |
+| `release`, `deps` | Releases and the image, dependencies |
+
+Leave the scope out when a change spans the repository.
+
+## What only the maintainer does
+
+### Releases
+
+1. Raise `version` in `crates/wye/Cargo.toml` and the tag of the `cargo install` command in `docs/start.md`. A test compares them.
+2. Give `CHANGELOG.md` a section for the version.
+3. Commit, push to `main`, and wait for `ci` to pass.
+4. `git tag v0.3.0 && git push origin v0.3.0`.
+
+GitHub Actions builds and publishes the archives, the installer and the container image. It publishes nothing if `ci` hasn't passed on that commit. `release.yml` is made by [dist](https://github.com/axodotdev/cargo-dist) from `dist-workspace.toml`, so change that and run `dist generate`.
+
+A push to `main` publishes the website.
+
+### Published benchmarks
+
+[`bench/reference/run.sh`](bench/reference/run.sh) runs all five gateways on new AWS machines, and the comment at its top says how. The results go in `bench/reference/results`, and the numbers in [Benchmarks](docs/benchmarks.md) and in the README's table.
+
+### Review rounds
+
+A review of one change sees only the files it touches. Before a release I read the whole repository, one concern at a time: requests that are malformed or hostile, peers that are slow or never stop, every number and name in the documentation against the code, and tests that can't fail.
+
+A finding counts once it's been followed through the code. What doesn't get fixed goes in the roadmap, as [a bug](docs/roadmap.md#known-bugs) or as [a limit I accept](docs/roadmap.md#limits-i-accept), with the reason.

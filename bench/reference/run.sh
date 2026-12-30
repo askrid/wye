@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The reference benchmark: one commit, built and benchmarked against the
 # pinned competitors on a fresh cloud instance, for the numbers Wye publishes
-# (docs/benchmarks.md, "Reference environment"). Started only by hand.
+# (docs/benchmarks.md). Started only by hand.
 #
 #   AWS_PROFILE=<profile> bench/reference/run.sh [--commit <sha|tag>] [--instance-type T] [--runs N]
 #
@@ -13,6 +13,21 @@
 # bench/reference/results/<date>-<commit>/run-<n>/, and deletes the stack on
 # exit, also after a failure or Ctrl-C. --runs N repeats on N fresh stacks,
 # one after another, to measure the variance between hosts.
+#
+# Once per account, for the bucket, the instance's role, and an alarm at $20 a
+# month (it covers the whole account, so use one with nothing else in it):
+#
+#   aws cloudformation deploy --stack-name wye-bench-bootstrap \
+#     --template-file bench/reference/bootstrap.yaml \
+#     --capabilities CAPABILITY_IAM \
+#     --parameter-overrides BudgetEmail=you@example.com
+#
+# A run took about half an hour and $0.37 in November 2026. If this script
+# dies, the instance ends itself after three hours, which makes $2.20, and
+# cleanup.sh deletes what is left. The published numbers are the median of
+# three runs:
+#
+#   wye-bench median <results>/median.json <results>/run-*/results.json
 set -euo pipefail
 
 usage() {

@@ -1,4 +1,4 @@
-# A service that names Opus directly is refused: no service may use it.
+# No service may use Opus.
 decision = "refuse"
 status = 403
 error = "permission_error"

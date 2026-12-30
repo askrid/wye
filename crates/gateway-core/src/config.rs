@@ -39,7 +39,7 @@ macro_rules! default_listen {
 }
 /// The default `server.listen`: this machine only, port 8080.
 pub const DEFAULT_LISTEN: &str = default_listen!();
-/// Anthropic's request size limit.
+/// Anthropic's own limit when this was chosen; it now takes 128 MB.
 const DEFAULT_MAX_REQUEST_BODY_BYTES: u64 = 32 * 1024 * 1024;
 const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(30);
 /// Generous for one process: an idle Claude Code stream costs Wye tens of KB.

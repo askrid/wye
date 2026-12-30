@@ -1,7 +1,13 @@
 <!doctype html>
-<!-- The share image, assets/share.jpg: a screenshot of this file at
-     1280x640 (see site/README.md). site/check.sh compares its tagline with
-     README's. -->
+<!-- What a link preview shows, assets/share.jpg, is a screenshot of this file.
+     To redraw it, serve site/, open share/card.html in any Chromium, in a
+     window of 1280 by 640 at two pixels to the point, and save a screenshot:
+
+       magick card.png -resize 50% -strip -sampling-factor 4:4:4 -quality 84 \
+         assets/share.jpg
+
+     A test compares its tagline with README's. GitHub's own preview of the
+     repository needs the picture uploaded by hand, in its settings. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">

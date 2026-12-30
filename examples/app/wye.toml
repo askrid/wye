@@ -1,59 +1,46 @@
-# Wye for a product's backend: services on the official Anthropic and OpenAI
-# SDKs reach the model APIs through one internal gateway (two replicas behind
-# the cluster's load balancer). Model names, provider keys, failover, and
-# prices live here instead of in each service.
+# Wye for the services of a product. Each has a token of its own and asks for a
+# model by what it's for. Which model that is, and what it costs, is in this
+# file. The providers' keys are in the gateway's environment.
+# https://askrid.github.io/wye/docs/apps/ explains the parts.
 #
-# Each service gets its own gateway token, issued with the signing key and
-# kept in the secret manager; a scheduled job reissues them weekly:
+# A service gets to the gateway through its environment:
 #
-#   wye token issue support-bot --ttl 7d -c wye.toml --out support-bot.token
-#
-# and starts with no code change:
-#
-#   ANTHROPIC_BASE_URL=http://wye.internal:8080 ANTHROPIC_API_KEY=<its token>
-#   OPENAI_BASE_URL=http://wye.internal:8080/v1 OPENAI_API_KEY=<its token>
-#
-# Wye alone does not protect a public endpoint: per-user authentication and
-# quotas stay in the services. `wye policy-test -c wye.toml` runs the cases
-# in policy-tests/.
+#   ANTHROPIC_BASE_URL=http://wye.internal:8080   ANTHROPIC_API_KEY=<its token>
+#   OPENAI_BASE_URL=http://wye.internal:8080/v1   OPENAI_API_KEY=<its token>
 
 [server]
 listen = "0.0.0.0:8080"
+# On a restart, the load balancer has 10 seconds to turn to the other replicas.
 drain_delay = "10s"
 
-# Anthropic first; Claude Platform on AWS, a standby, takes a request only
-# when Anthropic rejects it (rate limit, overload, or a failed connection),
-# before any output. An upstream without an id is named by its provider,
-# "anthropic" here.
 [[upstreams]]
 provider_key = { env = "ANTHROPIC_API_KEY" }
 
+# Takes a request when Anthropic answers 429 or 529, or can't be reached.
 [[upstreams]]
-id = "aws-us-west-2"
+id = "aws"
 provider = "claude-platform-aws"
-standby = true
-workspace_id = "wrkspc_01AbCdEf23GhIj"
 base_url = "https://aws-external-anthropic.us-west-2.api.aws"
+workspace_id = "wrkspc_01AbCdEf23GhIj"
 provider_key = { env = "CLAUDE_PLATFORM_AWS_KEY" }
+standby = true
 
-# The search service ranks results with OpenAI Responses, at the "openai"
-# upstream.
+# The search service uses OpenAI's Responses API.
 [[upstreams]]
 provider = "openai"
 provider_key = { env = "OPENAI_API_KEY" }
 
 [auth]
 audience = "acme-app"
-# Replace with yours: `wye token keygen` prints it. This one's private key
-# was thrown away, so as shipped it accepts no Wye token.
+# Put your own here, which `wye token keygen` prints. The private half of this
+# one was thrown away, so it lets nobody in.
 signing_keys = ["aQ9XgUgWKBcTnh-PPc3eqIbxm_QjQY9G86jKJCHrgDM"]
 models = ["claude-sonnet-*", "claude-haiku-*", "gpt-5.5*"]
-# No reply in this product needs more; a runaway loop costs at most this.
+# No answer in this product needs more, and a loop that has gone wrong costs
+# less.
 max_output_tokens = 8192
 
-# Services ask for what a request is for; this file decides the model. A
-# model upgrade is one reviewed change here: the canary deployment of the
-# support bot moves first, and its usage records show the difference.
+# The support bot runs on Sonnet 5. Its canary is trying Sonnet 5.5.
 [[aliases]]
 name = "support-reply"
 model = "claude-sonnet-5"
@@ -63,14 +50,14 @@ when = [{ subjects = ["support-bot-canary"], model = "claude-sonnet-5-5" }]
 name = "ticket-summary"
 model = "claude-haiku-5-5"
 
-# Before the stable support bot moves to Sonnet 5.5: which of its requests
-# would Sonnet 5.5 reject? Read upgrade_issues in the usage records or
-# `wye report`.
+# `wye report` then says what Sonnet 5.5 would refuse, and from which service.
 [upgrade_check]
 targets = ["claude-sonnet-5-5"]
 
+# Anthropic's prices on December 30, 2026, in dollars per million tokens. A
+# request to a model that isn't here, such as gpt-5.5, has no cost in the log.
 [pricing]
-version = "anthropic-2026-11-01"
+version = "anthropic-2026-12-30"
 
 [[pricing.prices]]
 models = ["claude-sonnet-5-5"]
@@ -92,9 +79,19 @@ cache_write_1h = "4.00"
 models = ["claude-haiku-5-5"]
 input = "0.10"
 output = "0.50"
-# gpt-5.5 has no entry yet, so its requests cost "unknown", never $0.
+cache_read = "0.01"
+cache_write_5m = "0.125"
+cache_write_1h = "0.20"
 
-# To an OpenTelemetry collector beside the gateway; one elsewhere takes https.
+[[pricing.prices.tiers]]
+above_prompt_tokens = 100000
+input = "0.50"
+output = "2.50"
+cache_read = "0.05"
+cache_write_5m = "0.625"
+cache_write_1h = "1.00"
+
+# An OpenTelemetry collector on the same machine.
 [telemetry]
 otlp_endpoint = "http://localhost:4318"
 service_name = "wye-app"

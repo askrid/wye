@@ -1,0 +1,64 @@
+# On a server
+
+This page is about running a gateway that other machines use. [Teams](teams.md) and [Apps](apps.md) say how to make its config and its tokens.
+
+## Docker
+
+```bash
+docker run -d --name wye --restart unless-stopped \
+  -p 127.0.0.1:8080:8080 \
+  -v ./wye.toml:/etc/wye/wye.toml:ro \
+  -e ANTHROPIC_API_KEY \
+  ghcr.io/askrid/wye:0.2
+```
+
+The image holds the released program for x86_64 and arm64, and runs it without root. The tag `0.2` moves with every fix to 0.2, and `0.2.0` always stays the same.
+
+The command opens the port only to the server itself, because Wye speaks plain HTTP. If your load balancer runs on another machine, write `-p 8080:8080` and let nothing else reach that port.
+
+In a container, Wye has to listen on `0.0.0.0:8080`, as the config from `wye init --shared` does. It refuses to do that without `[auth]`, so nobody opens a gateway to the network by accident.
+
+A key can come from a mounted file instead of a variable, as in `provider_key = { file = "/run/secrets/anthropic" }`.
+
+## HTTPS
+
+Something in front of Wye has to hold the certificate. [Caddy](https://caddyserver.com/docs/quick-starts/reverse-proxy) gets one by itself:
+
+```
+wye.example.com {
+    reverse_proxy 127.0.0.1:8080 {
+        header_up -X-Forwarded-*
+    }
+}
+```
+
+The line in the middle keeps your callers' IP addresses from going on to the provider. I tested this with Caddy 2.11, and streamed answers come through piece by piece. Another proxy may need some settings:
+
+- Let large requests through. Claude Code sends the whole conversation each time, which can be more than a megabyte, and nginx refuses that unless you raise `client_max_body_size`.
+- Turn buffering off, or a streamed answer arrives in lumps. In nginx that's `proxy_buffering off`.
+- Raise the idle timeout. Wye waits up to 2 minutes for the next piece of a stream, and up to 10 for an answer that isn't streamed. An AWS load balancer hangs up after 60 seconds unless you change it.
+- Exempt `/v1/messages` from a web application firewall. It can take the code in a prompt for an attack and answer 403.
+
+An AWS load balancer can also answer with a 502 of its own now and then. That happens [when it reuses a connection](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-troubleshooting.html#http-502-issues) at the moment Wye closes it, which Wye does after 30 idle seconds. Claude Code and the SDKs send such a request again by themselves.
+
+## Without a container
+
+On Linux, `wye service install` makes a systemd unit for your user and starts it. It stops when you log out, unless you run `loginctl enable-linger` once. The unit doesn't see your shell's variables, so keys go in files next to the config.
+
+To run it under a process manager of your own, start `wye serve -c <config> --usage-log <file>`. Each request in progress takes two open files, so raise the limit to 65536 with `ulimit -n` or its equivalent. `wye service` does that by itself.
+
+## More than one
+
+Gateways don't talk to each other or keep anything between requests, so you can run any number of them from the same config behind a load balancer. Its health check is `/readyz`.
+
+```toml wye.toml
+[server]
+listen = "0.0.0.0:8080"
+drain_delay = "10s"
+```
+
+With this, a gateway that is told to stop keeps working for ten seconds while `/readyz` already fails, so the load balancer turns away first. Requests still running after that get 30 seconds to finish, which `shutdown_grace` changes. Give your platform a stop timeout longer than the two together. I haven't run several in production yet.
+
+## Sizing
+
+Going by [my benchmarks](benchmarks.md), someone who has five answers streaming at once takes about 0.4% of a vCPU and 270 KB of memory. That is 14 µs for each of 250 pieces a second, and 53 KB for each stream. I worked this out from lab numbers and haven't measured a large team.

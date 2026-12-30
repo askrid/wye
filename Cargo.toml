@@ -52,7 +52,7 @@ debug = "line-tables-only"
 # benchmarked release profile, with debug info stripped at link time, which
 # leaves the code as benchmarked. Symbols stay, so a panic's backtrace still
 # names functions, without file and line. LTO and other tuning land only with
-# a measured before/after (docs/research.md, "Performance techniques").
+# a measured before/after (docs/architecture.md, "What was tried").
 [profile.dist]
 inherits = "release"
 strip = "debuginfo"

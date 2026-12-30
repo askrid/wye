@@ -1,14 +1,56 @@
 //! Wye benchmark and regression gate.
 //!
 //! Runs the same scenarios directly against a mock Anthropic upstream and
-//! through a real `wye` binary, and reports what Wye adds: on a plain HTTP/1.1
-//! path (no metric prefix) and on TLS with HTTP/2 (`tls_`), plus the Wye
-//! variants, `--wye-alloc` allocation metrics (`alloc_`), and competitors
-//! (`--agentgateway`, `--bifrost`, `--litellm`, `--krakend`). `alternate` and
-//! `gate` run several builds in alternating rounds, each with its own
-//! `wye-bench` ([`rounds`], [`gate`]). `docs/development.md` lists each scenario and the
-//! `WYE_BENCH_*` knobs.
-//! Without arguments it prints its usage.
+//! through a real `wye` binary, or another gateway, and reports what the
+//! gateway adds: its percentile minus the direct one. A request or stream
+//! that errors, ends early, or takes over 30 seconds counts as failed.
+//! `alternate` and `gate` run several builds in alternating rounds, each with
+//! its own `wye-bench` ([`rounds`], [`gate`]). Without arguments it prints its
+//! usage.
+//!
+//! # Metrics
+//!
+//! A name without a prefix is measured over plain HTTP/1.1, which is quiet
+//! enough to show a small change, and one with `tls_` over TLS and HTTP/2,
+//! which is what production looks like:
+//!
+//! - requests with a 512-byte answer, 32 at a time
+//! - streams: time to the first byte, delay and CPU per event, CPU per MB
+//! - 1,000 idle streams, for their memory
+//! - uploads of 1 MiB, and uploads shaped like Claude Code's, with many small
+//!   strings
+//! - how fast the provider's connection is let go when a client leaves
+//! - only with `tls_`: 2,000 streams with an event every 20 ms (`paced`),
+//!   1,000 of them beside large uploads (`mixed`) and beside 200 clients that
+//!   stopped reading (`stalled`), and the first 32 requests of a new process
+//!   (`cold`)
+//!
+//! The other prefixes are Wye with a feature that costs something:
+//!
+//! - `auth_`: gateway tokens
+//! - `models_`: model permissions
+//! - `diag_`: cache diagnostics
+//! - `otlp_`: OpenTelemetry export
+//! - `openai_`: OpenAI as the provider
+//! - `bedrock_`: Bedrock as the provider, which needs each request's model
+//!   rewritten
+//! - `failover_`: two upstreams
+//! - `refused_`: two upstreams, the first of which rejects every fourth
+//!   request
+//! - `alloc_`: the build that counts heap allocations (`--wye-alloc`)
+//!
+//! # Variables
+//!
+//! - `WYE_BENCH_GATEWAY_CPUS`: the CPUs a gateway may use, such as
+//!   `0-3,8-11` (Linux)
+//! - `WYE_BENCH_GATEWAY_LOG`: keeps each gateway's output beside its config
+//! - `WYE_BENCH_GATEWAY_THREADS`: the gateway's threads in `load --scenario
+//!   capacity`, 1 if not set
+//! - `WYE_BENCH_EVENT_BYTES`: the size of an event in `load --scenario
+//!   events`, 64 if not set
+//! - `WYE_BENCH_UPSTREAM`: extra lines for the provider's entry in Wye's
+//!   config
+//! - `WYE_BENCH_BIFROST_POOLS`: `default` keeps Bifrost's own pool sizes
 
 // Development tool, not on the request path: panics abort a benchmark run.
 #![allow(

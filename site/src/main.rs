@@ -2,13 +2,18 @@
 //!
 //! Each page in `site/pages/` is HTML with directives in double braces that
 //! pull content from the repository, or hold the page's own words to it
-//! (`render.rs` lists them). The build fails on an unknown directive or a
+//! (`render.rs` lists them), and each file in `docs/` a page of
+//! documentation (`docs.rs`). The build fails on an unknown directive or a
 //! missing source, then checks the output (`check.rs`): everything it loads
-//! is local, and every link resolves.
+//! is local, and every link resolves, those from the repository too.
 
 mod check;
+mod code;
+mod docs;
 mod markdown;
+mod reference;
 mod render;
+mod search;
 mod sources;
 
 use std::fs;
@@ -40,29 +45,28 @@ fn build() -> Result<usize, String> {
     copy_dir(&site.join("assets"), &out.join("assets"))?;
 
     let mut pages = 0;
-    for page in sorted_entries(&site.join("pages"))? {
-        if page.extension().is_none_or(|ext| ext != "html") {
-            continue;
-        }
-        let name = page.file_name().ok_or("a page without a file name")?;
-        let template = fs::read_to_string(&page).map_err(|e| io_error(&page, e))?;
-        let html =
-            render::render(&template, &sources).map_err(|e| format!("{}: {e}", page.display()))?;
-        let target = out.join(name);
-        fs::write(&target, html).map_err(|e| io_error(&target, e))?;
-        pages += 1;
+    let mut write = |address: &str, text: String| {
+        let target = out.join(address);
+        let dir = target.parent().unwrap_or(&out);
+        fs::create_dir_all(dir).map_err(|e| io_error(dir, e))?;
+        pages += usize::from(address.ends_with(".html"));
+        fs::write(&target, text).map_err(|e| io_error(&target, e))
+    };
+    let template = |name: &str| {
+        let path = site.join("pages").join(name);
+        let page = fs::read_to_string(&path).map_err(|e| io_error(&path, e))?;
+        Ok::<_, String>(render::without_comments(&page))
+    };
+    for name in ["index.html", "404.html"] {
+        let html = render::render(&template(name)?, &sources, &render::Values::default())
+            .map_err(|e| format!("site/pages/{name}: {e}"))?;
+        write(name, html)?;
+    }
+    for (address, text) in docs::files(&template("docs.html")?, &sources)? {
+        write(&address, text)?;
     }
 
-    if pages == 0 {
-        return Err("site/pages has no .html page".to_owned());
-    }
-    check::check(
-        &out,
-        &check::Repo {
-            files_url: &sources.files_url(),
-            exists: &|file| repo.join(file).is_file(),
-        },
-    )?;
+    check::check(&out, &check::Repo::read(repo, &sources)?)?;
     Ok(pages)
 }
 

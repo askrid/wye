@@ -4,44 +4,30 @@
 use super::*;
 
 const REFERENCE: &str = include_str!("../../../../../examples/wye.toml");
-const DEVELOPER: &str = include_str!("../../../../../examples/developer/wye.toml");
 const TEAM: &str = include_str!("../../../../../examples/team/wye.toml");
 const APP: &str = include_str!("../../../../../examples/app/wye.toml");
 
-/// The reference with every commented-out option enabled: its live upstream
-/// gets an id beside the commented ones, and the credential alternatives
-/// that exclude each other stay commented out.
-fn every_section_enabled(reference: &str) -> String {
-    let mut out = String::new();
-    for line in reference.lines() {
-        let option = line.strip_prefix("# ").filter(|body| {
-            // A table header is the whole line, with at most a comment after it.
-            let table = body.split(" #").next().unwrap_or_default().trim_end();
-            let header = table.starts_with('[') && table.ends_with(']') && !table.contains(' ');
-            let field = body.split_once(" = ").is_some_and(|(key, _)| {
-                !key.is_empty()
-                    && key
-                        .chars()
-                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-            });
-            let list_item = body.trim_start().starts_with("{ id") || *body == "]";
-            let alternative = body.starts_with("forward_caller_credential")
-                || body.starts_with("provider_key = { file");
-            (header || field || list_item) && !alternative
+/// The reference with every setting that is off turned on: a line that begins
+/// with `#` and no space. Its one upstream can have neither of the two that
+/// stay off.
+fn every_setting_on() -> String {
+    const NOT_HERE: [&str; 2] = ["forward_caller_credential", "workspace_id"];
+    let mut on = String::new();
+    for line in REFERENCE.lines() {
+        let setting = line.strip_prefix('#').filter(|setting| {
+            !setting.is_empty()
+                && !setting.starts_with(' ')
+                && !NOT_HERE.iter().any(|name| setting.starts_with(name))
         });
-        out.push_str(option.unwrap_or(line));
-        out.push('\n');
+        on.push_str(setting.unwrap_or(line));
+        on.push('\n');
     }
-    // Any 32 bytes stand in for the key `wye token keygen` would print.
-    out.replace(
-        "<printed by wye token keygen>",
-        "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
-    )
+    on.replace("<printed by wye token keygen>", PUBLIC_KEY)
 }
 
 #[test]
 fn the_examples_parse_as_they_stand() {
-    for example in [REFERENCE, DEVELOPER, TEAM, APP] {
+    for example in [REFERENCE, TEAM, APP] {
         Config::from_toml_str(example).unwrap();
     }
 }
@@ -64,13 +50,76 @@ fn the_reference_sets_only_defaults() {
 }
 
 #[test]
-fn the_reference_parses_with_every_section_enabled() {
-    let enabled = every_section_enabled(REFERENCE);
-    let config = Config::from_toml_str(&enabled).unwrap_or_else(|e| panic!("{e}\n{enabled}"));
-    // Every section was enabled.
-    assert!(config.auth.is_some() && config.telemetry.is_some());
-    assert!(config.cache_diagnostics.is_some() && config.discovery.is_some());
-    assert!(config.aliases.is_some() && config.pricing.is_some() && config.upgrade_check.is_some());
-    assert_eq!(claude(&config).upstreams().len(), 4);
-    assert!(config.routes.openai.is_some());
+fn the_reference_parses_with_every_setting_on() {
+    let on = every_setting_on();
+    Config::from_toml_str(&on).unwrap_or_else(|e| panic!("{e}\n{on}"));
+}
+
+/// The parser lists the settings a table takes when it refuses one it does
+/// not know, and the reference has each of them.
+#[test]
+fn the_reference_has_every_setting() {
+    let on = every_setting_on();
+    let known = |at: usize| -> Vec<String> {
+        let mut config = on.clone();
+        config.insert_str(at, "unheard_of = 0\n");
+        let error = Config::from_toml_str(&config).unwrap_err().to_string();
+        let (_, names) = error.split_once("`unheard_of`, expected ").unwrap();
+        let names = names.lines().next().unwrap().split('`');
+        names.skip(1).step_by(2).map(str::to_owned).collect()
+    };
+    let has_table = |name: &str| {
+        on.contains(&format!("\n[{name}]\n")) || on.contains(&format!("\n[[{name}]]\n"))
+    };
+    for table in known(0) {
+        assert!(has_table(&table), "[{table}] is missing");
+    }
+    let tables: Vec<usize> = on.match_indices("\n[").map(|(at, _)| at + 1).collect();
+    for (i, &start) in tables.iter().enumerate() {
+        let table = &on[start..tables.get(i + 1).copied().unwrap_or(on.len())];
+        let header = table.lines().next().unwrap();
+        let name = header.trim_matches(['[', ']']);
+        for setting in known(start + header.len() + 1) {
+            let written = format!("{setting} = ");
+            let here = |line: &str| line.trim_start_matches('#').starts_with(&written);
+            assert!(
+                table.lines().any(here) || has_table(&format!("{name}.{setting}")),
+                "{setting} is missing in {header}"
+            );
+        }
+    }
+}
+
+/// What the documentation shows of a config works. A part of one gets what it
+/// leaves to the rest: an upstream, and tokens where it listens beyond this
+/// machine. Of the blocks that name their file, only a `wye.toml` is a config.
+#[test]
+fn the_documented_configs_parse() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let pages = std::fs::read_dir(format!("{root}/docs")).unwrap();
+    let mut files = vec![format!("{root}/README.md").into()];
+    files.extend(pages.map(|page| page.unwrap().path()));
+    let mut found = 0;
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        for sample in text.split("```toml").skip(1) {
+            let (name, sample) = sample.split_once('\n').unwrap();
+            if !name.is_empty() && !name.ends_with("wye.toml") {
+                continue;
+            }
+            let mut config = sample.split("```").next().unwrap().to_owned();
+            if !config.contains("[[upstreams]]") {
+                config.push_str("[[upstreams]]\nprovider_key = { env = \"KEY\" }\n");
+            }
+            if config.contains("listen = \"0.0.0.0:") && !config.contains("[auth]") {
+                config.push_str(&format!(
+                    "[auth]\naudience = \"wye\"\nsigning_keys = [\"{PUBLIC_KEY}\"]\n"
+                ));
+            }
+            Config::from_toml_str(&config)
+                .unwrap_or_else(|e| panic!("{}: {e}\n{config}", file.display()));
+            found += 1;
+        }
+    }
+    assert!(found > 10, "found {found} configs");
 }

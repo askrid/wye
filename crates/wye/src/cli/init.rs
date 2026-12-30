@@ -16,8 +16,8 @@ use super::{
     token, write_new,
 };
 
-/// The setup `wye init` writes (the glossary's term), from two choices: who
-/// can reach the gateway, and whose credential pays. A local gateway passes
+/// The setup `wye init` writes, from two choices: who can reach the gateway,
+/// and whose credential pays. A local gateway passes
 /// callers' credentials through or holds a provider key; a shared one always
 /// holds the provider key, since it cannot forward credentials.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -244,7 +244,7 @@ impl InitOptions {
                 None,
             ));
             steps.push((
-                format!("Deploy it: {REPO_AT_RELEASE}/docs/operations.md#deployment"),
+                "Deploy it: https://askrid.github.io/wye/docs/server/".to_owned(),
                 None,
             ));
         } else {
@@ -457,6 +457,7 @@ mod tests {
         let shared = options(Setup::Shared, false, &out);
         let printed = init(&shared, &env).unwrap();
         assert!(printed.contains("signing key"), "{printed}");
+        assert!(printed.contains("Deploy it: https://"), "{printed}");
         assert!(
             printed.contains("\n     wye token issue alice --out alice.token\n"),
             "{printed}"
@@ -476,7 +477,7 @@ mod tests {
     }
 
     #[test]
-    fn the_config_and_the_steps_link_this_release() {
+    fn the_config_links_this_releases_reference() {
         for setup in SETUPS {
             for openai in [false, true] {
                 let options = options(setup, openai, Path::new("/h/wye.toml"));
@@ -485,10 +486,6 @@ mod tests {
                     text.contains(&format!("\n# {REPO_AT_RELEASE}/examples/wye.toml\n")),
                     "{text}"
                 );
-                let steps = options.next_steps(|p| p.display().to_string());
-                for written in [&text, &steps] {
-                    assert!(!written.contains("/blob/main/"), "{written}");
-                }
             }
         }
         assert_eq!(
@@ -497,12 +494,6 @@ mod tests {
                 "https://github.com/askrid/wye/blob/v{}",
                 env!("CARGO_PKG_VERSION")
             )
-        );
-        let shared = options(Setup::Shared, false, Path::new("/h/wye.toml"));
-        let steps = shared.next_steps(|p| p.display().to_string());
-        assert!(
-            steps.contains(&format!("{REPO_AT_RELEASE}/docs/operations.md#deployment")),
-            "{steps}"
         );
     }
 

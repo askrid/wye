@@ -14,7 +14,7 @@ const RELEASE_CEILING_US: f64 = 1_000_000.0;
 /// better for all of them. Tolerances come from the spread of repeated runs of
 /// unchanged code on the development laptop; the SSE time-to-first-byte and
 /// per-event p50s, cold connections, and the stalled-client p99 from eight A/A
-/// comparisons of the alternating-rounds gate (`docs/benchmarks.md`).
+/// comparisons of the alternating-rounds gate.
 ///
 /// Reported but not gated: p99 time to first byte (swung from -521 to 1694 µs
 /// between identical runs; in the paced scenario it is dominated by connection

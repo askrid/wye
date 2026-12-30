@@ -56,23 +56,21 @@ fn aliases_parse_and_reject_duplicates() {
     );
 }
 
-/// The pricing example in docs/policy.md parses, so the documented format
-/// and the parser cannot drift apart.
+/// The price list to copy from the site has the prices it means.
 #[test]
 fn documented_pricing_example_parses() {
-    let doc = include_str!("../../../../../docs/policy.md");
-    let start = doc.find("```toml\n[pricing]").unwrap() + "```toml\n".len();
-    let example = &doc[start..start + doc[start..].find("```").unwrap()];
+    let page = include_str!("../../../../../docs/usage.md");
+    let start = page.find("\n[pricing]\n").unwrap();
+    let example = &page[start..start + page[start..].find("```").unwrap()];
     let pricing = parse(&format!("{FORWARDING}{example}"))
         .unwrap()
         .pricing
         .unwrap();
-    assert_eq!(&*pricing.version, "anthropic-2026-11-01");
+    assert_eq!(&*pricing.version, "anthropic-2026-12-30");
     assert_eq!(pricing.entries.len(), 4);
     assert_eq!(pricing.entries[0].prices.input, 4_000_000);
     // Opus 5.5 reads its cache at 0.05 times input, not the usual 0.1.
     assert_eq!(pricing.entries[0].prices.cache_read, Some(200_000));
-    assert_eq!(pricing.entries[3].prices.cache_read, None);
     assert_eq!(pricing.entries[3].tiers[0].above_prompt_tokens, 100_000);
 
     let one = |extra: &str| {

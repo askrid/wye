@@ -1,4 +1,4 @@
-# The summarizer runs on Haiku.
+# The summarizer gets Haiku.
 decision = "forward"
 model = "claude-haiku-5-5"
 [token]

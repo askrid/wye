@@ -20,7 +20,7 @@
 # between source builds, so a rebuild after a source change compiles only Wye.
 #
 # Inside a container Wye must listen on 0.0.0.0, which requires an [auth]
-# section (docs/policy.md). scripts/image-smoke.sh builds and checks the image.
+# section. scripts/image-smoke.sh builds and checks the image.
 #
 # Base images are pinned by digest; the tag is for reading. Dependabot bumps
 # both together.

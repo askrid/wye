@@ -2,7 +2,7 @@
 //! groups them. The parser and the help both read these tables.
 //!
 //! A flag one command shares with another is defined here once, so it reads
-//! the same everywhere (docs/development.md, "Command-line conventions").
+//! the same everywhere (CONTRIBUTING.md, "Commands").
 
 use super::{Command, Id, Opt};
 

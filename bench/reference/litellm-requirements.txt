@@ -1,5 +1,5 @@
 # LiteLLM for the reference benchmark (bench/reference/remote.sh): the
-# version docs/benchmarks.md compared against, with every dependency pinned
+# version docs/benchmarks.md names, with every dependency pinned
 # by hash, for CPython 3.12 (Ubuntu 24.04) on x86_64 manylinux. Installed
 # with `pip install --require-hashes --only-binary=:all: --no-deps`.
 # Resolved as of 2026-10-15, the comparison's date, with

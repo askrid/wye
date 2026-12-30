@@ -1,0 +1,64 @@
+# OpenTelemetry
+
+Wye can send each request, as it finishes, to an OpenTelemetry collector or straight to a backend that takes OTLP over HTTP. The log still gets it too.
+
+```toml wye.toml
+[telemetry]
+otlp_endpoint = "http://localhost:4318"
+otlp_headers = { env = "OTLP_HEADERS" }   # for a backend that wants a key
+service_name = "wye"                      # the default
+```
+
+It adds `/v1/logs`, `/v1/metrics` and `/v1/traces` to the endpoint and sends JSON, so a backend that takes only protobuf or gRPC needs a collector in between. Plain HTTP works only for a collector on the same machine.
+
+Headers are written as `name=value`, with commas between them. When Wye runs as a service, keep them in a file, with `{ file = "otlp-headers" }`.
+
+No prompt or answer is ever sent, and neither is a key. If the backend is down, requests go on as usual and those records are lost.
+
+## Metrics
+
+| Metric | Split by |
+|---|---|
+| `wye.requests` | endpoint, provider, status, outcome |
+| `wye.request.duration` | endpoint, outcome |
+| `wye.requests.active` | |
+| `wye.tokens` | kind of token, model, request class, provider |
+| `wye.cost`, in USD | model, request class, provider |
+| `wye.cache.misses` | reason |
+| `wye.tool.calls` | tool |
+| `wye.failovers` | provider, reason |
+| `wye.upgrade.issues` | next model, rule, name in the token |
+| `wye.records.dropped` | |
+
+They go out every 10 seconds and count from the gateway's start. Wye has no address for Prometheus to scrape, but a collector can offer one. No metric has the caller's name on it except the upgrade issues. For the cost per person, add up `wye.cost_usd` in the logs by `enduser.id`. It's sent as text to stay exact, so turn it into a number first.
+
+If you run several gateways, their metrics look the same to the backend, which mixes them up. Give each one its own `service_name`, or have a collector on each machine add the machine's name.
+
+## Traces
+
+Each request is a span, such as `POST /v1/messages`, and each tool call that Claude Code reports is one too, such as `execute_tool Bash`. All spans of one session are in one trace, even when different gateways served them, so you see a session as a timeline. A request that brings a `traceparent` header joins that trace instead.
+
+## Logs
+
+Each record of the [usage log](records.md) becomes a log entry. Where OpenTelemetry has a name for something, that name is used:
+
+| In the log file | In OpenTelemetry |
+|---|---|
+| `endpoint` | `http.route` |
+| `status` | `http.response.status_code` |
+| `subject` | `enduser.id` |
+| `session_id` | `session.id` |
+| `requested_model` | `gen_ai.request.model` |
+| `model` | `gen_ai.response.model` |
+| `input_tokens` | `gen_ai.usage.input_tokens` |
+| `output_tokens` | `gen_ai.usage.output_tokens` |
+| `cache_read_input_tokens` | `gen_ai.usage.cache_read.input_tokens` |
+| `cache_creation_input_tokens` | `gen_ai.usage.cache_creation.input_tokens` |
+| `agent_id`, `agent_type` | `gen_ai.agent.id`, `gen_ai.agent.name` |
+| the others, such as `upstream` | `wye.` and the name, such as `wye.upstream` |
+| `tool_durations` | only the [spans](#traces) of the tools |
+| `unix_ms` | the time of the entry |
+
+Lists and tables, such as `failovers` and `tool_calls`, arrive as one text in JSON. Each entry also has `gen_ai.provider.name`.
+
+`gen_ai.usage.input_tokens` leaves out tokens read from the cache or written to it, as the log does. OpenTelemetry's own definition includes them, so a dashboard made for another tool can show too little here.

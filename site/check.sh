@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The website's check: formatting, lints, tests, a build of site/out (which
-# fails on a missing source, a broken local link, or a resource from another
-# origin), and the page budget. The pre-commit hook runs it for a commit that
-# changes the site or a file the site reads. It never builds the gateway.
+# fails on a missing source, a broken link here or in the repository's
+# Markdown, or a resource from another origin), and the size of the pages. The
+# pre-commit hook says which commits it runs for. It never builds the gateway.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -39,3 +39,18 @@ if (( total > budget )); then
   echo "site: over budget" >&2
   exit 1
 fi
+
+# A page of the documentation loads the same font and icon. On its own it fits
+# in what a server sends before it hears back, ten packets, so that it is
+# there after one round trip.
+most=$((14 * 1024))
+largest=0
+while IFS= read -r -d '' page; do
+  size=$(gz "$page")
+  if (( size > most )); then
+    echo "site: $page is $size bytes compressed, over the $most of a page" >&2
+    exit 1
+  fi
+  if (( size > largest )); then largest=$size; fi
+done < <(find out/docs -name index.html -print0)
+echo "site: the largest page of the documentation is $(( largest / 1024 )) KiB of its $(( most / 1024 ))"

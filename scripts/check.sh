@@ -16,7 +16,7 @@
 #   WYE_GATE_BENCH=series         skip the release builds and the benchmark,
 #                                 for a commit inside a series whose tip is
 #                                 benchmarked against the series' base before
-#                                 any of it is pushed (docs/development.md)
+#                                 any of it is pushed (CONTRIBUTING.md)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

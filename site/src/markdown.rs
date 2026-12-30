@@ -1,8 +1,11 @@
 //! The Markdown the site reads from the repository: fenced blocks, sections,
 //! and tables found by what they say, and text rendered with its links
-//! pointed at GitHub.
+//! pointed at the site's own pages, or else at GitHub.
 
-use pulldown_cmark::{CowStr, Event, Options, Parser, Tag, html};
+use pulldown_cmark::{CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd, html};
+
+use crate::code;
+use crate::sources::Sources;
 
 /// `text` safe in HTML text and in a double-quoted attribute.
 pub fn escape(text: &str) -> String {
@@ -19,19 +22,21 @@ pub fn escape(text: &str) -> String {
     out
 }
 
-/// The code of the first fenced block whose first line starts with `start`.
+/// The code of the first fenced block whose first line starts with `start`,
+/// as HTML. Its last line ends too, so that another block can follow.
 pub fn fence(doc: &str, start: &str) -> Option<String> {
     let mut lines = doc.lines();
     while let Some(line) = lines.next() {
-        if !line.starts_with("```") {
+        let Some(language) = line.strip_prefix("```") else {
             continue;
-        }
-        let code: Vec<&str> = lines
+        };
+        let block: String = lines
             .by_ref()
-            .take_while(|l| !l.starts_with("```"))
+            .take_while(|line| !line.starts_with("```"))
+            .map(|line| format!("{line}\n"))
             .collect();
-        if code.first().is_some_and(|first| first.starts_with(start)) {
-            return Some(code.join("\n"));
+        if block.starts_with(start) {
+            return Some(code::lines(language, &block));
         }
     }
     None
@@ -69,67 +74,84 @@ pub fn opening(doc: &str) -> Option<(&str, &str)> {
     (!lede.is_empty()).then_some((tagline, lede))
 }
 
-/// The table in `text` whose first column is headed `first`. A row is named
-/// by its first cell, which is Markdown `html` renders; the other cells are
-/// plain text.
-pub fn table(text: &str, first: &str, html: impl Fn(&str) -> String) -> Option<String> {
-    let cells = |line: &str| -> Option<Vec<String>> {
-        let inner = line.trim().strip_prefix('|')?;
-        let inner = inner.strip_suffix('|').unwrap_or(inner);
-        Some(
-            inner
-                .split('|')
-                .map(|cell| cell.trim().to_owned())
-                .collect(),
-        )
-    };
-    let mut lines = text.lines();
-    let header = lines
-        .by_ref()
-        .filter_map(cells)
-        .find(|row| row.first().is_some_and(|cell| cell == first))?;
-    let mut out = String::from("<table><thead><tr>");
-    for cell in header {
-        out.push_str(&format!("<th scope=\"col\">{}</th>", escape(&cell)));
-    }
-    out.push_str("</tr></thead><tbody>");
-    // The line under the header is the separator.
-    for row in lines.skip(1).map_while(cells) {
-        let (name, values) = row.split_first()?;
-        let name = html(name);
-        let name = name
-            .trim()
-            .trim_start_matches("<p>")
-            .trim_end_matches("</p>");
-        out.push_str(&format!("<tr><th scope=\"row\">{name}</th>"));
-        for value in values {
-            out.push_str(&format!("<td>{}</td>", escape(value)));
-        }
-        out.push_str("</tr>");
-    }
-    out.push_str("</tbody></table>");
-    Some(out)
-}
-
 /// A paragraph as one line of plain text, for a page description: the words
 /// of links, code, and emphasis kept, and their markup dropped.
 pub fn plain(markdown: &str) -> String {
-    let text: String = Parser::new(markdown)
-        .filter_map(|event| match event {
-            Event::Text(text) | Event::Code(text) => Some(text.into_string()),
-            Event::SoftBreak | Event::HardBreak => Some(" ".to_owned()),
-            _ => None,
-        })
-        .collect();
+    let text = words(Parser::new(markdown));
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Renders Markdown from `source` (a path relative to the repository root);
-/// `files_url` is where the repository's files are, at one commit. Quotes and
-/// apostrophes outside code become typographic ones, like the page's own.
-pub fn to_html(markdown: &str, files_url: &str, source: &str) -> String {
-    let options = Options::ENABLE_SMART_PUNCTUATION;
-    let events = Parser::new_ext(markdown, options).map(|event| match event {
+fn words<'a>(events: impl Iterator<Item = Event<'a>>) -> String {
+    let mut out = String::new();
+    for event in events {
+        match event {
+            Event::Text(text) | Event::Code(text) => out.push_str(&text),
+            Event::SoftBreak | Event::HardBreak => out.push(' '),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Where the links of a document lead from a page of the site.
+pub struct Link<'a> {
+    pub sources: &'a Sources,
+    /// The document, from the repository's root.
+    pub from: &'a str,
+    /// The way from the page to the site's root: `../` for each folder down.
+    pub root: &'a str,
+}
+
+impl Link<'_> {
+    /// A documentation page and the site's own address stay on the site.
+    /// Another file of the repository opens on GitHub at the page's commit,
+    /// so it says what the page says.
+    pub fn url(&self, dest: &str) -> String {
+        if let Some(address) = dest.strip_prefix(&self.sources.homepage) {
+            return format!("{}{address}", self.root);
+        }
+        if dest.contains("://") || dest.starts_with("mailto:") {
+            return dest.to_owned();
+        }
+        let (file, anchor) = dest.split_at(dest.find('#').unwrap_or(dest.len()));
+        let doc = |file: &str| self.sources.docs.iter().find(|doc| doc.file == file);
+        if file.is_empty() && doc(self.from).is_some() {
+            return anchor.to_owned();
+        }
+        let mut path: Vec<&str> = self.from.split('/').collect();
+        if !file.is_empty() {
+            path.pop();
+        }
+        for part in file.split('/') {
+            match part {
+                "" | "." => {}
+                ".." => drop(path.pop()),
+                part => path.push(part),
+            }
+        }
+        let path = path.join("/");
+        match doc(&path) {
+            Some(doc) => format!("{}{}{anchor}", self.root, doc.address),
+            None => format!("{}/{path}{anchor}", self.sources.files_url()),
+        }
+    }
+}
+
+/// Renders Markdown, each link leading where `url` says. Quotes and
+/// apostrophes outside code become typographic ones, a table gets a box to
+/// scroll in and its rows are named by their first cells, commands and long
+/// names wrap, and a heading below the title is a link to itself, by the id
+/// GitHub would give it.
+pub fn to_html(markdown: &str, url: impl Fn(&str) -> String) -> String {
+    let options = Options::ENABLE_SMART_PUNCTUATION
+        | Options::ENABLE_TABLES
+        | Options::ENABLE_DEFINITION_LIST;
+    let markup = |html: String| Event::Html(CowStr::from(html));
+    let in_a_sentence = |event| match event {
+        Event::Code(code) => markup(code::inline(&code)),
+        other => other,
+    };
+    let mut parser = Parser::new_ext(markdown, options).map(|event| match event {
         Event::Start(Tag::Link {
             link_type,
             dest_url,
@@ -137,43 +159,90 @@ pub fn to_html(markdown: &str, files_url: &str, source: &str) -> String {
             id,
         }) => Event::Start(Tag::Link {
             link_type,
-            dest_url: CowStr::from(link_url(&dest_url, files_url, source)),
+            dest_url: CowStr::from(url(&dest_url)),
             title,
             id,
         }),
         other => other,
     });
+    let mut events = Vec::new();
+    while let Some(event) = parser.next() {
+        match event {
+            Event::Start(Tag::Heading { level, .. }) => {
+                let name: Vec<Event> = parser
+                    .by_ref()
+                    .take_while(|event| !matches!(event, Event::End(TagEnd::Heading(_))))
+                    .collect();
+                let id = heading_id(&words(name.iter().cloned()));
+                events.push(markup(format!("<{level} id=\"{id}\"><a href=\"#{id}\">")));
+                events.extend(name.into_iter().map(in_a_sentence));
+                events.push(markup(format!("</a></{level}>\n")));
+            }
+            Event::Start(Tag::CodeBlock(kind)) => {
+                let text = words(
+                    parser
+                        .by_ref()
+                        .take_while(|event| !matches!(event, Event::End(TagEnd::CodeBlock))),
+                );
+                let info = match &kind {
+                    CodeBlockKind::Fenced(info) => info,
+                    CodeBlockKind::Indented => "",
+                };
+                events.push(markup(code::block(info, &text)));
+            }
+            Event::Start(Tag::Table(_)) => {
+                events.extend([markup("<div class=\"table\">".to_owned()), event]);
+            }
+            Event::End(TagEnd::Table) => {
+                events.extend([event, markup("</div>\n".to_owned())]);
+            }
+            other => events.push(in_a_sentence(other)),
+        }
+    }
     let mut out = String::with_capacity(markdown.len() * 2);
-    html::push_html(&mut out, events);
-    out
+    html::push_html(&mut out, events.into_iter());
+    let mut rows = out.split("<tr><td>");
+    let before = rows.next().unwrap_or_default().to_owned();
+    rows.fold(before, |out, row| {
+        out + "<tr><th scope=\"row\">" + &row.replacen("</td>", "</th>", 1)
+    })
 }
 
-/// Where a link in a repository document points once its text is on the
-/// site: other files and headings open on GitHub at the page's commit, so
-/// they say what the page says.
-fn link_url(dest: &str, files_url: &str, source: &str) -> String {
-    if dest.contains("://") || dest.starts_with("mailto:") {
-        return dest.to_owned();
-    }
-    if dest.starts_with('#') {
-        return format!("{files_url}/{source}{dest}");
-    }
-    match source.rsplit_once('/') {
-        Some((dir, _)) => format!("{files_url}/{dir}/{dest}"),
-        None => format!("{files_url}/{dest}"),
-    }
+/// A heading's id, as GitHub makes it: in lower case, spaces as hyphens, and
+/// no other punctuation than hyphens and underscores.
+pub fn heading_id(name: &str) -> String {
+    name.chars()
+        .filter_map(|c| match c {
+            ' ' => Some('-'),
+            '-' | '_' => Some(c),
+            c => c.is_alphanumeric().then(|| c.to_ascii_lowercase()),
+        })
+        .collect()
+}
+
+/// The id and the name of each `<h2>` that `to_html` made.
+pub fn sections(html: &str) -> impl Iterator<Item = (&str, &str)> {
+    html.split("<h2 id=\"").skip(1).filter_map(|rest| {
+        let (id, rest) = rest.split_once('"')?;
+        let (_, rest) = rest.split_once("<a href=\"#")?.1.split_once("\">")?;
+        Some((id, rest.split_once("</a></h2>")?.0))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sources::tests::sources;
 
-    const DOC: &str = "# T\n\n```bash\nls\n```\n\n```console\n$ wye report\nok\n```\n\n## Status\n\nOne.\n\n```md\n## not a heading\n```\n\nTwo.\n\n## Next\n\nThree.\n";
+    const DOC: &str = "# T\n\n```bash\nls\n```\n\n```\n$ wye report\n<ok>\n```\n\n## Status\n\nOne.\n\n```md\n## not a heading\n```\n\nTwo.\n\n## Next\n\nThree.\n";
 
     #[test]
     fn finds_a_fence_by_its_first_line() {
-        assert_eq!(fence(DOC, "$ wye").as_deref(), Some("$ wye report\nok"));
-        assert_eq!(fence(DOC, "ls").as_deref(), Some("ls"));
+        assert_eq!(
+            fence(DOC, "$ wye").as_deref(),
+            Some("<span class=\"p\">$ </span>wye report\n<span class=\"o\">&lt;ok&gt;</span>\n")
+        );
+        assert_eq!(fence(DOC, "ls").as_deref(), Some("<span>ls\n</span>"));
         assert_eq!(fence(DOC, "nothing"), None);
     }
 
@@ -201,18 +270,6 @@ mod tests {
     }
 
     #[test]
-    fn a_table_ends_with_its_rows() {
-        let text = "| Other | A |\n|---|---|\n| x | 1 |\n\n\
-                    | What | A & B |\n|---|---|\n| x | 2 |\n| y | 3 |\n\n| z | 4 |\n";
-        assert_eq!(
-            table(text, "What", str::to_owned).unwrap(),
-            "<table><thead><tr><th scope=\"col\">What</th><th scope=\"col\">A &amp; B</th></tr></thead>\
-             <tbody><tr><th scope=\"row\">x</th><td>2</td></tr><tr><th scope=\"row\">y</th><td>3</td></tr></tbody></table>"
-        );
-        assert_eq!(table(text, "Missing", str::to_owned), None);
-    }
-
-    #[test]
     fn plain_text_keeps_the_words_of_links_and_code() {
         assert_eq!(
             plain("Adds **under** a [millisecond](#p) per\n`request`."),
@@ -220,28 +277,109 @@ mod tests {
         );
     }
 
+    /// `markdown` as a page two folders down shows it.
+    fn html(markdown: &str, from: &str) -> String {
+        let sources = sources();
+        let link = Link {
+            sources: &sources,
+            from,
+            root: "../../",
+        };
+        to_html(markdown, |dest| link.url(dest))
+    }
+
     #[test]
     fn sets_quotes_in_prose_and_leaves_code_alone() {
         assert_eq!(
-            to_html("The keys' limits, Claude Code's `'a' --b`.", "", ""),
+            html("The keys' limits, Claude Code's `'a' --b`.", "README.md"),
             "<p>The keys’ limits, Claude Code’s <code>'a' --b</code>.</p>\n"
+        );
+        assert!(html("```toml\na = 'b'\n```\n", "README.md").contains("<pre>a = 'b'\n</pre>"));
+    }
+
+    #[test]
+    fn only_long_code_can_break_and_never_in_an_option() {
+        assert_eq!(
+            html("`cache_read` and `<a>`", "README.md"),
+            "<p><code>cache_read</code> and <code>&lt;a&gt;</code></p>\n"
+        );
+        assert_eq!(
+            html("`wye serve --usage-log <a_file> …`", "README.md"),
+            "<p><code class=\"long\">wye serve <i>--usage-log</i> \
+             &lt;a_<wbr>file&gt;\u{a0}…</code></p>\n"
         );
     }
 
     #[test]
-    fn links_open_on_github() {
-        let files = "https://github.com/askrid/wye/blob/81e7951";
-        for (dest, source, url) in [
-            ("docs/a.md", "README.md", "/docs/a.md"),
-            ("#features", "README.md", "/README.md#features"),
-            ("#a", "docs/guide.md", "/docs/guide.md#a"),
-            ("product.md", "docs/guide.md", "/docs/product.md"),
-        ] {
-            assert_eq!(link_url(dest, files, source), format!("{files}{url}"));
-        }
-        assert_eq!(
-            link_url("https://x.dev/", files, "README.md"),
-            "https://x.dev/"
+    fn a_heading_links_to_itself() {
+        let page = html(
+            "## What `wye report` can't say\n\nx\n\n### Of_a-kind\n",
+            "README.md",
         );
+        assert_eq!(
+            page,
+            "<h2 id=\"what-wye-report-cant-say\"><a href=\"#what-wye-report-cant-say\">\
+             What <code>wye report</code> can’t say</a></h2>\n<p>x</p>\n\
+             <h3 id=\"of_a-kind\"><a href=\"#of_a-kind\">Of_a-kind</a></h3>\n"
+        );
+        assert_eq!(
+            sections(&page).collect::<Vec<_>>(),
+            [(
+                "what-wye-report-cant-say",
+                "What <code>wye report</code> can’t say"
+            )]
+        );
+    }
+
+    #[test]
+    fn a_table_can_scroll_and_a_list_can_define() {
+        assert_eq!(
+            html("| a | b |\n|---|--:|\n| `<td>` | 2 |\n", "README.md"),
+            "<div class=\"table\"><table><thead><tr><th>a</th>\
+             <th style=\"text-align: right\">b</th></tr></thead><tbody>\n\
+             <tr><th scope=\"row\"><code>&lt;td&gt;</code></th>\
+             <td style=\"text-align: right\">2</td></tr>\n</tbody></table>\n</div>\n"
+        );
+        assert_eq!(
+            html("`a`\n: One.\n", "README.md"),
+            "<dl>\n<dt><code>a</code></dt>\n<dd>One.</dd>\n</dl>\n"
+        );
+    }
+
+    #[test]
+    fn links_stay_on_the_site_where_it_has_the_page() {
+        let sources = sources();
+        let url = |dest: &str, from: &str| {
+            let link = Link {
+                sources: &sources,
+                from,
+                root: "../",
+            };
+            link.url(dest)
+        };
+        for (dest, from, to) in [
+            ("teams.md", "docs/start.md", "../docs/teams/"),
+            ("start.md#install", "docs/teams.md", "../docs/#install"),
+            ("docs/teams.md#a", "README.md", "../docs/teams/#a"),
+            ("#install", "docs/start.md", "#install"),
+            (
+                "https://askrid.github.io/wye/docs/",
+                "README.md",
+                "../docs/",
+            ),
+            ("https://x.dev/", "README.md", "https://x.dev/"),
+        ] {
+            assert_eq!(url(dest, from), to);
+        }
+        for (dest, from, to) in [
+            ("docs/a.md", "README.md", "docs/a.md"),
+            ("#performance", "README.md", "README.md#performance"),
+            ("../../LICENSE", "docs/start.md", "LICENSE"),
+        ] {
+            assert_eq!(
+                url(dest, from),
+                format!("https://github.com/askrid/wye/blob/81e7951/{to}")
+            );
+        }
     }
 }
