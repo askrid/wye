@@ -1,6 +1,6 @@
 # Errors
 
-An error from the provider reaches you as the provider wrote it. When Wye itself has to refuse a request, or can't reach the provider, it answers in the same format, so Claude Code, Codex and the SDKs treat it like any other API error.
+An error from the provider reaches you as the provider wrote it. When Wye itself has to refuse a request, or can't reach the provider, it answers in the same format, so agents and SDKs treat it like any other API error.
 
 `wye report` counts the errors at its top. This lists the latest requests that didn't end well, with their times in UTC:
 
@@ -35,7 +35,7 @@ jq -r 'select(.outcome != "completed")
 | 403 | `… exceeds the output-token ceiling …` or `… is required: the output-token ceiling is …` | The request asks for more output than allowed, or doesn't say how much. [Claude Code and Codex](tokens.md#output-tokens) both run into this |
 | 403 | `a gateway without [auth] serves programs on this machine …` | The request came from a web page, or used a name other than `localhost` ([more](tokens.md#without-tokens)) |
 | 404 | `no route serves …` | The config has no provider for this API. The message says what to add |
-| 404 | `unsupported endpoint` | Wye passes on only [these](apps.md#what-goes-through) |
+| 404 | `unsupported endpoint` | Wye passes on only [these](apps.md#what-goes-through). Often the address has [a `/v1` too many or too few](coding-agents.md#address-and-key) |
 | 408 | `request body stalled …` | Wye was waiting for the model's name in the request, and nothing came for a minute or it took over five |
 | 413 | `request body exceeds the gateway limit` | It's over 32 MiB, or the `max_request_body_bytes` you set |
 | 415 | `the request body must …` | To check or change the model, Wye has to read the body, so it can't be compressed |

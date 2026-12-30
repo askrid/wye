@@ -176,6 +176,10 @@ From its source, at `970111f`:
 - `session-id`, `thread-id` and `x-openai-subagent` fill the same fields as Claude Code's headers.
 - It tries again after a 5xx and never after a 429.
 
+### Other agents
+
+The [other agents](coding-agents.md) need nothing of their own. Several first ask for paths that Wye doesn't have, such as `/props` or `/api/tags`, and go on after the 404. OpenCode tries a WebSocket at `/v1/responses` first, and then sends an ordinary request.
+
 ## What differs between providers
 
 The enum `config::Provider` holds it. Anthropic and Bedrock take the key as `x-api-key`, Claude Platform on AWS and OpenAI as `Authorization`. Only Claude Platform on AWS wants a workspace, and only Bedrock has model ids of its own.

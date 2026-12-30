@@ -34,7 +34,7 @@ wye.example.com {
 
 The line in the middle keeps your callers' IP addresses from going on to the provider. I tested this with Caddy 2.11, and streamed answers come through piece by piece. Another proxy may need some settings:
 
-- Let large requests through. Claude Code sends the whole conversation each time, which can be more than a megabyte, and nginx refuses that unless you raise `client_max_body_size`.
+- Let large requests through. Agents send the whole conversation each time, which can be more than a megabyte, and nginx refuses that unless you raise `client_max_body_size`.
 - Turn buffering off, or a streamed answer arrives in lumps. In nginx that's `proxy_buffering off`.
 - Raise the idle timeout. Wye waits up to 2 minutes for the next piece of a stream, and up to 10 for an answer that isn't streamed. An AWS load balancer hangs up after 60 seconds unless you change it.
 - Exempt `/v1/messages` from a web application firewall. It can take the code in a prompt for an attack and answer 403.

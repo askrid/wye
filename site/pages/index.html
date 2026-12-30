@@ -50,17 +50,16 @@
 {{opening README.md|lede}}
 <p>It’s named after the pipe fitting.</p>
 {{code README.md|curl}}
-<p>And this puts your own Claude Code behind it:</p>
-<!-- No button: `wye service install` asks a question, and in an older shell the
-     command pasted after it is the answer. -->
-<div class="code"><pre class="run">{{fence README.md|wye init}}</pre></div>
+<p>And this runs it in the background, on your own machine (Mac or Linux):</p>
+{{code README.md|wye init}}
 <p id="said" role="status"></p>
-{{check README.md|I've used Claude Code through Wye on a claude.ai subscription since October 30, 2026}}
 {{check docs/start.md|Run the gateway on `127.0.0.1:8080` in the background}}
-{{check docs/start.md|Remote Control doesn't work, because Claude Code turns it off behind any gateway}}
-<p><code>wye claude</code> is your normal Claude Code with your normal login, only the requests go through Wye, which by then is running on your own machine (Mac or Linux). <a href="https://code.claude.com/docs/en/llm-gateway#subscriptions-and-gateways">A subscription is fine</a>, I’m on one. <a href="https://code.claude.com/docs/en/remote-control#requirements">Remote Control</a> won’t work, Claude Code turns it off behind any gateway.</p>
-{{check docs/start.md|Codex needs an OpenAI API key here, since a ChatGPT login can't go through a gateway}}
-<p><a href="docs/#codex">Codex</a> works too, but with an API key, because a ChatGPT login doesn’t go through gateways. For <a href="docs/apps/">your own code</a>, set <code>ANTHROPIC_BASE_URL</code> to <code>http://127.0.0.1:8080</code>.</p>
+{{check docs/coding-agents.md|The address is `http://127.0.0.1:8080`}}
+<p>Then your agent needs the address <code>http://127.0.0.1:8080</code>. The docs have <a href="docs/coding-agents/">the lines to copy</a> for Codex, OpenCode, Copilot CLI, Crush, Goose, Pi and others. For Claude Code, <code>wye claude</code> is enough. <a href="docs/apps/">Your own code</a> can use it too.</p>
+{{check docs/start.md|The API key or Claude login your agent uses goes on to the provider, and Wye keeps neither}}
+{{check README.md|I've used Claude Code through Wye on a claude.ai subscription since October 30, 2026}}
+{{check docs/coding-agents.md|Codex needs an OpenAI API key here, since a ChatGPT login can't go through a gateway}}
+<p>Your normal API key or Claude login goes through, and Wye keeps neither. <a href="https://code.claude.com/docs/en/llm-gateway#subscriptions-and-gateways">A Claude subscription is fine</a>, I’m on one. A ChatGPT login can’t go through any gateway, so Codex needs an API key.</p>
 {{check docs/compare.md|Budgets, rate limits and filters.** [agentgateway]}}
 <p>It doesn’t translate between APIs. To call Claude through OpenAI’s API you want <a href="https://github.com/BerriAI/litellm">LiteLLM</a>, and for budgets and rate limits there’s <a href="https://agentgateway.dev">agentgateway</a> (also Rust). The docs have <a href="docs/compare/">a few more</a>.</p>
 
@@ -94,8 +93,8 @@
 {{check docs/providers.md|when the first provider answers 429 or 529 or can't be reached, and only before any of the answer has gone to the client}}
 {{check docs/providers.md|The next turn goes back to the first provider}}
 <p>If Anthropic answers 429 or 529 or can’t be reached, the request goes to Claude Platform on AWS, and the next request tries Anthropic again. Otherwise a session stays where it started, because that’s where its prompt cache is. The docs say <a href="docs/providers/#what-a-session-loses-when-it-moves">what a session loses when it moves</a>.</p>
-{{check README.md|API keys, Codex, Bedrock and Claude Platform on AWS have only been tested against mocks so far}}
-<p>I’ve only run plain API keys, Codex, Bedrock and Claude Platform on AWS against mocks so far. If you try any of them, please <a href="{{repo}}/issues">tell me how it goes</a>.</p>
+{{check README.md|API keys, the other agents, Bedrock and Claude Platform on AWS have only been tested against mocks so far}}
+<p>I’ve only run plain API keys, the other agents, Bedrock and Claude Platform on AWS against mocks so far. If you try any of them, please <a href="{{repo}}/issues">tell me how it goes</a>.</p>
 
 <h2>A team</h2>
 {{check docs/teams.md|It holds the provider's API key, each developer gets a token instead}}

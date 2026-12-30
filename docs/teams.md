@@ -50,7 +50,7 @@ That needs Wye on the developer's machine. Without it, plain `claude` reads the 
 
 The third line lets Claude Code say which requests are subagents, compactions or side work. The last one shows a long file write as it's written, which Claude Code otherwise does only without a gateway.
 
-For Codex, add `--openai` to the `wye init` above and give the container `OPENAI_API_KEY` as well. Developers then start Codex with `wye codex`.
+`wye codex` starts Codex the same way. [Other agents](coding-agents.md) take the server's address in place of `http://127.0.0.1:8080`, and the token as their API key. For OpenAI's models, add `--openai` to the `wye init` at the top of this page and give the container `OPENAI_API_KEY` as well.
 
 ## Signing in with company accounts
 

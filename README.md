@@ -6,7 +6,7 @@
 
 I tried a few gateways and they were heavy, with a database and a dashboard and a translation layer I didn't need. I wanted one binary that passes the API through and logs what each request cost.
 
-So Wye does less. It sits between Claude Code, Codex, or your app and the model API, and adds about a third of a millisecond. Anthropic Messages, OpenAI Responses, and OpenAI Chat Completions go through as sent. One config file, no database, nothing else to run.
+So Wye does less. It sits between your coding agent or your app and the model API, and adds about a third of a millisecond. Anthropic Messages, OpenAI Responses, and OpenAI Chat Completions go through as sent, whichever program sends them. One config file, no database, nothing else to run.
 
 ## Getting started
 
@@ -16,15 +16,16 @@ On macOS or Linux, this installs `wye`:
 curl -LsSf https://github.com/askrid/wye/releases/latest/download/wye-installer.sh | sh
 ```
 
-And this puts your own Claude Code behind it. Open a new terminal first if your shell can't find `wye`.
+And this runs it in the background. Open a new terminal first if your shell can't find `wye`.
 
 ```bash
-wye init
+wye init --openai
 wye service install
-wye claude
 ```
 
-Your Claude login keeps working, and Wye holds no key. Afterwards `wye report` shows where the tokens went. This is two months of Claude Code:
+Then give your agent the address `http://127.0.0.1:8080`. [Coding agents](https://askrid.github.io/wye/docs/coding-agents/) has the lines to copy for Codex, OpenCode, Copilot CLI, Crush, Goose, Pi and others. For Claude Code, `wye claude` is enough.
+
+Your API key or Claude login goes through, and Wye keeps neither. Afterwards `wye report` shows where the tokens went. This is two months of Claude Code:
 
 ```
 $ wye report
@@ -41,11 +42,11 @@ By request class
 ...
 ```
 
-[The documentation](https://askrid.github.io/wye/docs/) goes on from here, with Codex, API keys, and other ways to install.
+[The documentation](https://askrid.github.io/wye/docs/) goes on from here, with other setups and other ways to install.
 
 ## What it does
 
-- **See what you spend.** Every request leaves one line that says which session, subagent and prompt it belongs to, with its model and tokens. Once you add prices, it has the cost too. ([Usage and cost](https://askrid.github.io/wye/docs/usage/))
+- **See what you spend.** Every request leaves one line with its model, tokens and time. Once you add prices, it has the cost too. With Claude Code and Codex the line also says which session and subagent the request belongs to. ([Usage and cost](https://askrid.github.io/wye/docs/usage/))
 - **Give out access.** Each teammate, CI job or service gets a token of its own, which can be limited to certain models, and nobody else needs your API key. ([Teams](https://askrid.github.io/wye/docs/teams/), [Apps](https://askrid.github.io/wye/docs/apps/))
 - **Have a second provider ready.** When the first is overloaded or can't be reached, the request goes to the next one. Otherwise a session stays where its prompt cache is. ([Several providers](https://askrid.github.io/wye/docs/providers/))
 - **Change models.** The config can give a model a name of your own, so a change is one line. For the models it knows, Wye tells you beforehand which of your requests a newer one would refuse. ([Changing models](https://askrid.github.io/wye/docs/models/))
@@ -70,6 +71,6 @@ KrakenD moves big answers faster, and agentgateway is quicker on its first reque
 
 ## Status
 
-I've used Claude Code through Wye on a claude.ai subscription since October 30, 2026. API keys, Codex, Bedrock and Claude Platform on AWS have only been tested against mocks so far, so if you try one, please [tell me how it goes](https://github.com/askrid/wye/issues).
+I've used Claude Code through Wye on a claude.ai subscription since October 30, 2026. API keys, the other agents, Bedrock and Claude Platform on AWS have only been tested against mocks so far, so if you try one, please [tell me how it goes](https://github.com/askrid/wye/issues).
 
 The [roadmap](https://askrid.github.io/wye/docs/roadmap/) has what comes next and what I know to be wrong. If you want to change something yourself, start with [CONTRIBUTING.md](CONTRIBUTING.md). For a security problem, see [SECURITY.md](SECURITY.md). The license is [MIT](LICENSE).

@@ -7,7 +7,7 @@
 | `wye init` | Writes a [config](start.md#choosing-a-setup) to start from |
 | `wye service` | Runs the gateway in the background: `install`, `status`, `restart`, `uninstall` |
 | `wye serve` | Runs it in the foreground |
-| `wye claude`, `wye codex` | Start Claude Code or Codex through the gateway |
+| `wye claude`, `wye codex` | Start Claude Code or Codex through the gateway. [Other agents](coding-agents.md) take its address in their own settings |
 | `wye report` | Sums up the [usage log](usage.md) |
 | `wye token` | Makes signing keys and [tokens](tokens.md): `keygen`, `issue` |
 | `wye doctor` | Checks a config, finds its keys, and tries to reach its providers. It doesn't try the keys |

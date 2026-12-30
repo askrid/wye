@@ -14,6 +14,8 @@ export OPENAI_BASE_URL=https://wye.example.com/v1
 export OPENAI_API_KEY=<its token>
 ```
 
+LangChain, LiteLLM, Pydantic AI and the OpenAI Agents SDK read them too. So do the Vercel AI SDK and Mastra, but those want `/v1` at the end of both addresses.
+
 Wye belongs behind your backend. It knows your services but not your users, so signing users in and limiting each of them stays the backend's job.
 
 ## Beside one app
@@ -40,9 +42,9 @@ A service can also ask for a name such as `support-reply` and leave the choice o
 
 | Endpoint | Used by |
 |---|---|
-| `/v1/messages`, `/v1/messages/count_tokens` | Anthropic's SDKs, Claude Code |
-| `/v1/responses` | OpenAI's SDKs, Codex |
-| `/v1/chat/completions` | OpenAI's SDKs and tools that copy its API |
+| `/v1/messages`, `/v1/messages/count_tokens` | Anthropic's SDKs, and agents with Claude models |
+| `/v1/responses` | OpenAI's SDKs, and agents with OpenAI's models |
+| `/v1/chat/completions` | OpenAI's SDKs, and everything that copies its older API |
 
 Everything else gets a 404, including embeddings, batches and file uploads. Send those to the provider directly.
 

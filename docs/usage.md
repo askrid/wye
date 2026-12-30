@@ -18,7 +18,7 @@ By request class
 
 ## Reading the report
 
-- `class` is what Claude Code or Codex says a request was for. `main` is your conversation, `subagent` and `workflow` are agents it started, `compaction` is the summary that shortens a long conversation, and `auxiliary` is side work such as session titles. Requests that don't say, like an SDK's, are `(unclassified)`.
+- `class` is what Claude Code or Codex says a request was for. `main` is your conversation, `subagent` and `workflow` are agents it started, `compaction` is the summary that shortens a long conversation, and `auxiliary` is side work such as session titles. Requests of [other agents](coding-agents.md#what-the-log-says) and of SDKs are `(unclassified)`.
 - `cache read` counts prompt tokens the provider still had in its cache, and `cache write` the ones it stored for the next request. `input` is the rest of the prompt.
 - `hit` is the share of the prompt that came from the cache.
 - `cost` appears once the config has [prices](#adding-prices). A `+` behind it means that something is missing, because at least one request in the row has no cost or [only part of it](#what-a-cost-leaves-out). A refused request has none, so a `+` is common.

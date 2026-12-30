@@ -51,7 +51,7 @@ A field that has nothing to say is left out. No record has a prompt, an answer o
 | `upstream` | The `id` of the upstream that answered, or of the last one tried |
 | `failovers` | The upstreams that didn't take the request before, and why |
 | `subject` | Whose token it was |
-| `session_id` | The session, as Claude Code or Codex names it |
+| `session_id` | The session, where Wye [can tell it](coding-agents.md#what-the-log-says) |
 
 ## Outcomes
 

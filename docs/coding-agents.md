@@ -1,0 +1,314 @@
+# Coding agents
+
+Any agent that speaks Anthropic's Messages API, or OpenAI's Responses or Chat Completions API, can use Wye. You give it Wye's address in place of the provider's. This page has that setting for [Aider](#aider), [Claude Code](#claude-code), [Cline](#cline), [Codex](#codex), [Continue](#continue), [Copilot CLI](#copilot-cli), [Crush](#crush), [Goose](#goose), [Grok Build](#grok-build), [Hermes Agent](#hermes-agent), [Kilo Code](#kilo-code), [Mistral Vibe](#mistral-vibe), [OpenClaw](#openclaw), [OpenCode](#opencode), [Pi](#pi) and [Qwen Code](#qwen-code).
+
+I use Claude Code through Wye myself. The others I've only run in a terminal, in [these versions](#versions), with a stand-in for the provider. If one gives you trouble, please [tell me](https://github.com/askrid/wye/issues).
+
+## Address and key
+
+The address is `http://127.0.0.1:8080` for Claude models and `http://127.0.0.1:8080/v1` for OpenAI's. Some agents want the `/v1` for both. With the wrong one, every request gets a 404 that says `unsupported endpoint`.
+
+The key stays the one your agent uses already, and Wye passes it on. If the gateway wants a [token](tokens.md), put that in its place.
+
+OpenAI's models need OpenAI in Wye's config too. `wye init --openai` writes that. To a config you already have, add this and run `wye service restart`:
+
+```toml ~/.wye/wye.toml
+[[upstreams]]
+provider = "openai"
+forward_caller_credential = true
+```
+
+The files below hold only what Wye needs. If you have the file already, add the lines to it.
+
+After your first prompt, `wye report` should show a request. If it doesn't, the agent still goes straight to the provider. Some do that without a word when you only set `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL`.
+
+## Aider
+
+```yaml ~/.aider.conf.yml
+openai-api-base: http://127.0.0.1:8080/v1
+set-env:
+  - ANTHROPIC_API_BASE=http://127.0.0.1:8080
+```
+
+## Claude Code
+
+This starts a session through Wye. Plain `claude` still goes straight to Anthropic.
+
+```bash
+wye claude
+```
+
+To send every session through Wye, in the background and in VS Code too, put this in Claude Code's settings:
+
+```json ~/.claude/settings.json
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:8080",
+    "CLAUDE_CODE_GATEWAY_HINT_HEADERS": "1",
+    "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING": "1"
+  }
+}
+```
+
+The second line lets Claude Code tell Wye which requests are subagents, compactions or side work. The third shows a long file write as it's written. Without it the file arrives only when all of it is there, which can look like a hang. `wye claude` sets the second for you but not the third, so export that one yourself.
+
+With these lines, Claude Code can't work while the gateway is stopped. Take all three out before you remove Wye. The desktop app is [set up in its own menu](https://code.claude.com/docs/en/llm-gateway-connect#desktop-app).
+
+A claude.ai login works, and [your plan's limits and billing](https://code.claude.com/docs/en/llm-gateway#subscriptions-and-gateways) stay as they are. If `ANTHROPIC_API_KEY` is set in your shell, Claude Code uses the key instead and the API bills you, as it would without Wye. Remote Control doesn't work, because Claude Code turns it off behind any gateway.
+
+## Cline
+
+For OpenAI's models:
+
+```bash
+cline auth --provider openai-native --apikey "$OPENAI_API_KEY" \
+  --modelid gpt-6.3-astra --baseurl http://127.0.0.1:8080/v1
+```
+
+For Claude the command takes no address:
+
+```bash
+cline auth --provider anthropic --apikey "$ANTHROPIC_API_KEY" \
+  --modelid claude-opus-5-6
+```
+
+Then add `"baseUrl": "http://127.0.0.1:8080/v1",` above the `apiKey` in `~/.cline/data/settings/providers.json`.
+
+## Codex
+
+Codex needs an OpenAI API key here, since a ChatGPT login can't go through a gateway. Export it as `OPENAI_API_KEY`, and this starts a session through Wye:
+
+```bash
+wye codex
+```
+
+To send every session through Wye, put this in Codex's config. The first line has to stand above every `[section]` in the file.
+
+```toml ~/.codex/config.toml
+model_provider = "wye"
+
+[model_providers.wye]
+name = "Wye"
+base_url = "http://127.0.0.1:8080/v1"
+env_key = "OPENAI_API_KEY"
+```
+
+## Continue
+
+```yaml ~/.continue/config.yaml
+name: My config
+version: 1.0.0
+schema: v1
+models:
+  - name: Claude Opus
+    provider: anthropic
+    model: claude-opus-5-6
+    apiKey: ${{ secrets.ANTHROPIC_API_KEY }}
+    apiBase: http://127.0.0.1:8080/v1
+  - name: GPT Astra
+    provider: openai
+    model: gpt-6.3-astra
+    apiKey: ${{ secrets.OPENAI_API_KEY }}
+    apiBase: http://127.0.0.1:8080/v1
+```
+
+## Copilot CLI
+
+```json ~/.copilot/providers.json
+{
+  "providers": [
+    {
+      "name": "claude",
+      "type": "anthropic",
+      "baseUrl": "http://127.0.0.1:8080",
+      "apiKey": "<your Anthropic key>"
+    },
+    {
+      "name": "openai",
+      "type": "openai",
+      "wireApi": "responses",
+      "baseUrl": "http://127.0.0.1:8080/v1",
+      "apiKey": "<your OpenAI key>"
+    }
+  ],
+  "models": [
+    { "id": "claude-opus-5-6", "provider": "claude" },
+    { "id": "gpt-6.3-astra", "provider": "openai" }
+  ]
+}
+```
+
+Start Copilot again and pick the model with `/model`. The models that come with a Copilot subscription don't go through Wye, because GitHub runs them.
+
+## Crush
+
+```json ~/.config/crush/crush.json
+{
+  "providers": {
+    "anthropic": { "base_url": "http://127.0.0.1:8080" },
+    "openai": { "base_url": "http://127.0.0.1:8080/v1" }
+  }
+}
+```
+
+## Goose
+
+```yaml ~/.config/goose/config.yaml
+ANTHROPIC_HOST: http://127.0.0.1:8080
+OPENAI_HOST: http://127.0.0.1:8080
+```
+
+## Grok Build
+
+```toml ~/.grok/config.toml
+[model.opus]
+model = "claude-opus-5-6"
+api_backend = "messages"
+base_url = "http://127.0.0.1:8080/v1"
+env_key = "ANTHROPIC_API_KEY"
+
+[model.astra]
+model = "gpt-6.3-astra"
+api_backend = "responses"
+base_url = "http://127.0.0.1:8080/v1"
+env_key = "OPENAI_API_KEY"
+```
+
+`grok -m opus` starts it with the first one. For a session's title Grok Build also asks for `grok-4.6`. Your provider refuses that request, and the session goes on without a title.
+
+## Hermes Agent
+
+```yaml ~/.hermes/config.yaml
+model:
+  provider: wye
+  default: claude-opus-5-6
+providers:
+  wye:
+    base_url: http://127.0.0.1:8080
+    api_mode: anthropic_messages
+    key_env: ANTHROPIC_API_KEY
+```
+
+For OpenAI's models, use the address with `/v1`, `codex_responses` and `OPENAI_API_KEY`.
+
+## Kilo Code
+
+```json ~/.config/kilo/kilo.jsonc
+{
+  "provider": {
+    "anthropic": { "options": { "baseURL": "http://127.0.0.1:8080/v1" } },
+    "openai": { "options": { "baseURL": "http://127.0.0.1:8080/v1" } }
+  }
+}
+```
+
+## Mistral Vibe
+
+```toml ~/.vibe/config.toml
+active_model = "opus"
+
+[[providers]]
+name = "wye"
+api_base = "http://127.0.0.1:8080"
+api_style = "anthropic"
+api_key_env_var = "ANTHROPIC_API_KEY"
+
+[[models]]
+name = "claude-opus-5-6"
+provider = "wye"
+alias = "opus"
+```
+
+The first line has to stand above every `[section]` in the file. For OpenAI's models, use the address with `/v1`, `openai-responses` and `OPENAI_API_KEY`.
+
+## OpenClaw
+
+```json ~/.openclaw/openclaw.json
+{
+  "models": {
+    "providers": {
+      "anthropic": { "baseUrl": "http://127.0.0.1:8080" },
+      "openai": { "baseUrl": "http://127.0.0.1:8080/v1" }
+    }
+  }
+}
+```
+
+## OpenCode
+
+```json ~/.config/opencode/opencode.jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "anthropic": { "settings": { "baseURL": "http://127.0.0.1:8080/v1" } },
+    "openai": { "settings": { "baseURL": "http://127.0.0.1:8080/v1" } }
+  }
+}
+```
+
+## Pi
+
+```json ~/.pi/agent/models.json
+{
+  "providers": {
+    "anthropic": { "baseUrl": "http://127.0.0.1:8080" },
+    "openai": { "baseUrl": "http://127.0.0.1:8080/v1" }
+  }
+}
+```
+
+## Qwen Code
+
+```json ~/.qwen/settings.json
+{
+  "modelProviders": {
+    "anthropic": [
+      {
+        "id": "claude-opus-5-6",
+        "envKey": "ANTHROPIC_API_KEY",
+        "baseUrl": "http://127.0.0.1:8080"
+      }
+    ],
+    "openai": [
+      {
+        "id": "gpt-6.3-astra",
+        "envKey": "OPENAI_API_KEY",
+        "baseUrl": "http://127.0.0.1:8080/v1"
+      }
+    ]
+  }
+}
+```
+
+Pick the model with `/model`.
+
+## What doesn't work
+
+Gemini CLI speaks only Google's own API, and Wye doesn't pass that on. [Warp](https://docs.warp.dev/agents/inference/custom-inference-endpoint/) and the [Grok Build app](https://docs.grok.com/build/agents-window/help/models-and-usage/api-keys) send every request through their makers' servers, which can't reach a gateway on your machine.
+
+## What the log says
+
+Every agent's requests are in the [log](usage.md) with their model, tokens and time, and the tools the model called. Claude Code and Codex also say which session and which subagent a request belongs to, and Wye 0.2 reads that only from these two. `wye report` counts the others' requests as `(unclassified)` and leaves most of them out of its list of sessions.
+
+## Versions
+
+I tried these on December 30, 2026. The links go to what each agent's documentation says about the setting.
+
+| Agent | Version |
+|---|---|
+| [Aider](https://aider.chat/docs/config/aider_conf.html) | 0.86.2 |
+| [Claude Code](https://code.claude.com/docs/en/llm-gateway-connect) | 2.1.358 |
+| [Cline](https://docs.cline.bot/cli/cli-reference) | CLI 3.0.77 |
+| [Codex](https://learn.chatgpt.com/docs/config-file/config-reference) | 0.180.0 |
+| [Continue](https://docs.continue.dev/reference) | CLI 1.5.47 |
+| [Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-llm-models) | 1.0.126 |
+| [Crush](https://crush.charm.land/providers/custom/) | 1.2.1 |
+| [Goose](https://goose-docs.ai/docs/getting-started/providers/) | 1.64.0 |
+| [Grok Build](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/11-custom-models.md) | 1.0.122 |
+| [Hermes Agent](https://hermesagent.com/docs/integrations/providers) | 1.1.2 |
+| [Kilo Code](https://kilo.ai/docs/ai-providers/openai-compatible) | CLI 7.11.3 |
+| [Mistral Vibe](https://docs.mistral.ai/vibe/code/cli/configuration-reference) | 3.2.9 |
+| [OpenClaw](https://docs.openclaw.ai/gateway/config-tools/custom-providers) | 2026.12.24 |
+| [OpenCode](https://opencode.ai/docs/providers) | 2.7.0 |
+| [Pi](https://docs.earendil.com/pi/latest/models) | 1.12.0 |
+| [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/model-providers/) | 0.35.0 |
