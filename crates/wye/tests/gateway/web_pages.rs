@@ -105,7 +105,7 @@ async fn explain_and_the_server_answer_alike_for_web_pages() {
     cases.push(("sec-fetch-site", "none".to_owned()));
     for (name, value) in cases {
         let line = format!("{name}: {value}");
-        let headers = request_headers("/v1/messages", None, &[&line]).unwrap();
+        let headers = request_headers(None, &[&line]).unwrap();
         let explained = explain(
             &h.config,
             "/v1/messages",

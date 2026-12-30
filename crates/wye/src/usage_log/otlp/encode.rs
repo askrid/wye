@@ -158,7 +158,7 @@ const EXECUTE_TOOL: &str = "execute_tool";
 /// per tool call it reports in `x-claude-code-prev-tool-durations`.
 ///
 /// The trace: the caller's, when the request has a valid W3C `traceparent`
-/// (the span is its child); else the Claude Code session's, a hash of the
+/// (the span is its child); else the session's, a hash of the
 /// session id that every replica computes alike, so a backend shows a whole
 /// session as one trace with no coordination; else a new random trace.
 /// Tool spans are siblings of the request span: they ran before it, ending
@@ -275,7 +275,7 @@ impl fmt::Display for Hex<'_> {
     }
 }
 
-/// The trace id of a Claude Code session: the first 16 bytes of
+/// The trace id of a session: the first 16 bytes of
 /// SHA-256(`wye.session` NUL session id), so every replica derives the same id.
 fn session_trace_id(session: &str) -> [u8; 16] {
     let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);

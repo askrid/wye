@@ -44,7 +44,7 @@ use crate::{
     upstream::UpstreamError,
 };
 
-pub(crate) use agent::AgentHeaders;
+pub(crate) use agent::{AgentHeaders, CLAUDE_CODE_SESSION_ID, session_id};
 pub use file::UsageFile;
 use line::Line;
 pub(crate) use observed::Observed;
@@ -105,8 +105,7 @@ pub(crate) struct RequestInfo {
     pub session_id: Option<HeaderValue>,
     /// W3C `traceparent`, the parent of the request's OTLP span.
     pub traceparent: Option<HeaderValue>,
-    /// Agent headers: Claude Code's structure and hints, or Codex's mapped
-    /// onto the same fields.
+    /// What the agent says about the request besides its session.
     pub agent: AgentHeaders,
     /// Verified gateway token, when tokens are configured.
     pub identity: Option<Arc<Identity>>,

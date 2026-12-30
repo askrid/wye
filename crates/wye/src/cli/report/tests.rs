@@ -80,7 +80,7 @@ fn summarizes_sessions_classes_and_cache_misses() {
     assert_eq!(row("Bash")[1..], ["2", "1", "0.7s"]);
     assert_eq!(row("Grep")[1..], ["1", "0", "-"]);
     // The subject on a line of its own, under the session's row.
-    assert!(flat(&out).contains(" session- 3 "), "{out}");
+    assert!(flat(&out).contains(" session-a 3 "), "{out}");
     // Session bbbb has no tokens, so it is not ranked.
     assert_eq!(
         out.lines()
@@ -91,6 +91,43 @@ fn summarizes_sessions_classes_and_cache_misses() {
     );
     assert!(out.contains("\n    alice, 1 compaction\n"), "{out}");
     assert_eq!(row("prompt-1")[1], "2");
+}
+
+/// A Codex id begins with the time and a Goose id with the date, so sessions
+/// that start close together differ only further on.
+#[test]
+fn ids_are_cut_where_they_differ() {
+    let ids = [
+        "01a2c5e5-e0a4-7cf2",
+        "01a2c5e5-f111-7400",
+        "20261230_1",
+        "20261230_12",
+        "7f2c4a10-8e1b-4d3a",
+    ];
+    let log = ids.map(|id| {
+        format!(
+            "{{\"event\":\"request\",\"outcome\":\"completed\",\
+             \"session_id\":\"{id}\",\"input_tokens\":1}}\n"
+        )
+    });
+    let out = report(log.concat().as_bytes(), Paint::OFF).unwrap();
+    let rows = out.lines().skip_while(|l| !l.starts_with("Top sessions"));
+    // The title and the two header lines come first.
+    let shown: Vec<_> = rows
+        .skip(3)
+        .filter_map(|l| l.split_whitespace().next())
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            "01a2c5e5-e",
+            "01a2c5e5-f",
+            "20261230_1",
+            "20261230_12",
+            "7f2c4a10"
+        ],
+        "{out}"
+    );
 }
 
 #[test]

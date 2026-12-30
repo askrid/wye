@@ -149,7 +149,7 @@ fn run_case(config: &Config, request: &Path, now: u64) -> Result<(), String> {
         }),
     };
     let path = expect.endpoint.as_deref().unwrap_or("/v1/messages");
-    let headers = request_headers(path, expect.session.as_deref(), &[])?;
+    let headers = request_headers(expect.session.as_deref(), &[])?;
     let result = explain(config, path, credential, &headers, &body, now, &[]);
     let got = match &result.refused {
         Some(_) => Decision::Refuse,

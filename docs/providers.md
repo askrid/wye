@@ -38,7 +38,7 @@ I have tested moves against servers of my own, not with two real accounts, so tr
 
 ## Sharing sessions between providers
 
-Without `standby`, the providers share the sessions, and `weight = 3` gives one of them three times as many. A session stays with its provider, which keeps its prompt cache in use. Wye goes by the session id that Claude Code and Codex send, or else by the name in the token. Requests with neither all go to the same provider.
+Without `standby`, the providers share the sessions, and `weight = 3` gives one of them three times as many. A session stays with its provider, which keeps its prompt cache in use. Wye goes by the session id that [the agent sends](coding-agents.md#what-the-log-says), or else by the name in the token. Requests with neither all go to the same provider.
 
 This shows which one a session gets:
 

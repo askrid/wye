@@ -38,6 +38,21 @@ A token lasts 7 days, so plan a job that issues new ones. If the config sets `ma
 
 A service can also ask for a name such as `support-reply` and leave the choice of model to the gateway's config. [Changing models](models.md) shows how.
 
+## Conversations
+
+From Wye 0.3 on, your app can say which requests belong to one conversation. Send an id of your own for it in the header `x-session-id`:
+
+```python
+client.messages.create(
+    model="claude-opus-5-6",
+    max_tokens=1000,
+    messages=messages,
+    extra_headers={"x-session-id": conversation_id},
+)
+```
+
+`wye report` then shows what each conversation cost, and with [several providers](providers.md#sharing-sessions-between-providers) a conversation stays with the one that has it in its cache. The id can have up to 128 letters, digits, `-`, `_`, `.` and `:`. It's in the log and goes on to the provider, so don't use a name or an email address.
+
 ## What goes through
 
 | Endpoint | Used by |

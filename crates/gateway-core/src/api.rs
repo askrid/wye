@@ -81,15 +81,6 @@ impl Api {
         self != Self::Messages
     }
 
-    /// The header with the client's session id: Claude Code's or Codex's.
-    pub fn session_header(self) -> Option<&'static str> {
-        match self {
-            Self::Messages => Some("x-claude-code-session-id"),
-            Self::Responses => Some("session-id"),
-            Self::ChatCompletions => None,
-        }
-    }
-
     /// The route that serves this API.
     pub fn route(self) -> RouteId {
         match self {

@@ -6,7 +6,7 @@ What I plan to build, what I know is wrong or missing, and what I've decided aga
 
 In this order:
 
-1. **Any agent.** Wye passes on [every agent's requests](coding-agents.md), but it knows which session they belong to only from Claude Code and Codex. OpenCode, Crush, Goose and others say it as well, each in a header of its own, and Wye should read those.
+1. **Any agent, any provider.** One command, `wye run`, will start any program with the gateway's address, where `wye claude` and `wye codex` know only one each. An upstream will be able to name the models it serves, so that one gateway can send requests to OpenAI, OpenRouter and a server on your own machine.
 2. **A report of wasted tokens.** `wye report` should name what cost the most and price a fix for it. Candidates are conversations picked up again after their cache had expired, tool output that every later turn reads again, tools that are sent with each request and never called, and background requests on a large model. [The numbers behind this](#where-the-tokens-go) are below.
 3. **A smaller model for small background requests.** You'd have to turn it on. Wye would decide from the headers and the size of a request, so copies of the gateway agree without talking. It would never touch the main conversation. A large background request stays as it is too, because it reads the main conversation's cache and each model has its own.
 4. **Budgets that the provider holds.** Each team gets its own workspace and key at the provider, with a spending limit there, and Wye sends the team's requests to it. Before I build this, I need to know how strictly and how quickly each provider enforces its limit.

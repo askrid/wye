@@ -51,7 +51,7 @@ A field that has nothing to say is left out. No record has a prompt, an answer o
 | `upstream` | The `id` of the upstream that answered, or of the last one tried |
 | `failovers` | The upstreams that didn't take the request before, and why |
 | `subject` | Whose token it was |
-| `session_id` | The session, where Wye [can tell it](coding-agents.md#what-the-log-says) |
+| `session_id` | The session, if the agent [sends its id](coding-agents.md#what-the-log-says) |
 
 ## Outcomes
 
@@ -91,7 +91,7 @@ OpenAI counts cached tokens as part of the input. Wye subtracts them, so the fie
 
 ## Agents and prompts
 
-Claude Code and Codex send these in headers. All but the agent ids need `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1` in Claude Code, which `wye claude` sets.
+The agent sends these in headers. Claude Code sends the agent ids always and the rest with `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1`, which `wye claude` sets. Codex sends the first two rows. From Wye 0.3 on, subagents of OpenCode and Kilo Code have a `request_class` and an `agent_id` too.
 
 | Field | Meaning |
 |---|---|

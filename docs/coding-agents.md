@@ -18,7 +18,7 @@ provider = "openai"
 forward_caller_credential = true
 ```
 
-The files below hold only what Wye needs. If you have the file already, add the lines to it.
+The files below hold only what Wye needs, and for some agents a line that puts the [session](#what-the-log-says) in the log. If you have the file already, add the lines to it.
 
 After your first prompt, `wye report` should show a request. If it doesn't, the agent still goes straight to the provider. Some do that without a word when you only set `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL`.
 
@@ -187,6 +187,7 @@ providers:
     base_url: http://127.0.0.1:8080
     api_mode: anthropic_messages
     key_env: ANTHROPIC_API_KEY
+    session_affinity_header: x-session-id
 ```
 
 For OpenAI's models, use the address with `/v1`, `codex_responses` and `OPENAI_API_KEY`.
@@ -251,7 +252,10 @@ The first line has to stand above every `[section]` in the file. For OpenAI's mo
 ```json ~/.pi/agent/models.json
 {
   "providers": {
-    "anthropic": { "baseUrl": "http://127.0.0.1:8080" },
+    "anthropic": {
+      "baseUrl": "http://127.0.0.1:8080",
+      "compat": { "sendSessionAffinityHeaders": true }
+    },
     "openai": { "baseUrl": "http://127.0.0.1:8080/v1" }
   }
 }
@@ -261,19 +265,26 @@ The first line has to stand above every `[section]` in the file. For OpenAI's mo
 
 ```json ~/.qwen/settings.json
 {
+  "outboundCorrelation": { "allowDynamicHeaderValues": true },
   "modelProviders": {
     "anthropic": [
       {
         "id": "claude-opus-5-6",
         "envKey": "ANTHROPIC_API_KEY",
-        "baseUrl": "http://127.0.0.1:8080"
+        "baseUrl": "http://127.0.0.1:8080",
+        "generationConfig": {
+          "customHeaders": { "x-session-id": "${session_id}" }
+        }
       }
     ],
     "openai": [
       {
         "id": "gpt-6.3-astra",
         "envKey": "OPENAI_API_KEY",
-        "baseUrl": "http://127.0.0.1:8080/v1"
+        "baseUrl": "http://127.0.0.1:8080/v1",
+        "generationConfig": {
+          "customHeaders": { "x-session-id": "${session_id}" }
+        }
       }
     ]
   }
@@ -288,7 +299,21 @@ Gemini CLI speaks only Google's own API, and Wye doesn't pass that on. [Warp](ht
 
 ## What the log says
 
-Every agent's requests are in the [log](usage.md) with their model, tokens and time, and the tools the model called. Claude Code and Codex also say which session and which subagent a request belongs to, and Wye 0.2 reads that only from these two. `wye report` counts the others' requests as `(unclassified)` and leaves most of them out of its list of sessions.
+Every agent's requests are in the [log](usage.md) with their model, tokens and time, and the tools the model called.
+
+Most agents send the id of their session as well, in a header. From Wye 0.3 on, the log has it. Wye 0.2 reads only the headers of Claude Code and Codex.
+
+| Agent | Session in the log |
+|---|---|
+| Claude Code, Codex, Kilo Code, OpenCode | Yes, with its subagents |
+| Crush, Goose, Grok Build, Mistral Vibe | Yes |
+| Hermes Agent, Pi, Qwen Code | Yes, with the files above |
+| OpenClaw | For a Claude model that you list in its file with `"compat": { "sendSessionAffinityHeaders": true }` |
+| Aider, Cline, Continue, Copilot CLI | No |
+
+`wye report` shows what each session cost, and with [several providers](providers.md#sharing-sessions-between-providers) a session stays with one of them. A subagent of Crush, Goose, Grok Build or Hermes Agent is a session of its own.
+
+Only Claude Code and Codex say what each request was for. `wye report` counts the others' as `(unclassified)`, except for the subagents of Kilo Code and OpenCode.
 
 ## Versions
 

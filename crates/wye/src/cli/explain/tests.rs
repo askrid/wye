@@ -15,9 +15,9 @@ fn none() -> HeaderMap {
     HeaderMap::new()
 }
 
-/// A local client's headers for `path`, with the session id `id`.
-fn session(path: &str, id: &str) -> HeaderMap {
-    request_headers(path, Some(id), &[]).unwrap()
+/// A local client's headers, with the session id `id`.
+fn session(id: &str) -> HeaderMap {
+    request_headers(Some(id), &[]).unwrap()
 }
 
 fn config(key: &ring::signature::Ed25519KeyPair, extra_auth: &str) -> Config {
@@ -60,7 +60,7 @@ fn explains_forwarding_and_each_refusal() {
         &config,
         "/v1/messages",
         CallerToken::Token(&t, &verifier(&config)),
-        &session("/v1/messages", "s-1"),
+        &session("s-1"),
         haiku,
         NOW,
         &[],
@@ -259,7 +259,7 @@ fn shows_the_upstream_a_session_goes_to() {
             &config,
             "/v1/messages",
             CallerToken::None,
-            &self::session("/v1/messages", session),
+            &self::session(session),
             b"{}",
             NOW,
             &[],
@@ -336,15 +336,7 @@ fn explains_responses_on_the_openai_route() {
         })
     };
     let run = |path: &str, body: &[u8]| {
-        explain(
-            &config,
-            path,
-            dev(),
-            &session(path, "codex-1"),
-            body,
-            NOW,
-            &[],
-        )
+        explain(&config, path, dev(), &session("codex-1"), body, NOW, &[])
     };
     let ok = run(
         "/v1/responses",
@@ -469,28 +461,30 @@ fn reads_the_body_in_the_servers_order() {
     assert_eq!(refused.map(|(status, ..)| status), Some(400));
 }
 
+/// Chat Completions has no agent of its own, so its sessions are the ones
+/// that any agent names.
 #[test]
-fn chat_completions_carries_no_session_to_route_by() {
+fn chat_completions_routes_by_the_session_an_agent_names() {
     let config = Config::from_toml_str(
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
          [[upstreams]]\nprovider = \"openai\"\nid = \"a\"\nbase_url = \"https://api.openai.com\"\nprovider_key = { env = \"A\" }\n\
          [[upstreams]]\nprovider = \"openai\"\nid = \"b\"\nbase_url = \"https://api.openai.com\"\nprovider_key = { env = \"B\" }\n",
     )
     .unwrap();
-    let report = explain(
-        &config,
-        "/v1/chat/completions",
-        CallerToken::None,
-        // Both agents' session headers: Chat Completions reads neither.
-        &request_headers("/v1/messages", Some("s-1"), &["session-id: s-1"]).unwrap(),
-        br#"{"model":"gpt-5"}"#,
-        NOW,
-        &[],
-    )
-    .report();
+    let report = |lines: &[&str]| {
+        let headers = request_headers(None, lines).unwrap();
+        let body = br#"{"model":"gpt-5"}"#;
+        let path = "/v1/chat/completions";
+        explain(&config, path, CallerToken::None, &headers, body, NOW, &[]).report()
+    };
+    let named = report(&["x-session-id: s-1"]);
+    assert!(named.contains("cache affinity by session id"), "{named}");
+    // Another agent's name for the same session gives the same answer.
+    assert_eq!(report(&["agent-session-id: s-1"]), named);
+    let unnamed = report(&[]);
     assert!(
-        report.contains("cache affinity by nothing: no session id or token"),
-        "{report}"
+        unnamed.contains("cache affinity by nothing: no session id or token"),
+        "{unnamed}"
     );
 }
 
@@ -526,7 +520,7 @@ fn a_web_pages_request_is_refused_without_auth() {
     )
     .unwrap();
     let with = |lines: &[&str]| {
-        let headers = request_headers("/v1/messages", None, lines).unwrap();
+        let headers = request_headers(None, lines).unwrap();
         explain(
             &config,
             "/v1/messages",
@@ -557,15 +551,11 @@ fn a_web_pages_request_is_refused_without_auth() {
 
 #[test]
 fn request_headers_take_curls_form_and_place_the_session() {
-    let headers = request_headers(
-        "/v1/responses?x=1",
-        Some("s-1"),
-        &["Origin: http://evil.example", "x-a:b"],
-    )
-    .unwrap();
+    let lines = ["Origin: http://evil.example", "x-a:b", "x-session-id: s-2"];
+    let headers = request_headers(Some("s-1"), &lines).unwrap();
     assert_eq!(headers["origin"], "http://evil.example");
     assert_eq!(headers["x-a"], "b");
-    assert_eq!(headers["session-id"], "s-1");
-    assert!(request_headers("/v1/messages", None, &["no colon"]).is_err());
-    assert!(request_headers("/v1/messages", None, &["bad name: x"]).is_err());
+    assert_eq!(session_id(&headers).unwrap(), "s-1");
+    assert!(request_headers(None, &["no colon"]).is_err());
+    assert!(request_headers(None, &["bad name: x"]).is_err());
 }

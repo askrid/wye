@@ -173,12 +173,14 @@ From its source, at `970111f`:
 
 - `wye codex` defines a provider of its own, because the built-in one tries WebSockets first.
 - It sends the whole conversation each time and no `previous_response_id`, so any upstream can answer.
-- `session-id`, `thread-id` and `x-openai-subagent` fill the same fields as Claude Code's headers.
+- `thread-id` and `x-openai-subagent` name its subagents.
 - It tries again after a 5xx and never after a 429.
 
 ### Other agents
 
-The [other agents](coding-agents.md) need nothing of their own. Several first ask for paths that Wye doesn't have, such as `/props` or `/api/tags`, and go on after the 404. OpenCode tries a WebSocket at `/v1/responses` first, and then sends an ordinary request.
+Most [other agents](coding-agents.md#what-the-log-says) name their session in a header of their own. `usage_log/agent.rs` lists these headers, and Wye looks for all of them on every API. The first that has a value counts. For a subagent of OpenCode or Kilo Code that's `x-parent-session-id`, the session that started it. Copilot CLI has its session only in the body, as `prompt_cache_key`, and Wye would have to hold back a request to find it.
+
+Several agents first ask for paths that Wye doesn't have, such as `/props` or `/api/tags`, and go on after the 404. OpenCode tries a WebSocket at `/v1/responses` first, and then sends an ordinary request.
 
 ## What differs between providers
 

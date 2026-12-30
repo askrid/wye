@@ -198,7 +198,12 @@ data: [DONE]\n\n";
     let (handler, mut rx) = recording_reply(|seen| seen, || sse(full(StatusCode::OK, CHAT)));
     let h = gateway(handler, "").await;
     let body = r#"{"model":"gpt-5.5","stream":true,"stream_options":{"include_usage":true},"messages":[]}"#;
-    let req = Request::post("/v1/chat/completions").header("content-type", "application/json");
+    // A subagent of OpenCode, which names sessions like no other client.
+    let req = Request::post("/v1/chat/completions")
+        .header("content-type", "application/json")
+        .header("x-session-id", "ses-1")
+        .header("x-parent-session-id", "ses-1")
+        .header("x-opencode-session-id", "ses-2");
     let res = h.send(req, body).await;
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(read_body(res).await, CHAT);
@@ -208,12 +213,16 @@ data: [DONE]\n\n";
         seen.headers["authorization"],
         format!("Bearer {OPENAI_KEY}")
     );
+    assert_eq!(seen.headers["x-opencode-session-id"], "ses-2");
     assert_eq!(
         seen.body, body,
         "forwarded unchanged: no include_usage rewrite"
     );
     let record = h.usage_record().await;
     assert_eq!(record["endpoint"], "/v1/chat/completions");
+    assert_eq!(record["session_id"], "ses-1");
+    assert_eq!(record["request_class"], "subagent");
+    assert_eq!(record["agent_id"], "ses-2");
     assert_eq!(record["usage_status"], "complete");
     assert_eq!(record["input_tokens"], 20);
     assert_eq!(record["cache_read_input_tokens"], 10);

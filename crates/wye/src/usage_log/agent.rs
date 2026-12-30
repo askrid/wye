@@ -1,10 +1,39 @@
-//! Agent headers (Claude Code's, or Codex's mapped onto the same fields),
-//! captured on the request path and validated in the writer task (see
-//! [`gateway_core::agent`]).
+//! What a request's headers say about the agent behind it: the session, the
+//! subagent, and the hints only Claude Code sends. Every agent has names of
+//! its own, mapped here onto the same fields. Captured on the request path
+//! and validated in the writer task (see [`gateway_core::agent`]).
 
 use gateway_core::agent::{self, Compaction, RequestClass};
 use http::{HeaderMap, HeaderName, HeaderValue};
 use serde::ser::{Serialize, SerializeSeq, Serializer};
+
+/// Claude Code's session, read before any other.
+pub(crate) const CLAUDE_CODE_SESSION_ID: HeaderName =
+    HeaderName::from_static("x-claude-code-session-id");
+/// The general name for a session, and the one the docs give to an app of
+/// your own. OpenCode, Kilo Code, and Crush send it.
+const SESSION_ID: HeaderName = HeaderName::from_static("x-session-id");
+/// On the requests of an OpenCode or Kilo Code subagent: the session that
+/// started it.
+const PARENT_SESSION_ID: HeaderName = HeaderName::from_static("x-parent-session-id");
+/// An OpenCode subagent's own id. Its [`SESSION_ID`] is the parent's.
+const OPENCODE_SESSION_ID: HeaderName = HeaderName::from_static("x-opencode-session-id");
+
+/// The headers that may name a session, on every API. The first that has a
+/// value counts.
+static SESSION_IDS: [HeaderName; 8] = [
+    CLAUDE_CODE_SESSION_ID,
+    PARENT_SESSION_ID,
+    SESSION_ID,
+    // Codex, and Pi on Responses.
+    HeaderName::from_static("session-id"),
+    HeaderName::from_static("x-grok-session-id"),
+    // Goose.
+    HeaderName::from_static("agent-session-id"),
+    HeaderName::from_static("x-vibe-session-id"),
+    // Pi and OpenClaw, by a setting of theirs.
+    HeaderName::from_static("x-session-affinity"),
+];
 
 const AGENT_ID: HeaderName = HeaderName::from_static("x-claude-code-agent-id");
 const PARENT_AGENT_ID: HeaderName = HeaderName::from_static("x-claude-code-parent-agent-id");
@@ -16,7 +45,8 @@ const PROMPT_ID: HeaderName = HeaderName::from_static("x-claude-code-prompt-id")
 const PREV_TOOL_DURATIONS: HeaderName =
     HeaderName::from_static("x-claude-code-prev-tool-durations");
 /// Codex: the thread (one agent's conversation), its parent for spawned
-/// threads, the subagent kind, and the client name (`codex_cli_rs`, ...).
+/// threads, the subagent kind, and the client name (`codex_exec`,
+/// `Codex Desktop`, ...).
 const CODEX_THREAD_ID: HeaderName = HeaderName::from_static("thread-id");
 const CODEX_PARENT_THREAD_ID: HeaderName = HeaderName::from_static("x-codex-parent-thread-id");
 const CODEX_SUBAGENT: HeaderName = HeaderName::from_static("x-openai-subagent");
@@ -39,37 +69,50 @@ pub(crate) struct AgentHeaders {
     pub(super) prev_tool_durations: Option<HeaderValue>,
 }
 
-impl AgentHeaders {
-    pub(crate) fn from_claude_code_headers(headers: &HeaderMap) -> Self {
-        let bytes = |name| headers.get(name).map(HeaderValue::as_bytes);
-        Self {
-            request_class: RequestClass::parse(bytes(REQUEST_CLASS)),
-            compaction: Compaction::parse(bytes(COMPACTION)),
-            after_compaction: Compaction::parse(bytes(CONTEXT_COMPACTED)),
-            agent_id: headers.get(AGENT_ID).cloned(),
-            parent_agent_id: headers.get(PARENT_AGENT_ID).cloned(),
-            agent_type: headers.get(AGENT_TYPE).cloned(),
-            prompt_id: headers.get(PROMPT_ID).cloned(),
-            prev_tool_durations: headers.get(PREV_TOOL_DURATIONS).cloned(),
-        }
-    }
+/// The session a request belongs to, from the first of [`SESSION_IDS`].
+pub(crate) fn session_id(headers: &HeaderMap) -> Option<&HeaderValue> {
+    SESSION_IDS.iter().find_map(|name| value(headers, name))
+}
 
-    /// Codex's headers: a thread is an agent, `x-openai-subagent` names the
-    /// subagent kind and gives the request class.
-    pub(crate) fn from_codex_headers(headers: &HeaderMap) -> Self {
-        let subagent = headers.get(CODEX_SUBAGENT);
-        let is_codex = headers
-            .get(ORIGINATOR)
-            .is_some_and(|v| v.as_bytes().starts_with(b"codex"));
+/// A header's value, unless it is empty: Grok Build sends its session header
+/// without one when it asks for a session's title.
+fn value<'h>(headers: &'h HeaderMap, name: &HeaderName) -> Option<&'h HeaderValue> {
+    headers.get(name).filter(|value| !value.is_empty())
+}
+
+impl AgentHeaders {
+    /// Reads the names of every agent, on every API. No agent sends another's,
+    /// so at most one of the alternatives for a field has a value.
+    pub(crate) fn from_headers(headers: &HeaderMap) -> Self {
+        let get = |name: HeaderName| value(headers, &name);
+        let bytes = HeaderValue::as_bytes;
+        let codex_subagent = get(CODEX_SUBAGENT);
+        let is_codex = || {
+            get(ORIGINATOR)
+                .and_then(|name| bytes(name).get(..5))
+                .is_some_and(|name| name.eq_ignore_ascii_case(b"codex"))
+        };
+        let parent_session = get(PARENT_SESSION_ID);
         Self {
-            request_class: RequestClass::from_codex_subagent(
-                subagent.map(HeaderValue::as_bytes),
-                is_codex,
-            ),
-            agent_id: headers.get(CODEX_THREAD_ID).cloned(),
-            parent_agent_id: headers.get(CODEX_PARENT_THREAD_ID).cloned(),
-            agent_type: subagent.cloned(),
-            ..Self::default()
+            request_class: RequestClass::parse(get(REQUEST_CLASS).map(bytes))
+                .or_else(|| {
+                    RequestClass::from_codex_subagent(codex_subagent.map(bytes), is_codex())
+                })
+                .or(parent_session.map(|_| RequestClass::Subagent)),
+            compaction: Compaction::parse(get(COMPACTION).map(bytes)),
+            after_compaction: Compaction::parse(get(CONTEXT_COMPACTED).map(bytes)),
+            agent_id: get(AGENT_ID)
+                .or_else(|| get(CODEX_THREAD_ID))
+                .or_else(|| {
+                    parent_session.and_then(|_| get(OPENCODE_SESSION_ID).or(get(SESSION_ID)))
+                })
+                .cloned(),
+            parent_agent_id: get(PARENT_AGENT_ID)
+                .or_else(|| get(CODEX_PARENT_THREAD_ID))
+                .cloned(),
+            agent_type: get(AGENT_TYPE).or(codex_subagent).cloned(),
+            prompt_id: get(PROMPT_ID).cloned(),
+            prev_tool_durations: get(PREV_TOOL_DURATIONS).cloned(),
         }
     }
 }
@@ -98,5 +141,98 @@ impl Serialize for ToolDurations<'_> {
             seq.serialize_element(&Entry { name: &name, ms })?;
         }
         seq.end()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The headers agents sent on December 30, 2026, with shorter ids: the
+    /// agent, its headers, and the session, class, and agent id read from
+    /// them.
+    #[rustfmt::skip]
+    const RECORDED: &[(&str, &str, &str, &str, &str)] = &[
+        ("Claude Code 2.1.358", "x-claude-code-session-id=s x-claude-code-request-class=main",
+            "s", "main", ""),
+        ("Claude Code, subagent", "x-claude-code-session-id=s x-claude-code-agent-id=a \
+            x-claude-code-agent-type=general-purpose x-claude-code-request-class=subagent",
+            "s", "subagent", "a"),
+        ("Codex 0.180.0", "originator=codex_exec session-id=s thread-id=s x-client-request-id=s",
+            "s", "main", "s"),
+        ("Codex, subagent", "originator=codex_exec session-id=s thread-id=t \
+            x-client-request-id=t x-codex-parent-thread-id=s x-openai-subagent=collab_spawn",
+            "s", "subagent", "t"),
+        ("OpenCode 2.7.0", "x-opencode-session=s x-opencode-session-id=s x-session-affinity=s \
+            x-session-id=s x-opencode-client=cli x-opencode-project=p",
+            "s", "", ""),
+        ("OpenCode, subagent", "x-opencode-parent-session-id=s x-opencode-session=s \
+            x-opencode-session-id=a x-parent-session-id=s x-session-affinity=s x-session-id=s \
+            x-opencode-client=cli x-opencode-project=p",
+            "s", "subagent", "a"),
+        ("Kilo Code 7.11.3", "x-session-affinity=s x-session-id=s",
+            "s", "", ""),
+        ("Kilo Code, Responses", "originator=opencode session-id=s x-session-affinity=s \
+            x-session-id=s",
+            "s", "", ""),
+        ("Kilo Code, subagent", "x-parent-session-id=s x-session-affinity=a x-session-id=a",
+            "s", "subagent", "a"),
+        ("Crush 1.2.1", "x-session-affinity=s x-session-id=s",
+            "s", "", ""),
+        ("Goose 1.64.0", "agent-session-id=20261230_1",
+            "20261230_1", "", ""),
+        ("Grok Build 1.0.122", "x-grok-session-id=s x-grok-agent-id=kind",
+            "s", "", ""),
+        ("Grok Build, title", "x-grok-session-id= x-grok-agent-id=",
+            "", "", ""),
+        ("Mistral Vibe 3.2.9", "x-affinity=s x-vibe-session-id=s",
+            "s", "", ""),
+        ("Pi 1.12.0, Responses", "session-id=s x-client-request-id=s",
+            "s", "", ""),
+        ("Pi, by a setting", "session_id=s x-client-request-id=s x-session-affinity=s",
+            "s", "", ""),
+        ("OpenClaw 2026.12.24, by a setting", "x-session-affinity=s",
+            "s", "", ""),
+        ("Hermes Agent 1.1.2 and Qwen Code 0.35.0, by a setting", "x-session-id=s",
+            "s", "", ""),
+        ("Copilot CLI 1.0.126", "x-interaction-type=conversation-user",
+            "", "", ""),
+    ];
+
+    #[test]
+    fn reads_what_agents_really_send() {
+        for (agent, headers, session, class, agent_id) in RECORDED {
+            let headers: HeaderMap = headers
+                .split_whitespace()
+                .map(|header| {
+                    let (name, value) = header.split_once('=').unwrap();
+                    (name.parse::<HeaderName>().unwrap(), value.parse().unwrap())
+                })
+                .collect();
+            let text = |value: Option<&HeaderValue>| {
+                value.map_or(String::new(), |v| v.to_str().unwrap().to_owned())
+            };
+            let read = AgentHeaders::from_headers(&headers);
+            let read = [
+                text(session_id(&headers)),
+                read.request_class.map_or("", RequestClass::as_str).into(),
+                text(read.agent_id.as_ref()),
+            ];
+            assert_eq!(read, [*session, class, agent_id], "{agent}");
+        }
+    }
+
+    #[test]
+    fn the_main_thread_is_known_for_every_codex_client() {
+        for (originator, class) in [
+            ("codex-tui", Some(RequestClass::Main)),
+            ("Codex Desktop", Some(RequestClass::Main)),
+            ("code", None),
+            ("opencode", None),
+        ] {
+            let headers = HeaderMap::from_iter([(ORIGINATOR, originator.parse().unwrap())]);
+            let read = AgentHeaders::from_headers(&headers).request_class;
+            assert_eq!(read, class, "{originator}");
+        }
     }
 }

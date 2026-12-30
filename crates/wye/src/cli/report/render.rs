@@ -179,7 +179,7 @@ pub(super) fn render(s: &Summary, paint: Paint) -> String {
         .collect();
     sessions.sort_by_key(|&(n, g)| (Reverse(g.group.tokens.total()), n));
     for (id, session) in sessions.iter().take(TOP) {
-        columns.row(&mut out, short(id), &session.group);
+        columns.row(&mut out, short(id, s.sessions.keys()), &session.group);
         // The subject and compactions on a line of their own: a subject
         // runs longer than the first column.
         let mut details: Vec<String> = session.subject.iter().cloned().collect();
@@ -197,7 +197,7 @@ pub(super) fn render(s: &Summary, paint: Paint) -> String {
         let mut prompts: Vec<_> = s.prompts.iter().collect();
         prompts.sort_by_key(|&(n, g)| (Reverse(g.tokens.total()), n));
         for (id, group) in prompts.iter().take(TOP) {
-            columns.row(&mut out, short(id), group);
+            columns.row(&mut out, short(id, s.prompts.keys()), group);
         }
     }
     out
@@ -349,7 +349,17 @@ fn cut(text: &str, width: usize) -> String {
     }
 }
 
-/// The first 8 characters of an id: enough to tell rows apart.
-fn short(id: &str) -> &str {
-    id.get(..8).unwrap_or(id)
+/// The first characters of `id`: as many as tell it from all the other
+/// `ids`, and 8 at least. Agents differ in where that is: Goose counts the
+/// sessions of a day at the end, `20261230_1`.
+fn short<'i>(id: &'i str, ids: impl Iterator<Item = &'i String>) -> &'i str {
+    let shared = |other: &String| {
+        id.bytes()
+            .zip(other.bytes())
+            .take_while(|(a, b)| a == b)
+            .count()
+    };
+    let most = ids.filter(|other| *other != id).map(shared).max();
+    let length = most.map_or(8, |shared| (shared + 1).max(8));
+    id.get(..length).unwrap_or(id)
 }

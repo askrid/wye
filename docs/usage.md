@@ -18,7 +18,7 @@ By request class
 
 ## Reading the report
 
-- `class` is what Claude Code or Codex says a request was for. `main` is your conversation, `subagent` and `workflow` are agents it started, `compaction` is the summary that shortens a long conversation, and `auxiliary` is side work such as session titles. Requests of [other agents](coding-agents.md#what-the-log-says) and of SDKs are `(unclassified)`.
+- `class` is what the agent says a request was for. `main` is your conversation, `subagent` and `workflow` are agents it started, `compaction` is the summary that shortens a long conversation, and `auxiliary` is side work such as session titles. Claude Code and Codex say it for every request. Those of [other agents](coding-agents.md#what-the-log-says) and of SDKs are mostly `(unclassified)`.
 - `cache read` counts prompt tokens the provider still had in its cache, and `cache write` the ones it stored for the next request. `input` is the rest of the prompt.
 - `hit` is the share of the prompt that came from the cache.
 - `cost` appears once the config has [prices](#adding-prices). A `+` behind it means that something is missing, because at least one request in the row has no cost or [only part of it](#what-a-cost-leaves-out). A refused request has none, so a `+` is common.
@@ -28,11 +28,11 @@ Most parts below the table appear only when there is something in them.
 
 "Failovers" counts how often a provider [didn't take a request](providers.md), and "Upgrade issues" the requests that [the model you plan to move to](models.md) would reject.
 
-"Tools", "Top sessions" and "Top prompts" each list ten. A session's id is Claude Code's own, cut to eight characters, and a prompt's row includes the subagents it started.
+"Tools", "Top sessions" and "Top prompts" each list ten. The ids are the agent's own, cut short. A prompt's row includes the subagents it started, and only Claude Code sends prompt ids.
 
 ## Cache misses
 
-Claude Code sends the whole conversation with every request, and the provider reads most of it from its cache. When the cache is gone, all of it is processed and stored again. With Opus 5.6 on a Claude plan that costs 40 times as much as reading it, and it [counts toward your limits](https://code.claude.com/docs/en/costs#why-usage-climbs-in-a-long-session).
+An agent sends the whole conversation with every request, and the provider reads most of it from its cache. When the cache is gone, all of it is processed and stored again. With Opus 5.6 on a Claude plan that costs 40 times as much as reading it, and it [counts toward your limits](https://code.claude.com/docs/en/costs#why-usage-climbs-in-a-long-session).
 
 The report counts a miss when a request writes to the cache and reads nothing from it. The first request of a session or a subagent does that, and so do a compaction and the request after it. The report calls these expected and all others unexplained. This lists the ten unexplained misses that wrote the most tokens, with the session and the time in UTC:
 
@@ -41,7 +41,7 @@ jq -sr 'map(select(.cache_creation_input_tokens > 0))
   | group_by([.session_id, .agent_id])[]
   | sort_by(.unix_ms)[1:][]  # without the first request of each
   | select(.cache_miss == "unexplained")
-  | [.cache_creation_input_tokens, .session_id[:8],
+  | [.cache_creation_input_tokens, .session_id,
      (.unix_ms / 1000 | todate)]
   | @tsv' ~/.wye/usage.jsonl | sort -rn | head
 ```

@@ -35,7 +35,7 @@ use crate::{
     failover::Bounds,
     gauge::Gauge,
     upstream::{PoolClock, Upstream, UpstreamBody, watch_for_sleep},
-    usage_log::{AgentHeaders, Observed, OtlpTarget, RequestInfo, Sinks, UsageLog},
+    usage_log::{AgentHeaders, Observed, OtlpTarget, RequestInfo, Sinks, UsageLog, session_id},
 };
 
 mod admit;
@@ -291,16 +291,9 @@ impl Gateway {
         let api = endpoint.api;
         let mut info = RequestInfo {
             endpoint,
-            session_id: api
-                .session_header()
-                .and_then(|name| req.headers().get(name))
-                .cloned(),
+            session_id: session_id(req.headers()).cloned(),
             traceparent: req.headers().get(TRACEPARENT).cloned(),
-            agent: match api {
-                Api::Messages => AgentHeaders::from_claude_code_headers(req.headers()),
-                Api::Responses => AgentHeaders::from_codex_headers(req.headers()),
-                Api::ChatCompletions => AgentHeaders::default(),
-            },
+            agent: AgentHeaders::from_headers(req.headers()),
             identity: None,
             prompt: None,
             requested_model: None,

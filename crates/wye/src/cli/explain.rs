@@ -28,6 +28,7 @@ use super::{
     paint::{FORWARD, REFUSE},
     text::{model_list, plural, size},
 };
+use crate::usage_log::{CLAUDE_CODE_SESSION_ID, session_id};
 
 /// The gateway token a request carries.
 pub enum CallerToken<'a> {
@@ -50,8 +51,8 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
     )?;
     let token = files::caller_token(parsed.value("token-file"), env)?;
     let endpoint = parsed.value("endpoint").unwrap_or("/v1/messages");
-    let headers = request_headers(endpoint, parsed.value("session"), &parsed.values("header"))
-        .map_err(Error::Usage)?;
+    let headers =
+        request_headers(parsed.value("session"), &parsed.values("header")).map_err(Error::Usage)?;
     let body = match parsed.positional.first() {
         Some(&"-") => {
             let mut body = Vec::new();
@@ -87,14 +88,9 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
     ))
 }
 
-/// The headers of a request to `path`: each `Name: value` line, as curl's
-/// `-H` takes it, and the client's `session` id in the endpoint's session
-/// header, where its client sends it.
-pub fn request_headers(
-    path: &str,
-    session: Option<&str>,
-    lines: &[&str],
-) -> Result<HeaderMap, String> {
+/// The headers of a request: each `Name: value` line, as curl's `-H` takes
+/// it, and the client's `session` id, which counts before one in the lines.
+pub fn request_headers(session: Option<&str>, lines: &[&str]) -> Result<HeaderMap, String> {
     let mut headers = HeaderMap::new();
     for line in lines {
         let (name, value) = line
@@ -106,12 +102,10 @@ pub fn request_headers(
             .map_err(|_| format!("--header {line:?}: not a header value"))?;
         headers.append(name, value);
     }
-    let name = api::endpoint(path.split_once('?').map_or(path, |(path, _)| path))
-        .and_then(|endpoint| endpoint.api.session_header());
-    if let (Some(name), Some(session)) = (name, session) {
+    if let Some(session) = session {
         let value = HeaderValue::from_str(session)
             .map_err(|_| format!("--session {session:?}: not a header value"))?;
-        headers.insert(name, value);
+        headers.insert(CLAUDE_CODE_SESSION_ID, value);
     }
     Ok(headers)
 }
@@ -526,12 +520,7 @@ pub fn explain(
         let path = path.split_once('?').map_or(path, |(path, _)| path);
         let (endpoint, route) = out.endpoint(config, path)?;
         let api = endpoint.api;
-        // Chat Completions carries no session header: the server never sees
-        // one.
-        let session = api
-            .session_header()
-            .and_then(|name| headers.get(name))
-            .map(HeaderValue::as_bytes);
+        let session = session_id(headers).map(HeaderValue::as_bytes);
         let headers = with_host(headers, config.server.listen);
         let identity = out.token(config, caller, &headers, now)?;
         out.body_size(config, body)?;
