@@ -7,7 +7,8 @@ A gateway that other machines can reach lets in only callers with a token. The t
 `wye init --shared` makes the signing key and puts its public half in the config. Tokens are signed on your own machine:
 
 ```bash
-wye token issue alice --ttl 7d --models 'claude-sonnet-*,claude-haiku-*' -c wye.toml
+wye token issue alice -c wye.toml --ttl 7d \
+  --models 'claude-sonnet-*,claude-haiku-*'
 ```
 
 Everything after the name is optional. Without `--ttl` the token lasts as long as the config allows, which is 7 days unless you change it.

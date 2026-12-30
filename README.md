@@ -60,7 +60,7 @@ It doesn't translate between APIs, keep budgets or rate limits, answer from a ca
 I ran four other gateways on the same kind of AWS machine, with the same two cores and the same stand-in for the provider, and divided their numbers by Wye's:
 
 | Gateway | Added time, median | CPU per request | CPU per streamed event | Memory after load |
-|---|---|---|---|---|
+|---|--:|--:|--:|--:|
 | [agentgateway](https://github.com/agentgateway/agentgateway) 1.7 (Rust) | 2.8× | 1.9× | 1.2× | 2.1× |
 | [Bifrost](https://github.com/maximhq/bifrost) 2.3 (Go) | 9.7× | 8.1× | 4.0× | 28× |
 | [LiteLLM](https://github.com/BerriAI/litellm) 1.105 (Python) | 330× | 220× | 9.8× | 19× |

@@ -27,10 +27,12 @@ There are no tokens here, so the log can't say which service sent a request, and
 With `wye init --shared`, each service gets a token of its own and sends it as its API key:
 
 ```bash
-wye token issue support-bot -c wye.toml --ttl 30d --out support-bot.token
+wye token issue support-bot -c wye.toml --out bot.token
 ```
 
-The log then says which service sent a request, and `--models` and `--max-output-tokens` limit what it may ask for. 30 days is the longest a token can last, and only if the config sets `max_gateway_token_ttl = "30d"`, so plan a job that issues new ones. Running the gateway is the same as [for a team](teams.md#starting-the-gateway).
+The log then says which service sent a request, and `--models` and `--max-output-tokens` limit what it may ask for. Running the gateway is the same as [for a team](teams.md#starting-the-gateway).
+
+A token lasts 7 days, so plan a job that issues new ones. If the config sets `max_gateway_token_ttl = "30d"`, `--ttl 30d` makes a token that lasts 30 days, which is the longest.
 
 A service can also ask for a name such as `support-reply` and leave the choice of model to the gateway's config. [Changing models](models.md) shows how.
 

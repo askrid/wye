@@ -143,7 +143,8 @@ curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
 A token can allow less than the config does, but never more. Bob's leaves out Opus:
 
 ```bash
-wye token issue bob -c wye.toml --models 'claude-sonnet-*,claude-haiku-*'
+wye token issue bob -c wye.toml \
+  --models 'claude-sonnet-*,claude-haiku-*'
 ```
 
 People who sign in with company accounts get their models from `grants`, for example by group ([the rules](tokens.md#tokens-from-somebody-else)).
@@ -155,13 +156,15 @@ There is no budget per person. Wye keeps no running totals, since its replicas w
 The container prints a line per request, with the name from the token if Wye accepted it. This is Alice's report:
 
 ```bash
-docker logs wye 2>/dev/null | jq -c 'select(.subject == "alice")' | wye report -
+docker logs wye 2>/dev/null |
+  jq -c 'select(.subject == "alice")' | wye report -
 ```
 
 This adds up what each person cost, if the config has [prices](usage.md#adding-prices):
 
 ```bash
-docker logs wye 2>/dev/null | jq -s 'group_by(.subject)[] | {who: .[0].subject, usd: (map(.cost_usd // 0 | tonumber) | add)}'
+docker logs wye 2>/dev/null | jq -s 'group_by(.subject)[]
+  | {who: .[0].subject, usd: (map(.cost_usd // 0 | tonumber) | add)}'
 ```
 
 A container's output is a poor place to keep these lines. Send them to [OpenTelemetry](opentelemetry.md), or write them to a mounted folder. For that, end the `docker run` command with `serve --usage-log /logs/usage.jsonl`, and let the container's user, 65532, write to the folder.

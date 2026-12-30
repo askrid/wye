@@ -24,7 +24,7 @@ A key can come from a mounted file instead of a variable, as in `provider_key = 
 
 Something in front of Wye has to hold the certificate. [Caddy](https://caddyserver.com/docs/quick-starts/reverse-proxy) gets one by itself:
 
-```
+```caddyfile Caddyfile
 wye.example.com {
     reverse_proxy 127.0.0.1:8080 {
         header_up -X-Forwarded-*

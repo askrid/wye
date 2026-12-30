@@ -5,7 +5,9 @@ An error from the provider reaches you as the provider wrote it. When Wye itself
 `wye report` counts the errors at its top. This lists the latest requests that didn't end well, with their times in UTC:
 
 ```bash
-jq -r 'select(.outcome != "completed") | [(.unix_ms / 1000 | todate), .status, .outcome, .upstream_error] | @tsv' ~/.wye/usage.jsonl | tail
+jq -r 'select(.outcome != "completed")
+  | [(.unix_ms / 1000 | todate), .status, .outcome, .upstream_error]
+  | @tsv' ~/.wye/usage.jsonl | tail
 ```
 
 `refused` means Wye turned the request down, and `upstream_error` that it got no answer from the provider. A provider's own error counts as `completed`, with its `status`.

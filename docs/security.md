@@ -45,13 +45,17 @@ If your organization uses Claude Code's HIPAA configuration, know that Anthropic
 GitHub Actions builds every release from its tag. For each archive and for the container image, it signs a statement that says which build made it. With the [GitHub CLI](https://cli.github.com) you can check the archive you downloaded:
 
 ```bash
-gh attestation verify wye-aarch64-apple-darwin.tar.xz --repo askrid/wye --signer-workflow askrid/wye/.github/workflows/release.yml --source-ref refs/tags/v0.2.0
+gh attestation verify wye-aarch64-apple-darwin.tar.xz \
+  --repo askrid/wye --source-ref refs/tags/v0.2.0 \
+  --signer-workflow askrid/wye/.github/workflows/release.yml
 ```
 
 And the container image:
 
 ```bash
-gh attestation verify oci://ghcr.io/askrid/wye:0.2.0 --repo askrid/wye --signer-workflow askrid/wye/.github/workflows/image.yml --source-ref refs/tags/v0.2.0
+gh attestation verify oci://ghcr.io/askrid/wye:0.2.0 \
+  --repo askrid/wye --source-ref refs/tags/v0.2.0 \
+  --signer-workflow askrid/wye/.github/workflows/image.yml
 ```
 
 The installer compares the archive with a checksum it carries, but only where the `sha256sum` command exists, which older versions of macOS lack. The installer itself isn't signed.

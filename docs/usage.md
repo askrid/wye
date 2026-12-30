@@ -41,7 +41,8 @@ jq -sr 'map(select(.cache_creation_input_tokens > 0))
   | group_by([.session_id, .agent_id])[]
   | sort_by(.unix_ms)[1:][]  # without the first request of each
   | select(.cache_miss == "unexplained")
-  | [.cache_creation_input_tokens, .session_id[:8], (.unix_ms / 1000 | todate)]
+  | [.cache_creation_input_tokens, .session_id[:8],
+     (.unix_ms / 1000 | todate)]
   | @tsv' ~/.wye/usage.jsonl | sort -rn | head
 ```
 
@@ -104,7 +105,8 @@ On a Claude plan, the cost is what the API would have charged for the same token
 This lists the models that still have no price:
 
 ```bash
-jq -r 'select(.cost_status == "unknown" and .usage_status != "unknown" and .model) | .model' ~/.wye/usage.jsonl | sort | uniq -c
+jq -r 'select(.cost_status == "unknown" and .usage_status != "unknown"
+  and .model) | .model' ~/.wye/usage.jsonl | sort | uniq -c
 ```
 
 ## What a cost leaves out
