@@ -51,6 +51,19 @@ async fn an_attempt_that_sent_everything_says_so() {
     assert!(!handback.await.unwrap().sent_whole(), "half of it");
 }
 
+/// Once the request is answered, the rest of its upload isn't kept.
+#[tokio::test]
+async fn an_answered_body_is_no_longer_kept() {
+    let held = Gauge::default();
+    let (mut body, handback) = FailoverBody::kept(Client::of(&["ab", "cd", "ef"]), &held, ROOMY);
+    body.frame().await.unwrap().unwrap();
+    assert!(held.current() > 0);
+    drop(handback);
+    body.frame().await.unwrap().unwrap();
+    assert_eq!(held.current(), 0);
+    assert_eq!(collect(body).await, "ef");
+}
+
 #[tokio::test]
 async fn a_partly_sent_body_resumes_where_it_stopped() {
     let held = Gauge::default();

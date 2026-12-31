@@ -184,6 +184,11 @@ where
         let Some(rest) = this.rest.as_mut() else {
             return Poll::Ready(None);
         };
+        // The response is there, before the end of the upload: nothing will be
+        // sent again.
+        if this.keep.as_ref().is_some_and(|keep| keep.back.is_closed()) {
+            this.keep = None;
+        }
         let polled = Pin::new(&mut *rest).poll_frame(cx);
         match &polled {
             Poll::Ready(Some(Ok(frame))) => {

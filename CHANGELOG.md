@@ -34,6 +34,7 @@
 - A trace shows a tool call once, also if its request is tried again.
 - Metrics of several gateways no longer mix. Each sends a `service.instance.id` of its own.
 - If a collector doesn't take the records, the gateway's messages say why. Until now they were only counted.
+- With a second provider, Wye no longer keeps the rest of an upload that has its answer already. It counted against the 256 MiB for all requests.
 - An identity provider's token is accepted when its header has an escaped character, such as the `\/` that PHP writes for a slash. It got a 401.
 - The cache miss of a summary that Claude Code writes in the background is `compaction` in the record and the metrics too. It was `unexplained`.
 - An HTTP/1.1 answer that ends in trailers is recorded as `completed`. It was `cancelled`, though the client had got all of it.
