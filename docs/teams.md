@@ -2,7 +2,7 @@
 
 One gateway can serve a whole team. It holds the provider's API key, each developer gets a token instead, and the log says whose request was whose. If your team only uses Claude Code on Anthropic's API, [the Claude Console](compare.md#when-to-use-something-else) may be all you need.
 
-I use Wye alone and on a subscription. The setup on this page has only run against a stand-in for Anthropic so far, so if you try it, please [tell me how it goes](https://github.com/askrid/wye/issues).
+I'm a team of one, and on a subscription, so the setup on this page has only run against a stand-in for Anthropic so far. If you try it, please [tell me how it goes](https://github.com/askrid/wye/issues).
 
 ## Starting the gateway
 

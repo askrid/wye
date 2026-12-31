@@ -44,7 +44,7 @@ I tested this with Caddy 2.11, and streamed answers come through piece by piece.
 - Exempt `/v1/messages` from a web application firewall. It can take the code in a prompt for an attack and answer 403.
 - With Wye 0.2, have it remove what it adds about the caller, or that [goes on to the provider](security.md#what-the-provider-gets). In Caddy that's `header_up -X-Forwarded-*`.
 
-A load balancer also answers with a 502 of its own [when it reuses a connection](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-troubleshooting.html#http-502-issues) at the moment Wye closes it. Wye closes an idle connection after 620 seconds, and Wye 0.2 after 30, so let your load balancer do it sooner. Claude Code and the SDKs send such a request again by themselves.
+A load balancer also answers with a 502 of its own [when it reuses a connection](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-troubleshooting.html#http-502-issues) at the moment Wye closes it. Wye closes an idle connection after 620 seconds, and Wye 0.2 after 30, so let your load balancer close it sooner. Claude Code and the SDKs send such a request again by themselves.
 
 ## Without a container
 

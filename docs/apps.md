@@ -38,7 +38,7 @@ provider_key = { env = "ANTHROPIC_API_KEY" }
 
 The app can then send any text as its key, since the SDKs insist on one.
 
-There are no tokens here, so the log can't say which service sent a request, and every service may use every model. Except for `localhost`, a request to any host name is refused, which keeps web pages out.
+There are no tokens here, so the log can't say which service sent a request, and every service may use every model. The app has to call the gateway as `localhost` or by a loopback address such as `127.0.0.1`. A request by any other name gets a 403, which keeps web pages out.
 
 ## One gateway for several services
 

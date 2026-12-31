@@ -37,7 +37,7 @@ Codex, Kilo Code and OpenCode can run your sessions in a server in the backgroun
 
 `wye run` looks for the gateway on this machine, at the address in its config, and offers to start it if it isn't running. `WYE_URL` names one on another machine, which has to be `https`, and `WYE_TOKEN` holds the token for it. If the gateway doesn't accept the token, `wye run` says so and doesn't start the program. Without a token, the program sends its own login or API key.
 
-If you pass Claude Code `--settings` of your own, it reads only yours. Put `ANTHROPIC_BASE_URL` under `env` in it, or a session you start with `--bg` goes past the gateway.
+If you pass Claude Code `--settings` of your own, it reads only yours. Put `ANTHROPIC_BASE_URL` under `env` there, or a session you start with `--bg` goes past the gateway.
 
 A session started with `--bg` doesn't get the gateway token either. If your gateway wants a token, put it [in Claude Code's settings](teams.md#what-each-developer-does).
 
@@ -53,7 +53,7 @@ On Linux, the gateway stops when you log out, unless you run `loginctl enable-li
 
 ## `wye explain`
 
-It takes a request from a file and goes through the gateway's steps with it, without sending anything:
+`wye explain` takes a request from a file and goes through the gateway's steps with it, without sending anything:
 
 ```console
 $ wye explain request.json
@@ -74,7 +74,7 @@ For a request that Wye would refuse, the last line has the status and the reason
 
 ## `wye check`
 
-It reads a config, finds the keys, and asks each provider whether it answers. It sends no key along, so no model runs and nothing is billed, and it can't tell whether a key is right.
+`wye check` reads a config, finds the keys, and asks each provider whether it answers. It sends no key along, so no model runs and nothing is billed, and it can't tell whether a key is right.
 
 If there are policy tests next to the config, `wye check` runs them too. `--offline` leaves out the keys and the providers, and `--against` compares the config with an older one. A pull request that changes the config [can use both](teams.md#changing-the-config).
 

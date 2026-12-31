@@ -22,7 +22,7 @@ By request class
 - `class` is what the agent says a request was for. `main` is your conversation, `subagent` and `workflow` are agents it started, `compaction` is the summary that shortens a long conversation, and `auxiliary` is side work such as session titles. Claude Code and Codex say it for every request. Those of [other agents](coding-agents.md#what-the-log-says) and of SDKs are mostly `(unclassified)`. If no request has a class, the table is only the total.
 - `cache read` counts prompt tokens the provider still had in its cache, and `cache write` the ones it stored for the next request. `input` is the rest of the prompt.
 - `hit` is the share of the prompt that came from the cache.
-- `cost` is what the API charges for these tokens, by [the list of prices](#prices) named at the top. If some requests have no cost, such as those to a model that isn't on the list, the report counts them there. A `+` means that the row has such a request, or one with [only part of its cost](#what-a-cost-leaves-out).
+- `cost` is what the API charges for these tokens, by [the list of prices](#prices) named at the top. If some requests have no cost, such as those to a model that isn't on the list, that line says how many. A `+` means that the row has such a request, or one with [only part of its cost](#what-a-cost-leaves-out).
 - `time model` adds up how long the requests took, and `time tools` how long Claude Code says its tools ran. Agents work in parallel, so either can be longer than you waited.
 
 Most parts below the table appear only when there is something in them.
@@ -87,7 +87,7 @@ cache_write = "4.25"
 cache_write_long = "6.80"
 ```
 
-These are dollars per million tokens. `cache_write` is the price of writing to the cache for the usual time, which is five minutes at Anthropic and 30 at OpenAI. `cache_write_long` is for the longer one, an hour and 12 hours. The name of a model covers its dated versions too, such as `claude-haiku-4-5-20251001`. [The configuration](config.md) also has prices for some providers only, and others for long prompts.
+These are dollars per million tokens. `cache_write` is the price of writing to the cache for the usual time, which is five minutes at Anthropic and 30 at OpenAI. `cache_write_long` is the price for the longer time, an hour at Anthropic and 12 hours at OpenAI. The name of a model covers its dated versions too, such as `claude-haiku-4-5-20251001`. [The configuration](config.md) also has prices for some providers only, and others for long prompts.
 
 A request gets its cost when it ends. New prices count from then on, and earlier lines stay as they are.
 
@@ -104,7 +104,7 @@ A cost covers tokens at list prices. When Wye can't price all of a request, the 
 - US-only inference at Anthropic, which [costs 1.1 times as much](https://platform.claude.com/docs/en/manage-claude/data-residency#pricing)
 - tokens that Anthropic only reports per iteration, which are those of compaction on its side, of the advisor tool, and of a model that refused before another answered
 
-Wye 0.2 calls a cost complete when one of the last two is missing, or what OpenAI charges for writing to the cache, from GPT-5.6 on.
+Wye 0.2 leaves out the last two as well, and what OpenAI charges for writing to the cache from GPT-5.6 on, but still calls such a cost complete.
 
 Wye can't see these, so a cost that looks complete can still be wrong:
 
