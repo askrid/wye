@@ -207,8 +207,7 @@ mod tests {
                      sse_failed_streams  missing\n\
                      tls_unary_added_p50_us  100.00  120.00  350.00  ok\n\
                      auth_unary_added_p50_us  absent\n\
-                     otlp_unary_added_p50_us  100.00  900.00  160.00  report\n\
-                     --only alloc_x: matches no gated metric\n";
+                     otlp_unary_added_p50_us  100.00  900.00  160.00  accepted\n";
         let failed: Vec<String> = failed_metrics(table).into_iter().collect();
         assert_eq!(failed, ["sse_failed_streams", "unary_added_p50_us"]);
     }

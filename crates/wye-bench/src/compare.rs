@@ -174,40 +174,33 @@ const GATES: &[(&str, f64, f64)] = &[
     ("tls_cancel_upstream_release_max_us", 1.0, 20_000.0),
 ];
 
-/// Which gated metrics a comparison enforces.
+/// What a comparison lets pass.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct Scope {
-    /// Name patterns (`alloc_*`, `*_failed_requests`, or an exact name);
-    /// empty enforces every gate. The others are still compared, and read
-    /// `report` instead of `REGRESSED` past their limit.
-    pub(crate) only: Vec<String>,
-    /// Name patterns of metrics allowed to regress, for an approved tradeoff:
-    /// they read `accepted` instead of `REGRESSED` past their limit.
+pub(crate) struct Allowed {
+    /// The metrics that may regress, for an approved tradeoff: names, or
+    /// patterns such as `alloc_*` and `*_failed_requests`. They read
+    /// `accepted` instead of `REGRESSED` past their limit.
     pub(crate) accept: Vec<String>,
     /// A metric the reference lacks passes as `new` instead of failing: the
     /// reference is another commit's run, which may predate the metric.
     pub(crate) allow_new: bool,
 }
 
-impl Scope {
-    fn enforces(&self, name: &str) -> bool {
-        (self.only.is_empty() || matches(&self.only, name)) && !matches(&self.accept, name)
+impl Allowed {
+    fn accepts(&self, name: &str) -> bool {
+        self.accept
+            .iter()
+            .any(|p| match (p.strip_prefix('*'), p.strip_suffix('*')) {
+                (Some(suffix), _) => name.ends_with(suffix),
+                (None, Some(prefix)) => name.starts_with(prefix),
+                (None, None) => name == p,
+            })
     }
 }
 
-fn matches(patterns: &[String], name: &str) -> bool {
-    patterns
-        .iter()
-        .any(|p| match (p.strip_prefix('*'), p.strip_suffix('*')) {
-            (Some(suffix), _) => name.ends_with(suffix),
-            (None, Some(prefix)) => name.starts_with(prefix),
-            (None, None) => name == p,
-        })
-}
-
-/// Prints a comparison table; returns false if any enforced metric
-/// regressed or is missing.
-pub(crate) fn compare(reference: &str, current: &str, scope: &Scope) -> bool {
+/// Prints a comparison table; returns false if a metric regressed or is
+/// missing, unless that is accepted.
+pub(crate) fn compare(reference: &str, current: &str, allowed: &Allowed) -> bool {
     let (reference, current) = (load(reference), load(current));
     if reference["machine"] != current["machine"] {
         eprintln!("warning: the reference ran on a different machine; comparison is unreliable");
@@ -217,53 +210,35 @@ pub(crate) fn compare(reference: &str, current: &str, scope: &Scope) -> bool {
         "metric", "reference", "current", "limit"
     );
     let mut ok = true;
-    // A pattern that names no gate (a typo) would enforce nothing.
-    for pattern in &scope.only {
-        if !GATES
-            .iter()
-            .any(|&(name, ..)| matches(std::slice::from_ref(pattern), name))
-        {
-            println!("--only {pattern}: matches no gated metric");
-            ok = false;
-        }
-    }
     for &(name, rel, abs) in GATES {
-        let enforced = scope.enforces(name);
+        let accepted = allowed.accepts(name);
         let (b, c) = match (
             reference["metrics"][name].as_f64(),
             current["metrics"][name].as_f64(),
         ) {
-            (b, Some(c)) if b.is_some() || scope.allow_new => (b, c),
-            // `missing` fails the gate; `absent`, outside the gated set, not.
+            (b, Some(c)) if b.is_some() || allowed.allow_new => (b, c),
+            // `missing` fails the gate, and `absent` doesn't.
             _ => {
-                println!("{name:36} {}", if enforced { "missing" } else { "absent" });
-                ok &= !enforced;
+                println!("{name:36} {}", if accepted { "absent" } else { "missing" });
+                ok &= accepted;
                 continue;
             }
         };
         let limit = limit(name, rel, abs, b);
-        // A new metric: only a limit that does not depend on the reference
-        // holds.
-        let (Some(b), Some(limit)) = (b, limit) else {
-            match limit {
-                Some(limit) if c > limit => {
-                    println!("{name:36} {:>10} {c:>10.2} {limit:>10.2}  REGRESSED", "-");
-                    ok &= !enforced;
-                }
-                _ => println!("{name:36} {:>10} {c:>10.2} {:>10}  new", "-", "-"),
+        let result = match limit {
+            Some(limit) if c > limit && accepted => "accepted",
+            Some(limit) if c > limit => {
+                ok = false;
+                "REGRESSED"
             }
-            continue;
+            _ if b.is_none() => "new",
+            _ => "ok",
         };
-        let pass = c <= limit;
-        ok &= pass || !enforced;
+        let shown = |value: Option<f64>| value.map_or("-".to_owned(), |v| format!("{v:.2}"));
         println!(
-            "{name:36} {b:>10.2} {c:>10.2} {limit:>10.2}  {}",
-            match (pass, enforced) {
-                (true, _) => "ok",
-                (false, true) => "REGRESSED",
-                (false, false) if matches(&scope.accept, name) => "accepted",
-                (false, false) => "report",
-            }
+            "{name:36} {:>10} {c:>10.2} {:>10}  {result}",
+            shown(b),
+            shown(limit)
         );
     }
     ok
@@ -360,8 +335,26 @@ mod tests {
 
     use super::*;
 
-    /// Writes a report of `metrics` as `dir/name`; returns its path.
-    fn report(dir: &Path, name: &str, metrics: Value) -> String {
+    /// Writes a report as `dir/name` and returns its path. `changed` are its
+    /// metrics that differ from a run where every one reads 100, and no
+    /// request fails; `null` is a metric that the run lacks.
+    fn report(dir: &Path, name: &str, changed: Value) -> String {
+        let mut metrics: BTreeMap<&str, Value> = GATES
+            .iter()
+            .map(|&(name, ..)| {
+                (
+                    name,
+                    json!(if stats::counts_failures(name) {
+                        0.0
+                    } else {
+                        100.0
+                    }),
+                )
+            })
+            .collect();
+        for (name, value) in changed.as_object().unwrap() {
+            assert!(metrics.insert(name, value.clone()).is_some(), "{name}");
+        }
         let path = dir.join(name);
         let report = json!({"machine": {}, "metrics": metrics});
         std::fs::write(&path, report.to_string()).unwrap();
@@ -369,129 +362,88 @@ mod tests {
     }
 
     #[test]
-    fn a_scope_enforces_matching_metrics_only() {
-        let all = Scope::default();
-        assert!(all.enforces("unary_added_p50_us"));
-        let ci = Scope {
-            only: vec![
+    fn a_pattern_accepts_the_metrics_it_names() {
+        let allowed = Allowed {
+            accept: vec![
                 "alloc_*".into(),
                 "*_failed_requests".into(),
-                "unary_failed_requests".into(),
+                "sse_failed_streams".into(),
             ],
-            allow_new: true,
-            ..Scope::default()
+            ..Allowed::default()
         };
-        assert!(ci.enforces("alloc_unary_per_request"));
-        assert!(ci.enforces("tls_upload_failed_requests"));
-        assert!(ci.enforces("unary_failed_requests"));
-        assert!(!ci.enforces("unary_added_p50_us"));
-        assert!(!ci.enforces("tls_paced_failed_streams"));
-        let tradeoff = Scope {
-            accept: vec!["unary_added_*".into()],
-            ..Scope::default()
-        };
-        assert!(!tradeoff.enforces("unary_added_p50_us"));
-        assert!(tradeoff.enforces("alloc_unary_per_request"));
+        for name in [
+            "alloc_unary_per_request",
+            "tls_upload_failed_requests",
+            "sse_failed_streams",
+        ] {
+            assert!(allowed.accepts(name), "{name}");
+        }
+        for name in ["unary_added_p50_us", "tls_sse_failed_streams"] {
+            assert!(!allowed.accepts(name), "{name}");
+        }
+        assert!(!Allowed::default().accepts("unary_added_p50_us"));
     }
 
     #[test]
-    fn report_only_and_new_metrics_do_not_fail_a_scoped_comparison() {
+    fn a_regression_fails_unless_it_is_accepted() {
         let dir = TempDir::new("bench-gate");
-        let base = report(
-            &dir,
-            "base.json",
-            json!({"unary_added_p50_us": 100.0, "alloc_unary_per_request": 20.0}),
-        );
-        let slower = report(
-            &dir,
-            "slower.json",
-            json!({
-                "unary_added_p50_us": 900.0,
-                "alloc_unary_per_request": 20.0,
-                "bedrock_unary_failed_requests": 0.0,
-            }),
-        );
-        let scope = |only: &[&str], allow_new| Scope {
-            only: only.iter().map(|s| (*s).to_owned()).collect(),
-            allow_new,
-            ..Scope::default()
+        let base = report(&dir, "base.json", json!({}));
+        let strict = Allowed::default();
+        assert!(compare(&base, &base, &strict));
+        let accept = |name: &str| Allowed {
+            accept: vec![name.into()],
+            ..Allowed::default()
         };
-        // Latency is report-only and the new metric passes; gates outside the
-        // scope are missing from this fixture but not enforced.
-        let fixture = ["alloc_unary_per_request", "bedrock_unary_failed_requests"];
-        assert!(compare(&base, &slower, &scope(&fixture, true)));
-        // Without --allow-new, the metric the reference lacks fails.
-        assert!(!compare(&base, &slower, &scope(&fixture, false)));
-        // The full gate fails on the latency regression, unless it is accepted.
-        assert!(!compare(&base, &slower, &Scope::default()));
-        let latency = ["unary_added_p50_us", "alloc_unary_per_request"];
-        assert!(!compare(&base, &slower, &scope(&latency, false)));
-        let accepted = Scope {
-            accept: vec!["unary_added_p50_us".into()],
-            ..scope(&latency, false)
+        for (name, value) in [
+            ("unary_added_p50_us", json!(900.0)),
+            ("alloc_unary_per_request", json!(110.0)),
+            // The run lacks it.
+            ("unary_added_p50_us", Value::Null),
+        ] {
+            let worse = report(&dir, "worse.json", json!({name: value}));
+            assert!(!compare(&base, &worse, &strict), "{name}");
+            assert!(
+                !compare(&base, &worse, &accept("tls_unary_added_p50_us")),
+                "{name}"
+            );
+            assert!(compare(&base, &worse, &accept(name)), "{name}");
+        }
+        // A metric that is new needs its own permission.
+        let new = Allowed {
+            allow_new: true,
+            ..Allowed::default()
         };
-        assert!(compare(&base, &slower, &accepted));
-        let heavier = report(
+        let older = report(
             &dir,
-            "heavier.json",
-            json!({"unary_added_p50_us": 100.0, "alloc_unary_per_request": 22.0}),
+            "older.json",
+            json!({"bedrock_unary_failed_requests": null}),
         );
-        assert!(!compare(
-            &base,
-            &heavier,
-            &scope(&["alloc_unary_per_request"], true)
-        ));
+        assert!(!compare(&older, &base, &strict));
+        assert!(compare(&older, &base, &new));
     }
 
     #[test]
     fn failures_and_release_times_have_absolute_limits() {
         let dir = TempDir::new("bench-abs");
-        let only = |name: &str| Scope {
-            only: vec![name.into()],
-            ..Scope::default()
+        let release = "cancel_upstream_release_max_us";
+        let compared = |name: &str, reference: Value, current: Value| {
+            let reference = report(&dir, "reference.json", json!({name: reference}));
+            let current = report(&dir, "current.json", json!({name: current}));
+            let new = Allowed {
+                allow_new: true,
+                ..Allowed::default()
+            };
+            compare(&reference, &current, &new)
         };
-        // The reference failing 5 requests allows the current commit none.
-        let failing = report(&dir, "failing.json", json!({"unary_failed_requests": 5.0}));
-        let fewer = report(&dir, "fewer.json", json!({"unary_failed_requests": 3.0}));
-        assert!(!compare(&failing, &fewer, &only("unary_failed_requests")));
-        let none = report(&dir, "none.json", json!({"unary_failed_requests": 0.0}));
-        assert!(compare(&failing, &none, &only("unary_failed_requests")));
-        // A reference stuck at the 5 s timeout allows no more than a second.
-        let metric = "cancel_upstream_release_max_us";
-        let stuck = report(&dir, "stuck.json", json!({metric: 5_000_000.0}));
-        let slow = report(&dir, "slow.json", json!({metric: 2_000_000.0}));
-        assert!(!compare(&stuck, &slow, &only(metric)));
+        // The reference failing 5 requests allows the current commit none, and
+        // a reference stuck at the 5 s timeout allows no more than a second.
+        assert!(!compared("unary_failed_requests", json!(5.0), json!(3.0)));
+        assert!(compared("unary_failed_requests", json!(5.0), json!(0.0)));
+        assert!(!compared(release, json!(5_000_000.0), json!(2_000_000.0)));
         // A metric the reference lacks still has its absolute limit.
-        let new = |name: &str| Scope {
-            allow_new: true,
-            ..only(name)
-        };
-        let empty = report(&dir, "empty.json", json!({}));
-        let fails = report(
-            &dir,
-            "fails.json",
-            json!({"bedrock_unary_failed_requests": 4.0}),
-        );
-        assert!(!compare(
-            &empty,
-            &fails,
-            &new("bedrock_unary_failed_requests")
-        ));
-        assert!(compare(&empty, &none, &new("unary_failed_requests")));
-        let hung = report(&dir, "hung.json", json!({metric: 2_000_000.0}));
-        assert!(!compare(&empty, &hung, &new(metric)));
-    }
-
-    #[test]
-    fn a_pattern_that_names_no_gate_fails() {
-        // A typo in --only would otherwise enforce nothing and pass.
-        let dir = TempDir::new("bench-pattern");
-        let run = report(&dir, "run.json", json!({"alloc_unary_per_request": 20.0}));
-        let typo = Scope {
-            only: vec!["alloc_unary_per_requst".into()],
-            ..Scope::default()
-        };
-        assert!(!compare(&run, &run, &typo));
+        assert!(!compared("unary_failed_requests", Value::Null, json!(4.0)));
+        assert!(!compared(release, Value::Null, json!(2_000_000.0)));
+        assert!(compared(release, Value::Null, json!(100.0)));
     }
 
     #[test]

@@ -107,10 +107,10 @@ fn main() -> ExitCode {
             block_on(run::run(binary, wye_alloc, &others, out, repeat))
         }
         ["compare", reference, current, flags @ ..] => {
-            let Some(scope) = compare_scope(flags) else {
+            let Some(allowed) = allowed(flags) else {
                 return usage();
             };
-            if compare::compare(reference, current, &scope) {
+            if compare::compare(reference, current, &allowed) {
                 ExitCode::SUCCESS
             } else {
                 eprintln!("benchmark regression: do not commit this change");
@@ -157,7 +157,7 @@ fn main() -> ExitCode {
         ] => {
             // Checked here, so a typo fails before the rounds run; the
             // flags go to each commit's own `compare` unchanged.
-            if compare_scope(flags).is_none() {
+            if allowed(flags).is_none() {
                 return usage();
             }
             gate::gate(
@@ -190,23 +190,19 @@ fn block_on(work: impl Future<Output = ()>) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// `[--only <pattern,...>] [--accept <pattern,...>] [--allow-new]` for `compare`.
-fn compare_scope(flags: &[&str]) -> Option<compare::Scope> {
-    let mut scope = compare::Scope::default();
+/// `[--accept <pattern,...>] [--allow-new]` for `compare`.
+fn allowed(flags: &[&str]) -> Option<compare::Allowed> {
+    let mut allowed = compare::Allowed::default();
     let mut rest = flags;
     loop {
         match rest {
-            [] => return Some(scope),
-            ["--only", patterns, tail @ ..] => {
-                scope.only = patterns.split(',').map(str::to_owned).collect();
-                rest = tail;
-            }
+            [] => return Some(allowed),
             ["--accept", patterns, tail @ ..] => {
-                scope.accept = patterns.split(',').map(str::to_owned).collect();
+                allowed.accept = patterns.split(',').map(str::to_owned).collect();
                 rest = tail;
             }
             ["--allow-new", tail @ ..] => {
-                scope.allow_new = true;
+                allowed.allow_new = true;
                 rest = tail;
             }
             _ => return None,
@@ -217,7 +213,7 @@ fn compare_scope(flags: &[&str]) -> Option<compare::Scope> {
 fn usage() -> ExitCode {
     eprintln!(
         "usage:\n  wye-bench run --wye <path> --out <results.json> [--repeat N] [--wye-alloc <path>] [--krakend <path>] [--litellm <path>] [--bifrost <path>] [--agentgateway <path>]\n  \
-         wye-bench compare <reference.json> <results.json> [--only <pattern,...>] [--accept <pattern,...>] [--allow-new]\n  \
+         wye-bench compare <reference.json> <results.json> [--accept <pattern,...>] [--allow-new]\n  \
          wye-bench alternate --side <name>=<wye-bench>,<wye>[,<alloc-stats wye>]... [--rounds N] [--repeat R] --out <dir>\n  \
          wye-bench gate --reference <checkout> --current <checkout> --out <dir> [compare flags]\n  \
          wye-bench median <out.json> <results.json>...\n  \
