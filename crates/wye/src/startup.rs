@@ -351,6 +351,15 @@ pub(crate) fn open_to_others(path: &Path) -> Option<String> {
     }
 }
 
+/// Why the gateway can't listen on `listen`, an address or its IP.
+pub fn cannot_listen(listen: impl fmt::Display, e: &std::io::Error) -> String {
+    let why = match e.kind() {
+        std::io::ErrorKind::AddrInUse => "the port is in use (a running wye?)".to_owned(),
+        _ => e.to_string(),
+    };
+    format!("cannot listen on {listen}: {why}")
+}
+
 /// Each secret file (relative to `config_dir`) that group or others may
 /// open, and the command that closes it: `serve` warns of each, and `wye
 /// doctor` fails on it.

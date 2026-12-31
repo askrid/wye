@@ -91,7 +91,7 @@ impl Installed {
         Ran {
             output,
             asked: std::fs::read_to_string(home.join("asked"))
-                .unwrap()
+                .unwrap_or_default()
                 .replace(home.to_str().unwrap(), "~"),
             definition: Manager::Launchd.file(home).exists(),
         }
@@ -126,6 +126,18 @@ async fn restart_starts_a_stopped_service() {
     let said = err(&stopped.output);
     assert!(stopped.output.status.success(), "{said}");
     assert!(said.contains("The gateway answers at "), "{said}");
+}
+
+/// A `wye serve` in a terminal, or any other program, may have the port.
+#[tokio::test]
+async fn install_needs_the_port() {
+    let installed = Installed::new(wye()).await;
+    std::fs::remove_file(Manager::Launchd.file(&installed.setup.home)).unwrap();
+    let ran = installed.run(&["install", "--yes"], 0, 0).await;
+    let said = err(&ran.output);
+    assert_eq!(ran.output.status.code(), Some(1), "{said}");
+    assert!(said.contains(": the port is in use"), "{said}");
+    assert!(ran.asked.is_empty() && !ran.definition, "{said}");
 }
 
 /// An update that lands at another path leaves the old program running.

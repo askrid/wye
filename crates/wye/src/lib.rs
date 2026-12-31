@@ -38,7 +38,9 @@ pub use cli::{CallerToken, doctor, explain, policy_diff, policy_test, probe, req
 pub use gateway::Gateway;
 pub use server::serve;
 pub(crate) use startup::StartupError;
-pub use startup::{Resources, UpstreamAuth, UpstreamResources, key_file_warnings, verifier};
+pub use startup::{
+    Resources, UpstreamAuth, UpstreamResources, cannot_listen, key_file_warnings, verifier,
+};
 pub use usage_log::{UsageFile, UsageOut};
 
 /// An error from a request body or the connection under it.
@@ -50,8 +52,8 @@ pub(crate) type BoxError = Box<dyn std::error::Error + Send + Sync>;
 /// empty.
 pub(crate) type Slot<T> = std::sync::Arc<std::sync::OnceLock<T>>;
 
-/// Where the gateway answers that it is up; `wye probe`, `wye run`, and
-/// `wye service` ask here.
+/// Where the gateway answers that it is up, with no body; `wye probe`,
+/// `wye run`, and `wye service` ask here.
 pub(crate) const HEALTH_PATH: &str = "/healthz";
 
 /// Anthropic's API-key header: a gateway token arrives in it, and

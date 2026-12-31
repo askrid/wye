@@ -14,7 +14,7 @@ use super::{
     AGENTS_PAGE, Env, Error, Exit,
     args::Parsed,
     files,
-    probe::{self, gateway_url, health_url, no_gateway, on_this_machine},
+    probe::{gateway_answers, gateway_url, no_gateway, on_this_machine},
 };
 
 /// What Claude Code does at another address than Anthropic's only when it is
@@ -213,7 +213,7 @@ impl<'a> Launch<'a> {
 pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
     let launch = Launch::new(parsed, env)?;
     let mut command = launch.command(env)?;
-    probe::blocking(&health_url(&launch.gateway))
+    gateway_answers(&launch.gateway)
         .map_err(|why| no_gateway(&launch.gateway, &why, "--url", env))?;
     let program = launch.program;
     if launch.way == Way::Standard {
@@ -241,7 +241,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use crate::cli::args;
+    use crate::cli::{args, probe::DEFAULT_GATEWAY};
 
     /// What `wye run <line>` starts with `env`: the arguments, and the
     /// variables it sets, or removes where there is no value.
@@ -301,10 +301,7 @@ mod tests {
         let empty = start(&["app"], env(&[("WYE_TOKEN", "")]));
         assert!(empty.unwrap_err().contains("empty"));
         let app = start(&["app"], &none).unwrap();
-        assert_eq!(
-            var(&app, "ANTHROPIC_BASE_URL").unwrap(),
-            probe::DEFAULT_GATEWAY
-        );
+        assert_eq!(var(&app, "ANTHROPIC_BASE_URL").unwrap(), DEFAULT_GATEWAY);
     }
 
     #[test]

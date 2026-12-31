@@ -208,6 +208,32 @@ async fn probe_succeeds_only_for_a_2xx_answer() {
     );
 }
 
+/// Port 8080 is a popular one, and many development servers have a page for
+/// every path. An agent would send its login there.
+#[tokio::test]
+async fn another_program_at_the_address_is_no_gateway() {
+    let page =
+        |_: http::Request<hyper::body::Incoming>| async { full(StatusCode::OK, "<!doctype html>") };
+    let url = format!(
+        "http://{}",
+        wye_testkit::spawn_upstream(page, None, None).await
+    );
+    let why = wye::probe(&url).await.unwrap_err();
+    assert!(
+        why.ends_with("/healthz: answered by a program other than Wye"),
+        "{why}"
+    );
+    // Asked for an address with a path, it checks no more than the status.
+    wye::probe(&format!("{url}/healthz")).await.unwrap();
+    let run = tokio::task::spawn_blocking(move || {
+        let mut run = Command::new(env!("CARGO_BIN_EXE_wye"));
+        run.args(["run", "--url", &url, "true"]).output().unwrap()
+    });
+    let run = run.await.unwrap();
+    assert_eq!(run.status.code(), Some(1), "{}", err(&run));
+    assert!(err(&run).contains("other than Wye"), "{}", err(&run));
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn wye_run_becomes_the_program() {

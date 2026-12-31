@@ -148,12 +148,7 @@ fn serve(config: Config, path: &Path, usage_log: Option<&Path>) -> Result<(), Bo
         let listen = config.server.listen;
         let listener = tokio::net::TcpListener::bind(listen)
             .await
-            .map_err(|e| match e.kind() {
-                std::io::ErrorKind::AddrInUse => {
-                    format!("cannot listen on {listen}: the port is in use (a running wye?)")
-                }
-                _ => format!("cannot listen on {listen}: {e}"),
-            })?;
+            .map_err(|e| wye::cannot_listen(listen, &e))?;
         wye::message(format_args!(
             "listening on http://{} (config {}{usage_shown})",
             listener.local_addr()?,

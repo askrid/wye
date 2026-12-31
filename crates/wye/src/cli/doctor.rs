@@ -201,8 +201,8 @@ async fn collector(uri: &Uri, config: &Config, config_dir: &Path) -> Check {
 /// The status of `method uri`, and after how many milliseconds it came.
 async fn answer(checker: &Checker, method: Method, uri: Uri) -> Result<(StatusCode, u128), String> {
     let started = Instant::now();
-    match checker.status(method, uri.clone()).await {
-        Ok(status) => Ok((status, started.elapsed().as_millis())),
+    match checker.ask(method, uri.clone()).await {
+        Ok(answer) => Ok((answer.status(), started.elapsed().as_millis())),
         Err(why) => Err(format!("{uri} unreachable: {why}")),
     }
 }

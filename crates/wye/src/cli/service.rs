@@ -68,7 +68,7 @@ fn check(path: &Path, show: &dyn Fn(&Path) -> String) -> Result<Config, String> 
         .map_err(|e| named(e.to_string()))?;
     // On any port: a running gateway has the config's.
     let ip = config.server.listen.ip();
-    TcpListener::bind((ip, 0)).map_err(|e| named(format!("cannot listen on {ip}: {e}")))?;
+    TcpListener::bind((ip, 0)).map_err(|e| named(crate::cannot_listen(ip, &e)))?;
     Ok(config)
 }
 
@@ -170,14 +170,12 @@ pub fn install(parsed: &Parsed<'_>, env: &(impl Env + Clone + 'static)) -> Resul
     let file = context.file();
     let installed = context.installed()?;
     let replacing = !matches!(installed, Installed::None);
-    let url = local_url(config.server.listen);
-    // A gateway that answers when none is installed is another one, such
-    // as `wye serve` in a terminal: the service could not take its port.
-    if !replacing && probe(&url).is_ok() {
-        return Err(format!(
-            "a gateway already answers at {url} (a `wye serve` in a terminal?); stop it first"
-        )
-        .into());
+    let listen = config.server.listen;
+    let url = local_url(listen);
+    // With no service that has the port, it is free, or the new one could
+    // not take it.
+    if !replacing {
+        TcpListener::bind(listen).map_err(|e| crate::cannot_listen(listen, &e))?;
     }
     let uid = uid()?;
     let commands = start_commands(context.manager, &uid, &file, replacing);

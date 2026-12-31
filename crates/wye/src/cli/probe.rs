@@ -6,7 +6,7 @@ use std::{path::Path, time::Duration};
 
 use bytes::Bytes;
 use gateway_core::config::is_loopback_host;
-use http::{Method, Request, StatusCode, Uri, header::CONTENT_LENGTH};
+use http::{Method, Request, Response, Uri, header::CONTENT_LENGTH};
 use http_body_util::{BodyExt, Empty};
 use hyper_rustls::HttpsConnector;
 use hyper_util::{
@@ -84,9 +84,11 @@ pub fn blocking(url: &str) -> Result<String, String> {
         .block_on(probe(url))
 }
 
-/// The health endpoint of the gateway at base URL `gateway`.
-pub fn health_url(gateway: &str) -> String {
-    format!("{}{}", gateway.trim_end_matches('/'), crate::HEALTH_PATH)
+/// Whether a gateway answers at base URL `gateway`, which may have a path.
+pub(super) fn gateway_answers(gateway: &str) -> Result<String, String> {
+    super::current_thread()
+        .map_err(|e| e.to_string())?
+        .block_on(async { Checker::new(&[])?.gateway(gateway).await })
 }
 
 /// `GET url` over HTTP or HTTPS (built-in web PKI roots); `Ok` with the URL
@@ -106,9 +108,9 @@ impl Checker {
         Ok(Self(Client::builder(TokioExecutor::new()).build(https)))
     }
 
-    /// The status `method uri` answers with, its body read to the end,
-    /// within [`TIMEOUT`]; else why there is none.
-    pub(super) async fn status(&self, method: Method, uri: Uri) -> Result<StatusCode, String> {
+    /// The answer to `method uri`, read to its end within [`TIMEOUT`]; else
+    /// why there is none.
+    pub(super) async fn ask(&self, method: Method, uri: Uri) -> Result<Response<Bytes>, String> {
         let mut request = Request::builder().uri(uri);
         if method == Method::POST {
             // Without it some servers answer 411, whatever the path.
@@ -124,9 +126,9 @@ impl Checker {
                 .request(request)
                 .await
                 .map_err(|e| super::error_chain(&e))?;
-            let status = res.status();
-            res.into_body().collect().await.map_err(|e| e.to_string())?;
-            Ok(status)
+            let (head, body) = res.into_parts();
+            let body = body.collect().await.map_err(|e| e.to_string())?;
+            Ok(Response::from_parts(head, body.to_bytes()))
         })
         .await
         .map_err(|_| format!("no response within {}s", TIMEOUT.as_secs()))?
@@ -134,29 +136,47 @@ impl Checker {
 
     /// [`probe`], with this checker.
     pub(super) async fn probe(&self, url: &str) -> Result<String, String> {
-        let uri: Uri = url.parse().map_err(|_| format!("{url}: not a valid URL"))?;
-        if !matches!(uri.scheme_str(), Some("http" | "https")) {
-            return Err(format!(
-                "{url}: the URL must start with http:// or https://"
-            ));
+        let uri = http_uri(url)?;
+        if uri.path() == "/" && uri.query().is_none() {
+            return self.gateway(url).await;
         }
-        let (uri, url) = if uri.path() == "/" && uri.query().is_none() {
-            let health = health_url(url);
-            let uri = health
-                .parse()
-                .map_err(|_| format!("{health}: not a valid URL"))?;
-            (uri, health)
-        } else {
-            (uri, url.to_owned())
-        };
-        let status = self
-            .status(Method::GET, uri)
+        self.get(url, uri).await?;
+        Ok(url.to_owned())
+    }
+
+    /// Asks the gateway at base URL `gateway` for its health; the URL asked.
+    async fn gateway(&self, gateway: &str) -> Result<String, String> {
+        let url = format!("{}{}", gateway.trim_end_matches('/'), crate::HEALTH_PATH);
+        let body = self.get(&url, http_uri(&url)?).await?;
+        // Wye's answer is empty. On this machine the port may be another
+        // program's, and many development servers have a page for every path.
+        if on_this_machine(gateway) && !body.is_empty() {
+            return Err(format!("{url}: answered by a program other than Wye"));
+        }
+        Ok(url)
+    }
+
+    /// The body of a 2xx answer to `GET uri`, which errors call `url`.
+    async fn get(&self, url: &str, uri: Uri) -> Result<Bytes, String> {
+        let answer = self
+            .ask(Method::GET, uri)
             .await
             .map_err(|e| format!("{url}: {e}"))?;
-        if status.is_success() {
-            Ok(url)
+        if answer.status().is_success() {
+            Ok(answer.into_body())
         } else {
-            Err(format!("{url}: {status}"))
+            Err(format!("{url}: {}", answer.status()))
         }
+    }
+}
+
+/// `url` parsed, if it is one of HTTP.
+fn http_uri(url: &str) -> Result<Uri, String> {
+    let uri: Uri = url.parse().map_err(|_| format!("{url}: not a valid URL"))?;
+    match uri.scheme_str() {
+        Some("http" | "https") => Ok(uri),
+        _ => Err(format!(
+            "{url}: the URL must start with http:// or https://"
+        )),
     }
 }
