@@ -20,7 +20,7 @@ use std::{
     error::Error,
     future::Future,
     net::SocketAddr,
-    ops::Deref,
+    ops::{Deref, Range},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -38,13 +38,17 @@ use hyper_util::{
     rt::{TokioExecutor, TokioIo},
     server::conn::auto,
 };
-use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair, KeyUsagePurpose};
+use rcgen::{
+    BasicConstraints, Certificate, CertificateParams, DnType, IsCa, Issuer, KeyPair,
+    KeyUsagePurpose, date_time_ymd,
+};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsAcceptor;
 
 /// A CA and a server certificate it signed for `127.0.0.1` and [`Self::NAME`].
 pub struct TestCa {
+    issuer: Issuer<'static, KeyPair>,
     ca_cert: CertificateDer<'static>,
     ca_pem: String,
     acceptor: TlsAcceptor,
@@ -69,20 +73,7 @@ impl TestCa {
         ca_params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
         let ca = ca_params.self_signed(&ca_key).expect("CA certificate");
         let issuer = Issuer::new(ca_params, ca_key);
-
-        let server_key = KeyPair::generate().expect("server key");
-        let mut server_params =
-            CertificateParams::new(["127.0.0.1", Self::NAME].map(str::to_owned))
-                .expect("server params");
-        server_params
-            .distinguished_name
-            .push(DnType::CommonName, "127.0.0.1");
-        // Python 3.13+ (strict X.509 verification) rejects leaf certificates
-        // without an Authority Key Identifier.
-        server_params.use_authority_key_identifier_extension = true;
-        let server = server_params
-            .signed_by(&server_key, &issuer)
-            .expect("server certificate");
+        let (server, server_key) = server_certificate(&issuer, 1975..4096);
 
         let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(crypto_provider()))
             .with_safe_default_protocol_versions()
@@ -96,10 +87,18 @@ impl TestCa {
         config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
 
         Self {
+            issuer,
             ca_cert: ca.der().clone(),
             ca_pem: ca.pem(),
             acceptor: TlsAcceptor::from(Arc::new(config)),
         }
+    }
+
+    /// Another server certificate for the same names, valid from New Year of
+    /// one of `years` to that of the other, and its private key, both PEM.
+    pub fn issue(&self, years: Range<i32>) -> (String, String) {
+        let (certificate, key) = server_certificate(&self.issuer, years);
+        (certificate.pem(), key.serialize_pem())
     }
 
     /// The CA certificate, for a client root store.
@@ -121,6 +120,22 @@ impl TestCa {
     ) -> std::io::Result<tokio_rustls::server::TlsStream<TcpStream>> {
         self.acceptor.accept(stream).await
     }
+}
+
+fn server_certificate(issuer: &Issuer<'_, KeyPair>, years: Range<i32>) -> (Certificate, KeyPair) {
+    let key = KeyPair::generate().expect("server key");
+    let mut params = CertificateParams::new(["127.0.0.1", TestCa::NAME].map(str::to_owned))
+        .expect("server params");
+    params.not_before = date_time_ymd(years.start, 1, 1);
+    params.not_after = date_time_ymd(years.end, 1, 1);
+    params
+        .distinguished_name
+        .push(DnType::CommonName, "127.0.0.1");
+    // Python 3.13+ (strict X.509 verification) rejects leaf certificates
+    // without an Authority Key Identifier.
+    params.use_authority_key_identifier_extension = true;
+    let certificate = params.signed_by(&key, issuer).expect("server certificate");
+    (certificate, key)
 }
 
 /// Serves `handler` on `127.0.0.1` until the runtime stops; returns the address.

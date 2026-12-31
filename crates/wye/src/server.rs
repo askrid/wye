@@ -22,6 +22,7 @@ use tokio::{
     sync::{Mutex, watch},
     task::JoinSet,
 };
+use tokio_util::either::Either;
 
 use crate::{
     Gateway,
@@ -29,9 +30,12 @@ use crate::{
 };
 
 mod client_socket;
+mod https;
 mod prometheus;
 
 use client_socket::ClientSocket;
+use https::ClientStream;
+pub(crate) use https::same_machine;
 pub(crate) use prometheus::metrics_url;
 
 /// Upper bound on a client connection's read buffer (hyper's default is ~400 KiB).
@@ -85,7 +89,8 @@ struct Serving {
 ///
 /// `gateways` holds the gateway that answers. When another one takes its
 /// place, that one gets each request that comes from then on, also over the
-/// connections that are open. The old one finishes what it has begun.
+/// connections that are open. The old one finishes what it has begun. A new
+/// connection may be HTTPS if the gateway has a certificate then.
 ///
 /// At most the gateway's `max_connections` are open at once: at the limit,
 /// accepting stops until one closes, and new connections wait in the
@@ -155,25 +160,40 @@ pub async fn serve(
                   accepted: std::io::Result<(TcpStream, SocketAddr)>| {
         // Accept errors (file descriptor exhaustion, say) are transient: they
         // must not stop the server.
-        let (stream, _) = match accepted {
+        let (stream, peer) = match accepted {
             Ok(accepted) => accepted,
             Err(e) => return pause_after(&e),
         };
         let _ = stream.set_nodelay(true);
         // Best effort: without it the kernel autotunes.
         let _ = socket2::SockRef::from(&stream).set_send_buffer_size(CLIENT_SEND_BUFFER);
-        let io = TokioIo::new(ClientSocket::new(
-            stream,
-            serving.borrow().gateway.client_write_timeout,
-            Arc::clone(&stopping),
-        ));
-        let serving = serving.clone();
-        let service = service_fn(move |req| {
-            let now = Arc::clone(&serving.borrow());
-            async move { Ok::<_, Infallible>(now.gateway.handle(req, &now.log).await) }
-        });
+        let gateway = Arc::clone(&serving.borrow().gateway);
+        let here = stream.local_addr();
+        let near = here.is_ok_and(|here| (gateway.same_machine)(peer.ip(), here.ip()));
+        let (http, serving, stopping) = (http.clone(), serving.clone(), Arc::clone(&stopping));
+        let timeout = gateway.client_write_timeout;
+        let connection = move |stream: ClientStream| {
+            let exposed = !near && matches!(stream, Either::Left(_));
+            let io = TokioIo::new(ClientSocket::new(stream, timeout, stopping));
+            let service = service_fn(move |req| {
+                let now = Arc::clone(&serving.borrow());
+                async move { Ok::<_, Infallible>(now.gateway.handle(req, &now.log, exposed).await) }
+            });
+            http.serve_connection(io, service)
+        };
         // Watched by `graceful` so shutdown can ask it to finish its current request.
-        connections.spawn(graceful.watch(http.serve_connection(io, service)));
+        let watcher = graceful.watcher();
+        match gateway.https.clone() {
+            None => connections.spawn(watcher.watch(connection(Either::Left(stream)))),
+            Some(https) => connections.spawn(async move {
+                match https::open(stream, https).await {
+                    Ok(stream) => watcher.watch(connection(stream)).await,
+                    // The client knows more about it: it gets an alert that
+                    // says what went wrong, or gave up by itself.
+                    Err(_) => Ok(()),
+                }
+            }),
+        };
         false
     };
 

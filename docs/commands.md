@@ -74,7 +74,7 @@ For a request that Wye would refuse, the last line has the status and the reason
 
 ## `wye check`
 
-`wye check` reads a config, finds the keys, and asks each provider whether it answers. It sends no key along, so no model runs and nothing is billed, and it can't tell whether a key is right. If the config accepts tokens of [a sign-in service](tokens.md#tokens-from-somebody-else), it also reads that service's public keys.
+`wye check` reads a config, finds the keys, and asks each provider whether it answers. It sends no key along, so no model runs and nothing is billed, and it can't tell whether a key is right. If the config accepts tokens of [a sign-in service](tokens.md#tokens-from-somebody-else), it also reads that service's public keys. If the gateway has [a certificate](server.md#a-certificate-of-your-own), `wye check` says until when it's valid.
 
 If there are policy tests next to the config, `wye check` runs them too. `--offline` leaves out the keys and asks nobody, and `--against` compares the config with an older one. A pull request that changes the config [can use both](teams.md#changing-the-config).
 

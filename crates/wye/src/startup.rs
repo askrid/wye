@@ -9,17 +9,22 @@ use std::{
 };
 
 use gateway_core::config::{Config, KeySource, ProviderKey, Secret, Upstream};
-use rustls::pki_types::{CertificateDer, pem::PemObject};
+use rustls::{
+    ServerConfig,
+    pki_types::{CertificateDer, pem::PemObject},
+};
 
 use http::{HeaderMap, HeaderValue};
 
 use crate::{auth::LiveVerifier, proxy::Proxy};
 
+mod certificate;
 mod command;
 mod issuer_keys;
 mod renewable;
 mod secret;
 
+pub(crate) use certificate::{Validity, https, validity};
 pub(crate) use issuer_keys::{issuer_keys, keys_in};
 pub(crate) use renewable::{RETRY, Renewable, Tried};
 
@@ -46,7 +51,7 @@ pub enum StartupError {
     InvalidOtlpHeaders,
     /// The keys that an identity provider publishes could not be read.
     IssuerKeys { issuer: String, reason: String },
-    /// The TLS client could not be set up.
+    /// TLS could not be set up.
     Tls(String),
     /// `server.max_request_body_bytes` does not fit this platform's `usize`.
     BodyLimitTooLarge,
@@ -124,6 +129,9 @@ pub struct Resources {
     pub otlp_headers: Renewable<HeaderMap>,
     /// The proxy that leads to the providers and the collector, if any.
     pub proxy: Option<Arc<Proxy>>,
+    /// The gateway's own certificate and key, from `server.cert_file` and
+    /// `server.key_file`.
+    pub https: Option<Arc<ServerConfig>>,
 }
 
 /// What one upstream's configuration references.
@@ -167,11 +175,15 @@ impl Resources {
             Some(source) => otlp_headers(source, config_dir).map_err(|e| e.within("telemetry"))?,
             None => HeaderMap::new().into(),
         };
+        let certificate = config.server.certificate.as_ref();
         Ok(Self {
             upstreams,
             verifier: verifier(config, config_dir, proxy.as_ref(), old)?,
             otlp_headers,
             proxy,
+            https: certificate
+                .map(|certificate| https(certificate, config_dir))
+                .transpose()?,
         })
     }
 
@@ -230,20 +242,31 @@ pub(crate) fn secrets(config: &Config) -> Vec<(&'static str, &Secret)> {
     secrets
 }
 
+/// The files that only the gateway may read, each with its setting: those
+/// that hold a secret, and the certificate's private key.
+fn secret_files(config: &Config) -> impl Iterator<Item = (&'static str, &PathBuf)> {
+    let certificate = config.server.certificate.as_ref();
+    secrets(config)
+        .into_iter()
+        .filter_map(|(what, secret)| match secret {
+            Secret::File(path) => Some((what, path)),
+            Secret::Env(_) | Secret::Command { .. } => None,
+        })
+        .chain(certificate.map(|certificate| ("server.key_file", &certificate.key_file)))
+}
+
 /// The files [`Resources::resolve`] reads.
 pub(crate) fn files(config: &Config, config_dir: &Path) -> Vec<PathBuf> {
-    let secrets = secrets(config);
-    let secrets = secrets.iter().filter_map(|(_, secret)| match secret {
-        Secret::File(path) => Some(path),
-        Secret::Env(_) | Secret::Command { .. } => None,
-    });
+    let certificate = config.server.certificate.as_ref();
     let providers = config.auth.iter().flat_map(|auth| &auth.identity_providers);
     let key_sets = providers.filter_map(|provider| match &provider.keys {
         KeySource::File(path) => Some(path),
         KeySource::Published(_) => None,
     });
     let roots = config.routes.upstreams().filter_map(|u| u.ca_file.as_ref());
-    secrets
+    secret_files(config)
+        .map(|(_, path)| path)
+        .chain(certificate.map(|certificate| &certificate.cert_file))
         .chain(key_sets)
         .chain(roots)
         .map(|path| config_dir.join(path))
@@ -364,13 +387,11 @@ pub(crate) fn cannot_listen(
 /// open, and the command that closes it: `serve` warns of each, and `wye
 /// check` fails on it.
 pub(crate) fn key_file_warnings(config: &Config, config_dir: &Path) -> Vec<String> {
-    secrets(config)
-        .into_iter()
-        .filter_map(|(what, secret)| match secret {
-            Secret::File(path) => open_to_others(&config_dir.join(path)).map(|why| (what, why)),
-            Secret::Env(_) | Secret::Command { .. } => None,
+    secret_files(config)
+        .filter_map(|(what, path)| {
+            let why = open_to_others(&config_dir.join(path))?;
+            Some(format!("{what} {why}"))
         })
-        .map(|(what, why)| format!("{what} {why}"))
         .collect()
 }
 
@@ -380,13 +401,17 @@ pub(crate) fn upstream_roots(
     config_dir: &Path,
 ) -> Result<Vec<CertificateDer<'static>>, StartupError> {
     match &upstream.ca_file {
-        Some(path) => load_certificates(&config_dir.join(path)),
+        Some(path) => load_certificates("ca_file", &config_dir.join(path)),
         None => Ok(Vec::new()),
     }
 }
 
-fn load_certificates(path: &Path) -> Result<Vec<CertificateDer<'static>>, StartupError> {
-    let error = file_error("ca_file", path);
+/// The certificates in the file at `path`, which the setting `what` names.
+fn load_certificates(
+    what: &'static str,
+    path: &Path,
+) -> Result<Vec<CertificateDer<'static>>, StartupError> {
+    let error = file_error(what, path);
     let certs = CertificateDer::pem_file_iter(path)
         .and_then(Iterator::collect::<Result<Vec<_>, _>>)
         .map_err(|e| error(e.to_string()))?;

@@ -3,8 +3,8 @@
 # loader, and the gateway starts with an [auth] config, becomes healthy,
 # answers /readyz, rejects an unauthenticated request before any upstream
 # contact (no provider call is made), and follows a change to the config in
-# the mounted folder. Without a config it serves its own network alone, as in
-# a pod.
+# the mounted folder, up to a certificate for HTTPS. Without a config it serves
+# its own network alone, as in a pod.
 #
 #   scripts/image-smoke.sh                     builds wye:smoke from this checkout
 #   WYE_IMAGE=<image> scripts/image-smoke.sh   checks that image, pulled if not
@@ -89,6 +89,30 @@ for _ in $(seq 1 10); do
     sleep 1
 done
 [ "$code" = 200 ] || { docker logs "$name"; echo "the token in the config: $code"; exit 1; }
+# With a certificate it speaks HTTPS, and refuses plain HTTP from this machine,
+# which is another one to the container. The key is open to all, since the
+# container's user isn't the one here.
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+    -days 2 -subj /CN=wye -addext subjectAltName=IP:127.0.0.1 \
+    -keyout "$work/wye/key.pem" -out "$work/wye/cert.pem" 2>/dev/null
+chmod 644 "$work/wye/key.pem"
+awk '{ print } /^listen/ { print "cert_file = \"cert.pem\"\nkey_file = \"key.pem\"" }' \
+    "$work/wye/wye.toml" > "$work/wye/new"
+mv "$work/wye/new" "$work/wye/wye.toml"
+readyz() {
+    curl -s --max-time 10 --cacert "$work/wye/cert.pem" -o /dev/null -w '%{http_code}' \
+        "$1://127.0.0.1:$port/readyz" || true
+}
+for _ in $(seq 1 10); do
+    code=$(readyz https)
+    [ "$code" = 200 ] && break
+    sleep 1
+done
+[ "$code" = 200 ] || { docker logs "$name"; echo "/readyz over HTTPS: $code"; exit 1; }
+code=$(readyz http)
+[ "$code" = 400 ] || { echo "/readyz over HTTP, with a certificate: $code"; exit 1; }
+docker exec "$name" wye status
+
 # The commands of the documentation find the config by themselves.
 docker exec "$name" wye check --offline
 docker logs "$name" 2>/dev/null | docker exec -i "$name" wye report - >/dev/null

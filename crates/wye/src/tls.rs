@@ -1,7 +1,8 @@
 //! The TLS client every outbound connection uses: upstreams, the OTLP
 //! exporter, `wye check`, and the question whether a gateway answers.
 //! Built-in web PKI roots plus the configured extra roots, ring as the
-//! crypto provider.
+//! crypto provider. The gateway's own HTTPS shares that
+//! ([`crate::startup::https`]).
 
 use std::sync::Arc;
 
@@ -31,9 +32,9 @@ pub(crate) fn https_connector(
 }
 
 /// Built-in web PKI roots plus the configured extra roots.
-pub(crate) fn client_config(
+pub(crate) fn roots(
     extra_roots: &[CertificateDer<'static>],
-) -> Result<ClientConfig, StartupError> {
+) -> Result<RootCertStore, StartupError> {
     let mut roots = RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
@@ -42,11 +43,18 @@ pub(crate) fn client_config(
             .add(cert.clone())
             .map_err(|e| StartupError::Tls(format!("invalid CA certificate: {e}")))?;
     }
+    Ok(roots)
+}
+
+/// A client that trusts [`roots`].
+pub(crate) fn client_config(
+    extra_roots: &[CertificateDer<'static>],
+) -> Result<ClientConfig, StartupError> {
     Ok(
         ClientConfig::builder_with_provider(Arc::new(crypto_provider()))
             .with_safe_default_protocol_versions()
             .map_err(|e| StartupError::Tls(e.to_string()))?
-            .with_root_certificates(roots)
+            .with_root_certificates(roots(extra_roots)?)
             .with_no_client_auth(),
     )
 }
@@ -57,6 +65,6 @@ pub(crate) fn client_config(
     deprecated,
     reason = "rustls 0.23.48 deprecates its ring provider for lacking post-quantum key exchange; Wye keeps ring, the measured crypto with no C build, until a benchmarked move to aws-lc-rs"
 )]
-fn crypto_provider() -> rustls::crypto::CryptoProvider {
+pub(crate) fn crypto_provider() -> rustls::crypto::CryptoProvider {
     rustls::crypto::ring::default_provider()
 }

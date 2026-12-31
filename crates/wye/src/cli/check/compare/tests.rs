@@ -135,6 +135,33 @@ fn more_exposure_and_no_tokens_widen() {
 }
 
 #[test]
+fn https_given_up_widens() {
+    let with = |lines: &str| Config::from_toml_str(&format!("[server]\n{lines}")).unwrap();
+    let files = |name| {
+        with(&format!(
+            "cert_file = \"{name}.pem\"\nkey_file = \"{name}.key\"\n"
+        ))
+    };
+    let report = |old, new| compare(&old, &new).report();
+    assert_eq!(
+        report(files("cert"), with("")),
+        "widens: server.cert_file removed: other machines may use plain HTTP\n\
+         result: access widened (1)\n"
+    );
+    assert_eq!(
+        report(with(""), files("cert")),
+        "narrows: server.cert_file added: other machines need HTTPS\n\
+         result: no access widened\n"
+    );
+    assert_eq!(
+        report(files("cert"), files("new")),
+        "changes: server.cert_file: cert.pem -> new.pem\n\
+         changes: server.key_file: cert.key -> new.key\n\
+         result: no access widened\n"
+    );
+}
+
+#[test]
 fn identity_provider_grants_compare_per_claim_value() {
     let issuer = |grants: &str| {
         format!(

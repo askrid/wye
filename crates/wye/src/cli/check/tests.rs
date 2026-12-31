@@ -232,6 +232,63 @@ async fn a_key_file_open_to_others_is_a_problem() {
     }
 }
 
+/// Callers would find it out otherwise, all at once.
+#[cfg(unix)]
+#[test]
+fn a_certificate_is_checked_with_its_dates_and_its_key() {
+    use std::os::unix::fs::PermissionsExt;
+    let ca = wye_testkit::TestCa::generate();
+    let dir = wye_testkit::TempDir::new("check-certificate");
+    let [cert, key] = ["cert.pem", "key.pem"].map(|name| dir.join(name));
+    let save = |issued: (String, String), mode| {
+        std::fs::write(&cert, issued.0).unwrap();
+        std::fs::write(&key, issued.1).unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let files = Certificate {
+        cert_file: "cert.pem".into(),
+        key_file: "key.pem".into(),
+    };
+    let at = |date| {
+        let shown = format!("{}/", dir.display());
+        let shorter = |line: String| line.replace(&shown, "");
+        certificate_of(&files, &dir, utc::midnight(date).unwrap())
+            .map(shorter)
+            .map_err(shorter)
+    };
+    save(ca.issue(2020..2040), 0o600);
+    assert_eq!(
+        at("2030-01-01"),
+        Ok(
+            "server: the certificate is valid until 2040-01-01 00:00:00 UTC, for programs that \
+             know its CA. If that is a public one, the file lacks the certificates in between"
+                .to_owned()
+        )
+    );
+    for (date, why) in [
+        ("2019-12-31", "isn't valid before 2020-01-01 00:00:00 UTC"),
+        ("2040-01-02", "was valid until 2040-01-01 00:00:00 UTC"),
+    ] {
+        assert_eq!(at(date), Err(format!("server.cert_file cert.pem {why}")));
+    }
+    save(ca.issue(2020..2040), 0o640);
+    assert_eq!(
+        at("2030-01-01"),
+        Err(
+            "server.key_file key.pem is open to group or others (mode 640): chmod 600 key.pem"
+                .to_owned()
+        )
+    );
+    save((ca.issue(2020..2040).0, ca.issue(2020..2040).1), 0o600);
+    assert_eq!(
+        at("2030-01-01"),
+        Err(
+            "server.key_file key.pem: it isn't the key of the first certificate in cert_file"
+                .to_owned()
+        )
+    );
+}
+
 /// The command runs, since that alone shows whether it prints a key.
 #[tokio::test]
 async fn a_command_is_tried() {

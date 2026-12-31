@@ -111,6 +111,18 @@ pub(super) fn overloaded(api: Api, message: &str) -> Response<ResBody> {
     res
 }
 
+/// The answer to plain HTTP from another machine, for a gateway with a
+/// certificate. A redirect would let the client go on sending its token first
+/// where others can read it.
+pub(super) fn needs_https(api: Option<Api>) -> Response<ResBody> {
+    error(
+        api.unwrap_or(Api::Messages),
+        StatusCode::BAD_REQUEST,
+        "invalid_request_error",
+        "this gateway has a certificate, so its address begins with https://",
+    )
+}
+
 /// A response with `status` and no body.
 pub(super) fn empty(status: StatusCode) -> Response<ResBody> {
     let mut res = Response::new(Either::Left(Full::new(Bytes::new())));

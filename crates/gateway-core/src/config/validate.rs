@@ -72,6 +72,8 @@ struct RawSecret {
 #[serde(deny_unknown_fields)]
 struct RawServer {
     listen: Option<String>,
+    cert_file: Option<PathBuf>,
+    key_file: Option<PathBuf>,
     max_request_body_bytes: Option<u64>,
     max_concurrent_requests: Option<usize>,
     drain_delay: Option<String>,
@@ -130,6 +132,7 @@ fn validate_server(raw: RawServer, authenticated: bool) -> Result<Server, Config
     };
     Ok(Server {
         listen,
+        certificate: validate_certificate(raw.cert_file, raw.key_file)?,
         max_request_body_bytes: nonzero(
             raw.max_request_body_bytes
                 .unwrap_or(DEFAULT_MAX_REQUEST_BODY_BYTES),
@@ -150,6 +153,40 @@ fn validate_server(raw: RawServer, authenticated: bool) -> Result<Server, Config
             "server.shutdown_grace",
         )?,
     })
+}
+
+fn validate_certificate(
+    cert_file: Option<PathBuf>,
+    key_file: Option<PathBuf>,
+) -> Result<Option<Certificate>, ConfigError> {
+    let (cert_file, key_file) = match (cert_file, key_file) {
+        (None, None) => return Ok(None),
+        (Some(cert_file), Some(key_file)) => (cert_file, key_file),
+        _ => {
+            return Err(ConfigError::Invalid(
+                "server: cert_file and key_file go together",
+            ));
+        }
+    };
+    for (path, field) in [
+        (&cert_file, "server.cert_file"),
+        (&key_file, "server.key_file"),
+    ] {
+        let path = path.as_os_str().as_encoded_bytes();
+        if path.is_empty() {
+            return Err(ConfigError::Empty(field));
+        }
+        // A message about the file would show it, and it may be the key.
+        if path.contains(&b'\n') {
+            return Err(ConfigError::Invalid(
+                "server: cert_file and key_file are the paths of two files, not what is in them",
+            ));
+        }
+    }
+    Ok(Some(Certificate {
+        cert_file,
+        key_file,
+    }))
 }
 
 /// The address to listen at that the setting `field` names.

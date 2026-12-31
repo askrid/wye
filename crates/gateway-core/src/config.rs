@@ -204,11 +204,22 @@ pub struct Otlp {
     pub service_name: String,
 }
 
+/// The files of the gateway's own certificate, both PEM.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Certificate {
+    /// The certificate, and after it those that lead to its CA.
+    pub cert_file: PathBuf,
+    /// The private key that belongs to it.
+    pub key_file: PathBuf,
+}
+
 /// The listener and its limits (`[server]`).
 #[derive(Debug, Clone)]
 pub struct Server {
     /// A loopback address unless `[auth]` is set.
     pub listen: SocketAddr,
+    /// What HTTPS needs. With it, other machines can't use plain HTTP.
+    pub certificate: Option<Certificate>,
     /// Largest request body; a larger one is refused with `413`.
     pub max_request_body_bytes: u64,
     /// Requests in flight (until their response body ends) before new

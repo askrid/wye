@@ -61,6 +61,7 @@ Wye keeps nothing between requests, so copies of it never have to agree. That ru
 
 - Rate limits, quotas and budgets across requests. A database makes even one gateway something to back up. Counters that copies share either slow each request or let some through. A balance inside a token can be spent twice, on two copies.
 - Caching answers, or remembering that a provider was slow.
+- Getting certificates by itself, as Caddy does. Every copy would order its own, or they'd need a place to share one.
 - Ending an agent's loop, or capping a session.
 
 Others go against passing requests on as they are:

@@ -2,8 +2,9 @@
 //! what to change if it doesn't.
 //!
 //! Each secret it names is checked to be present (never printed) and closed
-//! to other users, each file to parse, each identity provider to publish its
-//! keys, and each provider and the OTLP endpoint to answer over the network.
+//! to other users, each file to parse, the gateway's certificate to be valid
+//! today, each identity provider to publish its keys, and each provider and
+//! the OTLP endpoint to answer over the network.
 //! A provider gets one empty `POST` without a key at the address of its API,
 //! so DNS, TCP, TLS (with the configured extra roots), HTTP, and the path are
 //! proven while no model runs and nothing is billed. With `--offline`, only
@@ -15,7 +16,7 @@
 use std::{path::Path, sync::Arc, time::Instant};
 
 use gateway_core::{
-    config::{Config, KeySource, ProviderKey, Secret, Upstream},
+    config::{Certificate, Config, KeySource, ProviderKey, Secret, Upstream},
     route::RouteId,
 };
 use http::{Method, Request, StatusCode, Uri};
@@ -31,8 +32,11 @@ use super::{
 use crate::{
     fetch::{self, Fetcher},
     proxy::Proxy,
-    startup::{issuer_keys, open_to_others, otlp_headers, upstream_auth, upstream_roots},
-    utc,
+    startup::{
+        Validity, https, issuer_keys, open_to_others, otlp_headers, upstream_auth, upstream_roots,
+        validity,
+    },
+    tls, utc,
 };
 
 mod compare;
@@ -60,6 +64,8 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
             None
         });
         let proxy = proxy.as_ref();
+        let certificate = config.server.certificate.as_ref();
+        checks.extend(certificate.map(|files| certificate_of(files, dir, utc::now())));
         checks.extend(key_sets(config, dir, proxy, |_| true));
         checks.extend(fetch::block_on(services(config, dir, proxy))?);
     }
@@ -102,6 +108,41 @@ fn report(checks: &[Check]) -> (String, bool) {
         _ => format!("{failed} of {all} failed\n"),
     });
     (out, failed == 0)
+}
+
+/// The gateway's certificate is valid at `now`, in Unix seconds, and its key
+/// belongs to it and is closed to other users.
+fn certificate_of(files: &Certificate, config_dir: &Path, now: u64) -> Check {
+    https(files, config_dir).map_err(|e| e.to_string())?;
+    if let Some(why) = open_to_others(&config_dir.join(&files.key_file)) {
+        return Err(format!("server.key_file {why}"));
+    }
+    let Validity {
+        begins,
+        ends,
+        known,
+    } = tls::roots(&[])
+        .and_then(|public| validity(files, config_dir, now, &public))
+        .map_err(|e| e.to_string())?;
+    let file = config_dir.join(&files.cert_file);
+    if now < begins || now > ends {
+        let when = if now < begins {
+            format!("isn't valid before {}", utc::readable(begins))
+        } else {
+            format!("was valid until {}", utc::readable(ends))
+        };
+        return Err(format!("server.cert_file {} {when}", file.display()));
+    }
+    let callers = if known {
+        ""
+    } else {
+        ", for programs that know its CA. If that is a public one, the file lacks the \
+         certificates in between"
+    };
+    Ok(format!(
+        "server: the certificate is valid until {}{callers}",
+        utc::readable(ends)
+    ))
 }
 
 /// The keys of each identity provider can be read, or at least of those that

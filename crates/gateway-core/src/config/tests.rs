@@ -118,6 +118,39 @@ fn an_address_that_is_not_one_is_refused_with_an_example() {
 }
 
 #[test]
+fn https_needs_a_certificate_and_its_key() {
+    assert_eq!(server("").unwrap().server.certificate, None);
+    let both = "cert_file = \"tls/chain.pem\"\nkey_file = \"/run/secrets/key.pem\"";
+    assert_eq!(
+        server(both).unwrap().server.certificate,
+        Some(Certificate {
+            cert_file: "tls/chain.pem".into(),
+            key_file: "/run/secrets/key.pem".into(),
+        })
+    );
+    let together = "server: cert_file and key_file go together";
+    for (lines, why) in [
+        ("cert_file = \"chain.pem\"", together),
+        ("key_file = \"key.pem\"", together),
+        (
+            "cert_file = \"\"\nkey_file = \"key.pem\"",
+            "server.cert_file must not be empty",
+        ),
+        (
+            "cert_file = \"chain.pem\"\nkey_file = \"\"",
+            "server.key_file must not be empty",
+        ),
+        // Doesn't repeat the key.
+        (
+            "cert_file = \"chain.pem\"\nkey_file = \"\"\"-----BEGIN PRIVATE KEY-----\nSECRET\"\"\"",
+            "server: cert_file and key_file are the paths of two files, not what is in them",
+        ),
+    ] {
+        assert_eq!(server(lines).unwrap_err().to_string(), why, "{lines}");
+    }
+}
+
+#[test]
 fn rejects_unknown_fields() {
     let err = parse(&format!("{FORWARDING}api_key = \"sk-secret\"")).unwrap_err();
     assert!(matches!(err, ConfigError::Parse(_)));

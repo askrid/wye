@@ -74,7 +74,11 @@ fn serve(parsed: &Parsed<'_>, env: impl Env + Copy + Send + 'static) -> Result<(
             None => None,
         };
         message(format_args!(
-            "{LISTENING}http://{} (version {}, {} {}, usage log {usage_shown}{metrics_at}{})",
+            "{LISTENING}{}://{} (version {}, {} {}, usage log {usage_shown}{metrics_at}{})",
+            match found.config.server.certificate {
+                Some(_) => "https",
+                None => "http",
+            },
             listener.local_addr()?,
             env!("CARGO_PKG_VERSION"),
             if found.written {

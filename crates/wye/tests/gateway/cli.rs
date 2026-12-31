@@ -81,7 +81,8 @@ impl Running {
 /// The address in the first line of a gateway's messages.
 pub(super) fn listens_on(message: &str) -> SocketAddr {
     message
-        .split_once("wye: listening on http://")
+        .split_once("wye: listening on ")
+        .and_then(|(_, rest)| rest.split_once("://"))
         .and_then(|(_, rest)| rest.split(' ').next())
         .unwrap_or_else(|| panic!("{message}"))
         .parse()

@@ -15,7 +15,7 @@ I'm a team of one, and on a subscription, so the setup on this page has only run
 
    The config has an entry for Anthropic and one for OpenAI. If you use only one of them, delete the other. The second command prints Alice's token, and [the config keeps only its hash](tokens.md#making-a-token). In Wye 0.2 it's `wye token issue alice -c wye.toml --out alice.token`, and the first command writes no entry for OpenAI unless you add `--openai`.
 
-2. [Run the gateway on a server](server.md) with this config. The server is also where your API keys go, and it needs something in front that holds a certificate, since Wye speaks plain HTTP.
+2. [Run the gateway on a server](server.md) with this config. The server is also where your API keys go. It needs [a certificate](server.md#https), because your team sends it tokens and prompts.
 
 ## What each developer does
 

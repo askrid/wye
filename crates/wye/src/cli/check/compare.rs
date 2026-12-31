@@ -11,8 +11,8 @@ use std::{cmp::Ordering, fmt::Debug, path::Path};
 
 use gateway_core::{
     config::{
-        Auth, Config, IdentityProvider, KeySource, ProviderKey, Routes, Server, Token, Upstream,
-        UpstreamHttpVersion,
+        Auth, Certificate, Config, IdentityProvider, KeySource, ProviderKey, Routes, Server, Token,
+        Upstream, UpstreamHttpVersion,
     },
     duration::show,
     policy::ModelPattern,
@@ -193,6 +193,14 @@ fn compare(old: &Config, new: &Config) -> Comparison {
     } else if from != to {
         diff.change(format!("server.listen: {from} -> {to}"));
     }
+    match (&old.server.certificate, &server.certificate) {
+        (Some(_), None) => {
+            diff.widen("server.cert_file removed: other machines may use plain HTTP")
+        }
+        (None, Some(_)) => diff.narrow("server.cert_file added: other machines need HTTPS"),
+        (Some(from), Some(to)) => diff.settings("server.", files(from), files(to)),
+        (None, None) => {}
+    }
     diff.settings("server.", limits(&old.server), limits(server));
     match (&old.auth, new_auth) {
         (Some(_), None) => diff.widen("[auth] removed: no gateway token is required"),
@@ -228,10 +236,23 @@ fn compare(old: &Config, new: &Config) -> Comparison {
     diff
 }
 
-/// The settings of `[server]` besides `listen`.
+/// The files of the gateway's certificate.
+fn files(certificate: &Certificate) -> Settings<2> {
+    let Certificate {
+        cert_file,
+        key_file,
+    } = certificate;
+    [
+        ("cert_file", cert_file.display().to_string()),
+        ("key_file", key_file.display().to_string()),
+    ]
+}
+
+/// The settings of `[server]` besides its address and certificate.
 fn limits(server: &Server) -> Settings<4> {
     let Server {
         listen: _,
+        certificate: _,
         max_request_body_bytes,
         max_concurrent_requests,
         drain_delay,

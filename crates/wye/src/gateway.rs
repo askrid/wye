@@ -4,6 +4,7 @@ use std::{
     collections::HashMap,
     convert::Infallible,
     fmt,
+    net::IpAddr,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -25,6 +26,7 @@ use gateway_core::{
 use http::{HeaderName, Method, Request, Response, StatusCode};
 use http_body_util::{Either, Full};
 use hyper::body::Incoming;
+use rustls::ServerConfig;
 
 use crate::{
     Resources, StartupError,
@@ -33,6 +35,7 @@ use crate::{
     failover::Bounds,
     gauge::Gauge,
     message,
+    server::same_machine,
     startup::Tried,
     upstream::{PoolClock, Upstream, UpstreamBody, watch_for_sleep},
     usage_log::{
@@ -97,6 +100,12 @@ pub struct Gateway {
     /// What was counted since the process started.
     pub(crate) metrics: Arc<Metrics>,
     draining: AtomicBool,
+    /// What HTTPS connections need, if the gateway has a certificate. Other
+    /// machines can't use plain HTTP then.
+    pub(crate) https: Option<Arc<ServerConfig>>,
+    /// Which clients count as programs on this machine: those that
+    /// `server::same_machine` says, but for tests.
+    pub(crate) same_machine: fn(IpAddr, IpAddr) -> bool,
     /// Open client connections `serve` accepts at once.
     pub(crate) max_connections: usize,
     pub(crate) drain_delay: Duration,
@@ -187,6 +196,8 @@ impl Gateway {
             in_flight,
             max_concurrent_requests: config.server.max_concurrent_requests,
             draining: AtomicBool::new(false),
+            https: resources.https,
+            same_machine,
             max_connections: config.server.max_connections(),
             drain_delay: config.server.drain_delay,
             shutdown_grace: config.server.shutdown_grace,
@@ -212,6 +223,16 @@ impl Gateway {
     pub fn with_client_write_timeout(self, client_write_timeout: Duration) -> Self {
         Self {
             client_write_timeout,
+            ..self
+        }
+    }
+
+    /// The gateway that takes every client for one on another machine, so a
+    /// test needs no second machine.
+    #[doc(hidden)]
+    pub fn with_distant_clients(self) -> Self {
+        Self {
+            same_machine: |_, _| false,
             ..self
         }
     }
@@ -322,13 +343,24 @@ impl Gateway {
         self.draining.store(true, Ordering::Relaxed);
     }
 
-    pub(crate) async fn handle(&self, req: Request<Incoming>, log: &UsageLog) -> Response<ResBody> {
+    /// The answer to `req`, whose connection is `exposed` if others on the
+    /// network can read it.
+    pub(crate) async fn handle(
+        &self,
+        req: Request<Incoming>,
+        log: &UsageLog,
+        exposed: bool,
+    ) -> Response<ResBody> {
         let path = req.uri().path();
         let known = match *req.method() {
             Method::POST => api::endpoint(path),
             _ => None,
         };
-        let Some(endpoint) = known.or_else(|| api::other_endpoint(path, req.headers())) else {
+        let endpoint = known.or_else(|| api::other_endpoint(path, req.headers()));
+        if exposed && self.https.is_some() {
+            return responses::needs_https(endpoint.map(|endpoint| endpoint.api));
+        }
+        let Some(endpoint) = endpoint else {
             return self.local(&req);
         };
         let api = endpoint.api;

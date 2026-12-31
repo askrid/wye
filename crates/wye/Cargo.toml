@@ -31,6 +31,10 @@ serde_json = { workspace = true, features = ["std"] }
 socket2.workspace = true
 # fs: the usage log file (`serve --usage-log`), written off the workers.
 tokio = { workspace = true, features = ["fs", "io-std", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+# The gateway's own HTTPS (already in the graph via hyper-rustls).
+tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
+# Either a plain or an encrypted connection (already in the graph via h2).
+tokio-util.workspace = true
 toml = { workspace = true, features = ["parse", "serde", "std"] }
 # The connector trait, to bound the TLS handshake (already in the graph via hyper-util).
 tower-service.workspace = true

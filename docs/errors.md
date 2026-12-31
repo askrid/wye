@@ -31,6 +31,7 @@ jq -r 'select(.outcome != "completed")
 | Status | Message | Why |
 |---|---|---|
 | 400 | `request has no model`, and others like it | The body isn't the JSON that the API expects |
+| 400 | `this gateway has a certificate …` | Its address begins with `https://`. Plain `http://` works only [on the gateway's own machine](server.md#a-certificate-of-your-own) |
 | 401 | `invalid or missing gateway token` | `wye explain` [knows the reason](tokens.md#when-a-token-is-refused) |
 | 403 | `… may not use the model …` | [The token or the config](tokens.md#models) doesn't allow it |
 | 403 | `… exceeds the output-token ceiling …` or `… is required: the output-token ceiling is …` | The request asks for more output than allowed, or doesn't say how much. [Claude Code and Codex](tokens.md#output-tokens) both run into this |

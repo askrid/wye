@@ -133,7 +133,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncWrite for ClientSocket<T> {
         let end = match this.linger {
             Some(end) => end,
             None => {
-                ready!(Pin::new(&mut this.io).poll_shutdown(cx))?;
+                // An encrypted connection has something to write first.
+                let closed = Pin::new(&mut this.io).poll_shutdown(cx);
+                ready!(this.observe(cx, closed))?;
                 // No upload: many clients notice the close only at their next
                 // request, and stopping would wait for each of them.
                 if this.stopping.load(Ordering::Relaxed) && !this.answered {
@@ -163,13 +165,13 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncWrite for ClientSocket<T> {
 #[cfg(test)]
 mod tests {
     use tokio::{
-        io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex},
+        io::{AsyncReadExt, AsyncWriteExt, BufWriter, DuplexStream, duplex},
         time::{sleep, timeout},
     };
 
     use super::*;
 
-    fn socket(io: DuplexStream) -> ClientSocket<DuplexStream> {
+    fn socket<T>(io: T) -> ClientSocket<T> {
         ClientSocket::new(io, Duration::from_secs(60), Arc::default())
     }
 
@@ -183,6 +185,18 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
         let mut buf = [0; 64];
         server.read_exact(&mut buf).await.unwrap();
+    }
+
+    /// What waits to be written then is the end of an encrypted connection.
+    #[tokio::test(start_paused = true)]
+    async fn a_close_blocked_past_the_timeout_fails() {
+        let (server, _client) = duplex(64);
+        let mut io = socket(BufWriter::new(server));
+        io.write_all(&[0; 65]).await.unwrap();
+        let started = Instant::now();
+        let closed = timeout(Duration::from_secs(600), io.shutdown()).await;
+        assert_eq!(closed.unwrap().unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(started.elapsed().as_secs(), 60);
     }
 
     #[tokio::test(start_paused = true)]

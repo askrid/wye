@@ -10,6 +10,12 @@
 # The address Wye listens on. If other machines can reach it, Wye needs
 # `[auth]`.
 listen = "127.0.0.1:9930"
+# A certificate and its private key, for HTTPS without a proxy in front of Wye.
+# Both are PEM files. The first holds the server's certificate, and after it
+# those that lead to the CA. Other machines then need `https://`, and programs
+# on this one can use either.
+#cert_file = "fullchain.pem"
+#key_file = "privkey.pem"
 # The largest request in bytes, 32 MiB. Anthropic takes up to 128 MB, Claude
 # Platform on AWS 32 MB, and Bedrock 20 MB. Files for `/v1/files` can be larger.
 max_request_body_bytes = 33554432
