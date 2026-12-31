@@ -536,6 +536,77 @@ async fn a_failing_export_says_why_once() {
     );
 }
 
+/// Records, exports and messages have no word of what was asked or answered,
+/// and no key, with everything on that reads a request's body.
+#[cfg(unix)]
+#[tokio::test]
+async fn prompts_answers_and_keys_are_written_nowhere() {
+    const ANSWER: &str = concat!(
+        "event: message_start\n",
+        "data: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-x\",\"usage\":{\"input_tokens\":4321}}}\n\n",
+        "event: content_block_start\n",
+        "data: {\"type\":\"content_block_start\",\"content_block\":{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{}}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"SECRET\"}}\n\n",
+        "event: message_stop\n",
+        "data: {\"type\":\"message_stop\"}\n\n",
+    );
+    const PROMPT: &str = r#"{"model":"claude-x","temperature":1,"system":"SECRET","tools":[{"name":"Bash","description":"SECRET"}],"messages":[{"role":"user","content":"SECRET"}]}"#;
+    let provider: Handler = Arc::new(|seen| {
+        Box::pin(async move {
+            // The second request is refused with its own words.
+            match seen.uri.query() {
+                None => sse(full(StatusCode::OK, ANSWER)),
+                Some(_) => full(StatusCode::BAD_REQUEST, r#"{"error":"SECRET"}"#),
+            }
+        })
+    });
+    let (upstream, _) = spawn_counted(provider).await;
+    let (collect, mut exported) = recording(|seen| seen.body);
+    let (collector, _) = spawn_counted(collect).await;
+    let dir = TempDir::new("private");
+    let sections = format!(
+        "[telemetry]\notlp_endpoint = \"http://{collector}\"\n\
+         [cache_diagnostics]\nhash_key = {{ env = \"HASH_KEY\" }}\n\
+         [upgrade_check]\ntargets = [\"claude-sonnet-5-5\"]\n"
+    );
+    let mut command = wye();
+    command.env("HASH_KEY", "SECRET".repeat(6));
+    let mut running = serve_by(command, &dir, upstream, &sections, &[]);
+    let written = tokio::task::spawn_blocking(move || {
+        let mut said = running.stderr_lines();
+        let first = said.next().unwrap();
+        let addr = listens_on(&first);
+        for path in ["/v1/messages", "/v1/messages?user=SECRET"] {
+            let head = format!(
+                "POST {path} HTTP/1.1\r\nhost: localhost\r\nx-api-key: SECRET\r\n\
+                 content-length: {}\r\nconnection: close\r\n\r\n",
+                PROMPT.len()
+            );
+            let mut stream = std::net::TcpStream::connect(addr).unwrap();
+            std::io::Write::write_all(&mut stream, (head + PROMPT).as_bytes()).unwrap();
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).unwrap();
+            assert!(answer.contains("SECRET"), "{answer}");
+        }
+        running.terminate();
+        let records = lines(running.0.stdout.take().unwrap());
+        [first].into_iter().chain(said).chain(records).collect()
+    });
+    let mut written: Vec<String> = written.await.unwrap();
+    while let Ok(body) = exported.try_recv() {
+        written.push(String::from_utf8(body.to_vec()).unwrap());
+    }
+    let named = |what: &str| written.iter().filter(|text| text.contains(what)).count();
+    assert!(
+        named("4321") >= 3,
+        "a record, a log and a metric: {written:?}"
+    );
+    assert!(named("prompt_hashes") >= 2, "{written:?}");
+    assert!(named("upgrade_issues") >= 2, "{written:?}");
+    assert_eq!(named("SECRET"), 0, "{written:?}");
+}
+
 /// A collector that takes a connection and never answers costs two seconds at
 /// the end. The records it didn't take are counted, and it is a clean stop.
 #[cfg(unix)]

@@ -192,6 +192,58 @@ impl Line<'_> {
     }
 }
 
+/// A line that has every field, for the test that the report reads each.
+#[cfg(test)]
+pub(crate) fn full() -> Vec<u8> {
+    let mut scanner = gateway_core::usage::MessagesUsageScanner::new();
+    scanner.feed(
+        b"event: content_block_start\ndata: {\"type\":\"content_block_start\",\
+          \"content_block\":{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{}}}\n\n",
+    );
+    let calls = scanner.finish().tool_calls.unwrap();
+    let mut line = Vec::new();
+    push_line(
+        &mut line,
+        &Line {
+            unix_ms: 1,
+            outcome: Outcome::UpstreamError(UpstreamError::Closed),
+            upstream_error: Some("closed"),
+            duration_ms: 1.5,
+            upstream: Some("a"),
+            subject: Some("alice"),
+            client: Some("codex"),
+            session_id: Some("s"),
+            request_class: Some("compaction"),
+            agent_id: Some("1"),
+            prompt_id: Some("p"),
+            compaction: Some("auto"),
+            tool_durations: Some(ToolDurations(b"Bash=7")),
+            model: Some("m"),
+            input_tokens: Some(1),
+            output_tokens: Some(2),
+            cache_creation_input_tokens: Some(3),
+            cache_read_input_tokens: Some(4),
+            cost: Some(5),
+            cost_status: Some("exact"),
+            tool_calls: Some(ToolCallsField(&calls)),
+            cache_miss: Some(CacheMiss::Compaction),
+            upgrade_issues: Some(UpgradeIssues {
+                findings: gateway_core::upgrade::Findings {
+                    sampling: true,
+                    ..Default::default()
+                },
+                targets: &[Target::new("claude-opus-5-5").unwrap()],
+            }),
+            failovers: &[RejectedAttempt {
+                upstream: "b".into(),
+                reason: gateway_core::route::FailoverReason::Connect,
+            }],
+            ..Line::blank()
+        },
+    );
+    line
+}
+
 fn outcome<S: Serializer>(outcome: &Outcome, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.serialize_str(outcome.as_str())
 }

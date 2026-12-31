@@ -63,8 +63,6 @@ pub(crate) async fn assert_quiet<T: std::fmt::Debug>(rx: &mut mpsc::Receiver<T>,
 pub(crate) struct Harness {
     /// Where the gateway listens.
     pub(crate) gateway: SocketAddr,
-    /// The gateway it serves, for what a test cannot cause from outside.
-    pub(crate) state: Arc<Gateway>,
     /// The config the gateway serves, for `explain` to answer from.
     pub(crate) config: Config,
     /// Requests the mock upstream received.
@@ -165,19 +163,12 @@ impl Harness {
     ) -> Self {
         let hits = Arc::new(AtomicUsize::new(0));
         let upstream = spawn_upstream(handler, Arc::clone(&hits), Some(ca), mock_max_streams).await;
-        let resources = with_upstreams(vec![UpstreamResources {
-            auth: UpstreamAuth::api_key(PROVIDER_KEY).unwrap(),
-            extra_roots: if trusted {
-                vec![ca.ca_cert()]
-            } else {
-                Vec::new()
-            },
-        }]);
-        // The entry `upstream` writes, over TLS.
-        let entry = format!(
-            "[[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://{upstream}\"\n\
-             provider_key = {{ env = \"UNUSED\" }}\n{upstream_extra}\n"
-        );
+        let resources = if trusted {
+            with_upstreams(vec![trusting(ca, PROVIDER_KEY)])
+        } else {
+            keyed_resources()
+        };
+        let entry = over_tls(&self::upstream(upstream, upstream_extra));
         Self::launch_config(&config("", &entry), resources, hits).await
     }
 
@@ -235,7 +226,7 @@ impl Harness {
         let (shutdown, shutdown_rx) = oneshot::channel::<()>();
         let served = tokio::spawn(wye::serve(
             listener,
-            Arc::clone(&gateway),
+            gateway,
             async move {
                 let _ = shutdown_rx.await;
             },
@@ -244,7 +235,6 @@ impl Harness {
         ));
         Self {
             gateway: addr,
-            state: gateway,
             config,
             upstream_hits,
             client: Client::builder(TokioExecutor::new()).build_http(),
@@ -345,6 +335,14 @@ impl Harness {
             .unwrap()
     }
 
+    /// Sends a Messages request with `body` and expects `200`, read to its
+    /// end.
+    pub(crate) async fn send_ok(&self, body: impl Into<Bytes>) {
+        let res = self.send(messages(), body).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        read_body(res).await;
+    }
+
     /// A connection to the gateway that has sent `head`, for requests the
     /// client cannot send.
     pub(crate) async fn raw(&self, head: &[u8]) -> tokio::net::TcpStream {
@@ -393,6 +391,14 @@ pub(crate) fn keyed_resources() -> Resources {
     )])
 }
 
+/// The provider key `key`, for an upstream whose certificate is `ca`'s.
+pub(crate) fn trusting(ca: &TestCa, key: &str) -> UpstreamResources {
+    UpstreamResources {
+        auth: UpstreamAuth::api_key(key).unwrap(),
+        extra_roots: vec![ca.ca_cert()],
+    }
+}
+
 /// A config on a free loopback port with a 1 KiB body limit, `server_extra`
 /// lines in `[server]`, then `rest`: upstream entries and other sections.
 pub(crate) fn config(server_extra: &str, rest: &str) -> String {
@@ -420,6 +426,11 @@ pub(crate) fn upstream(addr: SocketAddr, lines: &str) -> String {
         "[[upstreams]]\n{provider}base_url = \"http://{addr}{version}\"\n\
          provider_key = {{ env = \"UNUSED\" }}\n{lines}\n"
     )
+}
+
+/// The upstream entry `lines`, reached over TLS.
+pub(crate) fn over_tls(lines: &str) -> String {
+    lines.replace("http:", "https:")
 }
 
 /// A Messages request as Claude Code sends it: its version and beta

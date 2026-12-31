@@ -15,9 +15,7 @@ fn headers_and_body(seen: Seen) -> (HeaderMap, Bytes) {
 async fn an_alias_is_replaced_in_place_and_recorded() {
     let (h, mut seen) = Harness::recorded(headers_and_body, ALIASES).await;
     let body = r#"{"model":"coding","max_tokens":1,"messages":[{"role":"user","content":"hi"}]}"#;
-    let res = h.send(messages(), body).await;
-    assert_eq!(res.status(), StatusCode::OK);
-    read_body(res).await;
+    h.send_ok(body).await;
     let (headers, forwarded) = seen.recv().await.unwrap();
     assert_eq!(forwarded, body.replace("coding", "claude-opus-5-5"));
     assert_eq!(headers["content-length"], forwarded.len().to_string());

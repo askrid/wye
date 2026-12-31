@@ -238,9 +238,7 @@ async fn bedrock_gets_an_api_key_and_its_own_model_ids() {
             r#"{"model":"anthropic.claude-opus-5-5","max_tokens":1}"#,
         ),
     ] {
-        let res = h.send(messages(), sent).await;
-        assert_eq!(res.status(), StatusCode::OK);
-        read_body(res).await;
+        h.send_ok(sent).await;
         let (headers, body) = rx.recv().await.unwrap();
         assert_eq!(body, received);
         assert_eq!(

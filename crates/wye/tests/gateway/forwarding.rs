@@ -340,6 +340,64 @@ async fn the_provider_gets_its_own_address_however_the_client_spelled_the_path()
     }
 }
 
+/// A request may name another server in its first line. With a token it goes
+/// to the provider all the same, so Wye is no open proxy and nobody else gets
+/// the provider's key. Without `[auth]` it's refused, as a web page's is.
+#[tokio::test]
+async fn a_request_for_another_server_never_reaches_it() {
+    let key = keypair();
+    let head = format!(
+        "POST http://elsewhere.example/v1/messages HTTP/1.1\r\n\
+         host: elsewhere.example\r\nauthorization: Bearer {}\r\n\
+         connection: close\r\ncontent-length: 2\r\n\r\n{{}}",
+        token(&key, "alice", None, None)
+    );
+    let answer = async |h: &Harness| {
+        let mut answer = String::new();
+        let mut client = h.raw(head.as_bytes()).await;
+        tokio::io::AsyncReadExt::read_to_string(&mut client, &mut answer)
+            .await
+            .unwrap();
+        answer
+    };
+
+    let (h, mut seen) = Harness::recorded(|seen| seen, &auth_section(&key, "")).await;
+    let allowed = answer(&h).await;
+    assert!(allowed.starts_with("HTTP/1.1 200 OK\r\n"), "{allowed}");
+    let sent = seen.recv().await.unwrap();
+    assert_eq!(sent.uri, "/v1/messages");
+    assert_ne!(sent.headers["host"], "elsewhere.example");
+    assert_eq!(sent.headers["x-api-key"], PROVIDER_KEY);
+
+    let (h, mut seen) = Harness::recorded(|seen| seen, "").await;
+    let refused = answer(&h).await;
+    assert!(
+        refused.starts_with("HTTP/1.1 403 Forbidden\r\n"),
+        "{refused}"
+    );
+    assert!(seen.try_recv().is_err());
+}
+
+/// Following a redirect would take the provider's key to a server that the
+/// config doesn't name, so the client gets it as it is.
+#[tokio::test]
+async fn a_redirect_goes_back_to_the_client() {
+    let (elsewhere, reached) = spawn_counted(ok()).await;
+    let location = format!("http://{elsewhere}/v1/messages");
+    let sent = location.clone();
+    let redirect = answering(move || {
+        let mut res = full(StatusCode::TEMPORARY_REDIRECT, "");
+        res.headers_mut().insert("location", sent.parse().unwrap());
+        res
+    });
+    let h = Harness::provider_key(redirect).await;
+    let res = h.send(messages(), "{}").await;
+    assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(res.headers()["location"], location);
+    read_body(res).await;
+    assert_eq!(reached.load(Ordering::Relaxed), 0);
+}
+
 /// A provider on this machine without a key gets none, and not what the
 /// caller sent either: with `[auth]` that is a gateway token.
 #[tokio::test]

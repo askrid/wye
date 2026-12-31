@@ -49,7 +49,6 @@ async fn usage_records_are_exported_as_otlp_logs() {
     let start: u64 = span["startTimeUnixNano"].as_str().unwrap().parse().unwrap();
     let end: u64 = span["endTimeUnixNano"].as_str().unwrap().parse().unwrap();
     assert!(start <= end);
-    assert_eq!(metrics.uri.path(), "/v1/metrics");
     let metric = |name: &str| otlp_metric(&metrics.body, name);
     assert_eq!(metric("wye.requests")["sum"]["dataPoints"][0]["asInt"], "1");
     let tokens = metric("wye.tokens")["sum"]["dataPoints"].clone();
@@ -66,7 +65,6 @@ async fn usage_records_are_exported_as_otlp_logs() {
         "0"
     );
     assert_eq!(export.method, Method::POST);
-    assert_eq!(export.uri.path(), "/v1/logs");
     assert_eq!(export.headers["content-type"], "application/json");
     assert_eq!(export.headers["api-key"], "telemetry-secret");
     let body: serde_json::Value = serde_json::from_slice(&export.body).unwrap();

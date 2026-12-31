@@ -91,10 +91,44 @@ async fn http_version_pins_the_upstream_protocol() {
     }
 }
 
+/// What a stalled client can hold back is its own stream's window, 256 KiB,
+/// and never the connection's, which has room for thousands of them. hyper's
+/// own 5 MiB would be full after twenty on one connection, and every other
+/// client on it would wait.
+#[tokio::test]
+async fn a_connection_has_room_for_every_stalled_stream() {
+    const INITIAL_WINDOW_SIZE: u16 = 0x4;
+    let ca = Arc::new(TestCa::generate());
+    let (addr, frames) = first_frames(Arc::clone(&ca)).await;
+    let resources = with_upstreams(vec![trusting(&ca, PROVIDER_KEY)]);
+    let config = config("", &over_tls(&upstream(addr, "")));
+    let h = Harness::launch_config(&config, resources, Arc::default()).await;
+    let res = h.send(messages(), "{}").await;
+    assert_eq!(res.status(), StatusCode::BAD_GATEWAY, "the peer hung up");
+
+    let frames = frames.await.unwrap();
+    let number = |bytes: &[u8]| u32::from_be_bytes(bytes.try_into().unwrap());
+    let stream_window = frames
+        .iter()
+        .filter(|f| f.kind == H2Frame::SETTINGS)
+        .flat_map(|f| f.payload.chunks(6))
+        .find(|setting| setting[..2] == INITIAL_WINDOW_SIZE.to_be_bytes())
+        .map(|setting| number(&setting[2..]));
+    assert_eq!(stream_window, Some(256 * 1024), "{frames:?}");
+    // The connection starts with 65,535 bytes, whatever the settings say.
+    let connection_window = 65_535
+        + frames
+            .iter()
+            .filter(|f| f.kind == H2Frame::WINDOW_UPDATE && f.stream == 0)
+            .map(|f| number(&f.payload))
+            .sum::<u32>();
+    assert_eq!(connection_window, (1 << 31) - 1, "the most HTTP/2 allows");
+}
+
+/// Four on each connection, so together they stay below hyper's own window
+/// for it: what it takes to fill that one is in the test above.
 #[tokio::test]
 async fn clients_that_stop_reading_do_not_stall_other_streams() {
-    // Four per upstream lane: enough to fill a lane's connection window if
-    // that, not each stream's own window, bounded what stalled streams buffer.
     const STALLED: usize = 256;
     let ca = TestCa::generate();
     let large = Bytes::from(vec![b'x'; 16 << 20]);

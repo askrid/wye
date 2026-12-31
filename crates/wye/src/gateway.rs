@@ -6,7 +6,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use bytes::Bytes;
@@ -60,6 +60,8 @@ pub struct Gateway {
     /// The clock the upstreams' pooled connections age by, which counts the
     /// host's sleeps.
     pool_clock: PoolClock,
+    /// What tells a sleep: `SystemTime::now`, but for tests.
+    wall_clock: fn() -> SystemTime,
     /// Models any gateway token may use; `None` allows every model.
     models: Option<Vec<ModelPattern>>,
     /// Largest output-token maximum any request may ask for.
@@ -136,6 +138,7 @@ impl Gateway {
             verifier: resources.verifier,
             routes,
             pool_clock,
+            wall_clock: SystemTime::now,
             models: config.auth.as_ref().and_then(|auth| auth.models.clone()),
             max_output_tokens: config.auth.as_ref().and_then(|auth| auth.max_output_tokens),
             catalog: config.discovery.as_ref().map(|discovery| {
@@ -196,18 +199,18 @@ impl Gateway {
         }
     }
 
-    /// As if the host had slept for `slept`: the upstreams' pooled
-    /// connections are not reused, as after a real sleep, so a test need
-    /// not sleep the machine.
+    /// The gateway with another wall clock than the system's: one that jumps
+    /// ahead looks like a sleep of the host, so a test need not sleep the
+    /// machine.
     #[doc(hidden)]
-    pub fn host_slept(&self, slept: Duration) {
-        self.pool_clock.host_slept(slept);
+    pub fn with_wall_clock(self, wall_clock: fn() -> SystemTime) -> Self {
+        Self { wall_clock, ..self }
     }
 
     /// Watches for the host's sleeps, which age the upstreams' pooled
     /// connections, until dropped.
     pub(crate) fn watch_for_sleep(&self) -> impl Future<Output = ()> + Send + 'static {
-        watch_for_sleep(self.pool_clock.clone())
+        watch_for_sleep(self.pool_clock.clone(), self.wall_clock)
     }
 
     /// The caller's identity when gateway tokens are configured, `None`

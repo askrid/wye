@@ -69,11 +69,6 @@ fn anthropic(addr: SocketAddr) -> String {
     lines("anthropic", addr)
 }
 
-/// [`anthropic`], over TLS.
-fn over_tls(addr: SocketAddr) -> String {
-    anthropic(addr).replace("http:", "https:")
-}
-
 /// The config of two upstreams tried in order, each given as its own
 /// lines: the second a standby.
 fn two_upstreams(max_body: usize, a: &str, b: &str) -> String {
@@ -114,13 +109,6 @@ fn too_large_to_keep() -> String {
     format!("{start}{}{end}", "x".repeat(pad))
 }
 
-/// Sends [`BODY`] and expects `200`, read to its end.
-async fn send_ok(h: &Harness) {
-    let res = h.send(messages(), BODY).await;
-    assert_eq!(res.status(), StatusCode::OK);
-    read_body(res).await;
-}
-
 const BODY: &str =
     r#"{"model":"claude-opus-5-5","max_tokens":1,"messages":[{"role":"user","content":"hello"}]}"#;
 
@@ -130,7 +118,7 @@ async fn a_rate_limit_or_an_overload_moves_the_request_to_the_next_upstream() {
         let (a, mut seen_a) = upstream(StatusCode::from_u16(status).unwrap()).await;
         let (b, mut seen_b) = upstream(StatusCode::OK).await;
         let h = gateway(a, b).await;
-        send_ok(&h).await;
+        h.send_ok(BODY).await;
         assert_eq!(seen_a.recv().await.unwrap(), BODY);
         assert_eq!(seen_b.recv().await.unwrap(), BODY, "the same bytes, resent");
         let record = h.usage_record().await;
@@ -147,7 +135,7 @@ async fn a_refused_connection_moves_the_request_on() {
     let (b, mut seen_b) = upstream(StatusCode::OK).await;
     // Nothing listens on port 1.
     let h = gateway("127.0.0.1:1".parse().unwrap(), b).await;
-    send_ok(&h).await;
+    h.send_ok(BODY).await;
     assert_eq!(seen_b.recv().await.unwrap(), BODY);
     let record = h.usage_record().await;
     assert_eq!(
@@ -156,24 +144,15 @@ async fn a_refused_connection_moves_the_request_on() {
     );
 }
 
-/// An upstream that accepts connections and never answers the TLS
-/// handshake: the connect timeout covers the handshake, so the request moves
-/// on as a refused connection instead of waiting out the response header
-/// timeout.
+/// The connect timeout covers the TLS handshake, so a request whose
+/// handshake stalls moves on as after a refused connection, and doesn't wait
+/// out the response header timeout.
 #[tokio::test]
 async fn a_stalled_tls_handshake_moves_the_request_on() {
-    let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let a = silent.local_addr().unwrap();
-    let _accepting = tokio::spawn(async move {
-        let mut open = Vec::new();
-        while let Ok((stream, _)) = silent.accept().await {
-            open.push(stream);
-        }
-    });
     let (b, mut seen_b) = upstream(StatusCode::OK).await;
     let config = two_upstreams(
         1024,
-        &(over_tls(a) + "\nconnect_timeout = \"1s\""),
+        &(over_tls(&anthropic(silent().await)) + "\nconnect_timeout = \"1s\""),
         &anthropic(b),
     );
     let h = launch(&config, key("key-a")).await;
@@ -229,7 +208,7 @@ async fn failover_gives_the_model_each_upstreams_prefix() {
         };
         let config = two_upstreams(1024, &entry(first, a), &entry(second, b));
         let h = launch(&config, key("key-a")).await;
-        send_ok(&h).await;
+        h.send_ok(BODY).await;
         assert_eq!(seen_a.recv().await.unwrap(), named(first.2));
         assert_eq!(seen_b.recv().await.unwrap(), named(second.2));
         assert_eq!(h.usage_record().await["upstream"], "b");
@@ -327,9 +306,7 @@ async fn an_upload_cut_off_by_the_upstream_moves_on() {
         r#"{{"model":"claude-opus-5-5","pad":"{}"}}"#,
         "x".repeat(4 << 20)
     );
-    let res = h.send(messages(), body.clone()).await;
-    assert_eq!(res.status(), StatusCode::OK);
-    read_body(res).await;
+    h.send_ok(body.clone()).await;
     assert_eq!(seen_b.recv().await.unwrap(), body, "the whole body, resent");
     assert_eq!(
         h.usage_record().await["failovers"],
@@ -344,12 +321,8 @@ async fn early_rejections_over_http2_move_concurrent_uploads_on() {
     let ca = TestCa::generate();
     let a = rejecting(Some(&ca)).await;
     let (b, mut seen_b) = upstream(StatusCode::OK).await;
-    let config = two_upstreams(4 << 20, &over_tls(a), &anthropic(b));
-    let trusting = UpstreamResources {
-        auth: UpstreamAuth::api_key("key-a").unwrap(),
-        extra_roots: vec![ca.ca_cert()],
-    };
-    let h = Arc::new(launch(&config, trusting).await);
+    let config = two_upstreams(4 << 20, &over_tls(&anthropic(a)), &anthropic(b));
+    let h = Arc::new(launch(&config, trusting(&ca, "key-a")).await);
     let body = format!(
         r#"{{"model":"claude-opus-5-5","pad":"{}"}}"#,
         "x".repeat(1 << 20)
@@ -429,12 +402,8 @@ async fn a_resent_body_lost_after_the_whole_is_not_sent_again() {
 
 /// The upstream `a` over TLS and HTTP/2, the plain upstream `b` second.
 async fn over_http2(a: SocketAddr, ca: &TestCa, b: SocketAddr) -> Harness {
-    let config = two_upstreams(1024, &over_tls(a), &anthropic(b));
-    let trusting = UpstreamResources {
-        auth: UpstreamAuth::api_key("key-a").unwrap(),
-        extra_roots: vec![ca.ca_cert()],
-    };
-    launch(&config, trusting).await
+    let config = two_upstreams(1024, &over_tls(&anthropic(a)), &anthropic(b));
+    launch(&config, trusting(ca, "key-a")).await
 }
 
 /// A stream the upstream refused was not processed (RFC 9113, section 8.7),
@@ -454,7 +423,7 @@ async fn a_refused_http2_stream_moves_the_request_on() {
     ] {
         let (b, mut seen_b) = upstream(StatusCode::OK).await;
         let h = over_http2(refusing, &ca, b).await;
-        send_ok(&h).await;
+        h.send_ok(BODY).await;
         assert_eq!(seen_b.recv().await.unwrap(), BODY, "{how}: the same bytes");
         let record = h.usage_record().await;
         assert_eq!(record["upstream"], "b", "{how}");

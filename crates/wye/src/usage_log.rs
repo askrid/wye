@@ -48,6 +48,8 @@ pub(crate) use agent::{AgentHeaders, CLAUDE_CODE_SESSION_ID, session_id};
 pub use file::UsageFile;
 use line::Line;
 pub(crate) use line::NO_USAGE;
+#[cfg(test)]
+pub(crate) use line::full as full_line;
 pub(crate) use observed::Observed;
 pub(crate) use otlp::OtlpTarget;
 

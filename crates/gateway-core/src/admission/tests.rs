@@ -119,6 +119,18 @@ fn the_ceiling_is_the_stricter_one_and_only_where_output_is_generated() {
     assert_eq!(checks(Some(100), true), Some(100));
     assert_eq!(checks(Some(100), false), None, "count_tokens");
     assert_eq!(checks(None, true), None);
+    let with_token = |configured, granted| {
+        let identity = Identity {
+            subject: "alice".into(),
+            key_id: "k".into(),
+            expires_at: 0,
+            models: None,
+            max_output_tokens: Some(granted),
+        };
+        BodyChecks::new(None, Some(configured), None, Some(&identity), true, false).output_ceiling
+    };
+    assert_eq!(with_token(100, 50), Some(50));
+    assert_eq!(with_token(50, 100), Some(50));
 }
 
 fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {

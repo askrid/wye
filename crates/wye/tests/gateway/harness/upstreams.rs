@@ -175,6 +175,20 @@ pub(crate) fn recording_reply<T: Send + 'static>(
     (handler, rx)
 }
 
+/// An upstream that accepts connections and says nothing, so no TLS
+/// handshake with it ever ends.
+pub(crate) async fn silent() -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut open = Vec::new();
+        while let Ok((stream, _)) = listener.accept().await {
+            open.push(stream);
+        }
+    });
+    addr
+}
+
 /// A TLS upstream speaking HTTP/2 through h2 that reads each connection's
 /// first request whole, then resets its stream with `code`, keeping the
 /// connection open.
@@ -207,6 +221,85 @@ pub(crate) async fn resetting_streams(ca: Arc<TestCa>, code: h2::Reason) -> Sock
     addr
 }
 
+/// An HTTP/2 frame, read by hand, for what h2's server cannot do or show.
+#[derive(Debug)]
+pub(crate) struct H2Frame {
+    pub(crate) kind: u8,
+    pub(crate) flags: u8,
+    pub(crate) stream: u32,
+    pub(crate) payload: Vec<u8>,
+}
+
+impl H2Frame {
+    const DATA: u8 = 0x0;
+    pub(crate) const HEADERS: u8 = 0x1;
+    pub(crate) const SETTINGS: u8 = 0x4;
+    const GOAWAY: u8 = 0x7;
+    pub(crate) const WINDOW_UPDATE: u8 = 0x8;
+    const ACK: u8 = 0x1;
+    const END_STREAM: u8 = 0x1;
+
+    /// The next frame, `None` at the connection's end.
+    async fn read(from: &mut (impl tokio::io::AsyncRead + Unpin)) -> Option<Self> {
+        use tokio::io::AsyncReadExt;
+
+        let mut head = [0u8; 9];
+        from.read_exact(&mut head).await.ok()?;
+        let [l0, l1, l2, kind, flags, s0, s1, s2, s3] = head;
+        let mut payload = vec![0u8; u32::from_be_bytes([0, l0, l1, l2]) as usize];
+        from.read_exact(&mut payload).await.ok()?;
+        let stream = u32::from_be_bytes([s0, s1, s2, s3]);
+        Some(Self {
+            kind,
+            flags,
+            stream,
+            payload,
+        })
+    }
+
+    /// The bytes of a frame on the connection itself, stream 0.
+    fn write(kind: u8, flags: u8, payload: &[u8]) -> Vec<u8> {
+        let len = u32::try_from(payload.len()).unwrap().to_be_bytes();
+        [&len[1..], &[kind, flags, 0, 0, 0, 0], payload].concat()
+    }
+}
+
+/// The connection of a client to a TLS upstream that speaks HTTP/2 by hand,
+/// after the client's preface.
+async fn h2_by_hand(
+    ca: &TestCa,
+    stream: tokio::net::TcpStream,
+) -> impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + use<> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut tls = ca.accept(stream).await.unwrap();
+    let settings = H2Frame::write(H2Frame::SETTINGS, 0, &[]);
+    tls.write_all(&settings).await.unwrap();
+    let mut preface = [0u8; 24];
+    tls.read_exact(&mut preface).await.unwrap();
+    tls
+}
+
+/// A TLS upstream that passes on the HTTP/2 frames its first client sends
+/// before a request, then drops the connection.
+pub(crate) async fn first_frames(ca: Arc<TestCa>) -> (SocketAddr, JoinHandle<Vec<H2Frame>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let frames = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut tls = h2_by_hand(&ca, stream).await;
+        let mut frames = Vec::new();
+        while let Some(frame) = H2Frame::read(&mut tls).await {
+            if frame.kind == H2Frame::HEADERS {
+                break;
+            }
+            frames.push(frame);
+        }
+        frames
+    });
+    (addr, frames)
+}
+
 /// A TLS upstream speaking HTTP/2 by hand, because h2's server cannot send a
 /// `GOAWAY` of its choosing: it reads each connection's first request whole,
 /// then answers with a `GOAWAY` of `code` and `last_stream_id` and closes
@@ -220,40 +313,24 @@ pub(crate) async fn goaway_after_request(
 ) -> SocketAddr {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    const PREFACE: usize = 24;
-    const DATA: u8 = 0x0;
-    const HEADERS: u8 = 0x1;
-    const SETTINGS: u8 = 0x4;
-    const GOAWAY: u8 = 0x7;
-    const ACK: u8 = 0x1;
-    const END_STREAM: u8 = 0x1;
-    /// A frame header: 24-bit length, type, flags, stream 0.
-    fn frame(len: u32, kind: u8, flags: u8) -> Vec<u8> {
-        let mut head = len.to_be_bytes()[1..].to_vec();
-        head.extend_from_slice(&[kind, flags, 0, 0, 0, 0]);
-        head
-    }
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             let ca = Arc::clone(&ca);
             tokio::spawn(async move {
-                let mut tls = ca.accept(stream).await.unwrap();
-                tls.write_all(&frame(0, SETTINGS, 0)).await.unwrap();
-                let mut preface = [0u8; PREFACE];
-                tls.read_exact(&mut preface).await.unwrap();
-                let mut head = [0u8; 9];
-                while tls.read_exact(&mut head).await.is_ok() {
-                    let len = u32::from_be_bytes([0, head[0], head[1], head[2]]);
-                    let mut payload = vec![0u8; len as usize];
-                    tls.read_exact(&mut payload).await.unwrap();
-                    match (head[3], head[4]) {
-                        (SETTINGS, 0) => tls.write_all(&frame(0, SETTINGS, ACK)).await.unwrap(),
-                        (HEADERS | DATA, flags) if flags & END_STREAM != 0 => {
-                            let mut goaway = frame(8, GOAWAY, 0);
-                            goaway.extend_from_slice(&last_stream_id.to_be_bytes());
-                            goaway.extend_from_slice(&code.to_be_bytes());
+                let mut tls = h2_by_hand(&ca, stream).await;
+                while let Some(frame) = H2Frame::read(&mut tls).await {
+                    match (frame.kind, frame.flags) {
+                        (H2Frame::SETTINGS, 0) => {
+                            let ack = H2Frame::write(H2Frame::SETTINGS, H2Frame::ACK, &[]);
+                            tls.write_all(&ack).await.unwrap();
+                        }
+                        (H2Frame::HEADERS | H2Frame::DATA, flags)
+                            if flags & H2Frame::END_STREAM != 0 =>
+                        {
+                            let reason = [last_stream_id.to_be_bytes(), code.to_be_bytes()];
+                            let goaway = H2Frame::write(H2Frame::GOAWAY, 0, &reason.concat());
                             tls.write_all(&goaway).await.unwrap();
                             // Closed with nothing unread, so the client gets
                             // the GOAWAY before the end, not a reset.

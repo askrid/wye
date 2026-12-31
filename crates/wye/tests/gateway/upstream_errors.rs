@@ -12,10 +12,9 @@ use super::harness::*;
 /// A gateway whose one upstream is at `base_url`, trusting `ca`, with
 /// `lines` in its entry.
 async fn gateway(base_url: &str, ca: Option<&TestCa>, lines: &str) -> Harness {
-    let resources = with_upstreams(vec![UpstreamResources {
-        auth: UpstreamAuth::api_key(PROVIDER_KEY).unwrap(),
-        extra_roots: ca.map(TestCa::ca_cert).into_iter().collect(),
-    }]);
+    let resources = ca.map_or_else(keyed_resources, |ca| {
+        with_upstreams(vec![trusting(ca, PROVIDER_KEY)])
+    });
     let entry = format!(
         "[[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"{base_url}\"\nprovider_key = {{ env = \"UNUSED\" }}\n{lines}\n"
     );
@@ -80,14 +79,7 @@ async fn a_host_name_that_does_not_resolve_is_connect_dns() {
 
 #[tokio::test]
 async fn a_stalled_tls_handshake_is_connect_timeout() {
-    let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = silent.local_addr().unwrap();
-    let _accepting = tokio::spawn(async move {
-        let mut open = Vec::new();
-        while let Ok((stream, _)) = silent.accept().await {
-            open.push(stream);
-        }
-    });
+    let addr = silent().await;
     let h = gateway(&format!("https://{addr}"), None, "connect_timeout = \"1s\"").await;
     let record = upstream_error(&h, StatusCode::BAD_GATEWAY).await;
     assert_eq!(record["upstream_error"], "connect_timeout");

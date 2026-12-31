@@ -123,7 +123,7 @@ async fn tiny_chunks_stop_being_kept_early() {
 }
 
 #[tokio::test]
-async fn a_body_sent_once_hands_nothing_back() {
+async fn a_body_sent_once_goes_through_whole() {
     let body = FailoverBody::once(Client::of(&["ab"]));
     assert_eq!(body.size_hint().lower(), 0);
     assert_eq!(collect(body).await, "ab");

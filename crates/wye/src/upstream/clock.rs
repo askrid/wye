@@ -64,7 +64,7 @@ pub(crate) struct PoolClock {
 impl PoolClock {
     /// Counts a sleep of `slept`, aging every connection pooled before now
     /// past [`POOL_IDLE_TIMEOUT`].
-    pub(crate) fn host_slept(&self, slept: Duration) {
+    fn host_slept(&self, slept: Duration) {
         let add =
             u64::try_from(slept.saturating_add(POOL_IDLE_TIMEOUT).as_nanos()).unwrap_or(u64::MAX);
         // `Relaxed`: the count publishes no other memory, and a checkout
@@ -104,17 +104,17 @@ impl Timer for PoolClock {
     }
 }
 
-/// Checks once a second whether the host slept, and counts each sleep on
-/// `clock`. Runs until dropped.
-pub(crate) async fn watch_for_sleep(clock: PoolClock) {
-    let mut watch = SleepWatch::new(SystemTime::now(), Instant::now());
+/// Checks once a second, by `wall_clock`, whether the host slept, and counts
+/// each sleep on `clock`. Runs until dropped.
+pub(crate) async fn watch_for_sleep(clock: PoolClock, wall_clock: fn() -> SystemTime) {
+    let mut watch = SleepWatch::new(wall_clock(), Instant::now());
     let mut ticks = tokio::time::interval(SLEEP_CHECK_INTERVAL);
     // A tick late from a busy runtime is not a sleep: the clocks are
     // compared, not the tick's time.
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         ticks.tick().await;
-        if let Some(slept) = watch.observe(SystemTime::now(), Instant::now()) {
+        if let Some(slept) = watch.observe(wall_clock(), Instant::now()) {
             clock.host_slept(slept);
         }
     }

@@ -22,6 +22,79 @@ fn misses(out: &str) -> Vec<String> {
         .collect()
 }
 
+/// The report ignores a field it doesn't know, so one renamed in the usage
+/// log alone would leave its column empty without an error.
+#[test]
+fn every_field_of_a_record_comes_from_the_usage_log() {
+    let line = crate::usage_log::full_line();
+    // All of them by name: a new one has to be checked here too.
+    let Record {
+        event,
+        unix_ms,
+        duration_ms,
+        status,
+        outcome,
+        upstream_error,
+        upstream,
+        subject,
+        client,
+        model,
+        session_id,
+        agent_id,
+        request_class,
+        prompt_id,
+        compaction,
+        cache_miss,
+        usage_status,
+        input_tokens,
+        output_tokens,
+        cache_creation_input_tokens,
+        cache_read_input_tokens,
+        cost_usd,
+        cost_status,
+        upgrade_issues,
+        tool_durations,
+        tool_calls,
+        failovers,
+        records: _, // of `usage_log_dropped`
+    } = serde_json::from_slice(&line).unwrap();
+    assert_eq!((&*event, unix_ms, duration_ms), ("request", 1, 1.5));
+    assert_eq!(status, Some(200));
+    let numbers = [
+        input_tokens,
+        output_tokens,
+        cache_creation_input_tokens,
+        cache_read_input_tokens,
+    ];
+    assert_eq!(numbers, [Some(1), Some(2), Some(3), Some(4)]);
+    for (name, field) in [
+        ("outcome", outcome),
+        ("upstream_error", upstream_error),
+        ("upstream", upstream),
+        ("subject", subject),
+        ("client", client),
+        ("model", model),
+        ("session_id", session_id),
+        ("agent_id", agent_id),
+        ("request_class", request_class),
+        ("prompt_id", prompt_id),
+        ("compaction", compaction),
+        ("cache_miss", cache_miss),
+        ("usage_status", usage_status),
+        ("cost_usd", cost_usd),
+        ("cost_status", cost_status),
+    ] {
+        assert!(field.is_some(), "{name}");
+    }
+    let lists = [
+        ("upgrade_issues", upgrade_issues.len()),
+        ("tool_durations", tool_durations.len()),
+        ("tool_calls", tool_calls.len()),
+        ("failovers", failovers.len()),
+    ];
+    assert_eq!(lists.map(|(_, len)| len), [1; 4], "{lists:?}");
+}
+
 const LOG: &str = r#"{"event":"request","unix_ms":1000,"path":"/v1/messages","status":200,"outcome":"completed","duration_ms":1500.0,"subject":"alice","session_id":"session-aaaa-1","request_class":"main","prompt_id":"prompt-1111","usage_status":"complete","input_tokens":10,"output_tokens":100,"cache_creation_input_tokens":5000,"cache_read_input_tokens":0,"cache_miss":"unexplained"}
 {"event":"request","unix_ms":3000,"path":"/v1/messages","status":200,"outcome":"completed","duration_ms":2000.0,"subject":"alice","session_id":"session-aaaa-1","request_class":"subagent","agent_type":"Explore","agent_id":"agent-1","prompt_id":"prompt-1111","usage_status":"complete","input_tokens":10,"output_tokens":50,"cache_creation_input_tokens":800,"cache_read_input_tokens":0,"cache_miss":"unexplained","tool_durations":[{"name":"Bash","ms":742},{"name":"Read","ms":9}],"tool_calls":{"Bash":2,"Grep":1}}
 {"event":"request","unix_ms":5000,"path":"/v1/messages","status":200,"outcome":"completed","duration_ms":900.0,"session_id":"session-aaaa-1","request_class":"compaction","compaction":"auto","usage_status":"complete","input_tokens":20,"output_tokens":300,"cache_creation_input_tokens":0,"cache_read_input_tokens":6000}
@@ -286,10 +359,8 @@ fn a_request_without_tokens_has_no_hit_rate() {
     let failed = LOG.lines().nth(3).unwrap();
     let out = report(failed.as_bytes(), Paint::OFF).unwrap();
     assert!(out.starts_with("1 request in 1 session"), "{out}");
-    assert!(
-        out.contains(" - "),
-        "no hit rate without prompt tokens: {out}"
-    );
+    // One request, no tokens in four columns, and `-` for the hit rate.
+    assert!(flat(&out).contains(" all 1 0 0 0 0 - "), "{out}");
 }
 
 #[test]
