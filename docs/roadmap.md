@@ -27,7 +27,6 @@ In this order:
 
 ## Known bugs
 
-- With three or more providers on one API, a request can reach two of them: the first rejects it, the connection to the second breaks after it was sent, and it goes to the third. With two that can't happen.
 - After one failed write, such as on a full disk, the usage log gets nothing more until a restart. Only the metric `wye.records.dropped` shows it.
 - When Anthropic is overloaded, Claude Code gets a 529 and tries again. If Wye moves the request to another organization instead, it can come back with a 403 about the conversation's earlier thinking, and Claude Code stops.
 - `wye policy-diff` doesn't compare aliases, prices, `workspace_id`, `[telemetry]` and several other settings. It lists a new `base_url`, but exits with 0 as if nobody could do more.

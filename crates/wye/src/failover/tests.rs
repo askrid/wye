@@ -32,6 +32,25 @@ async fn a_sent_body_comes_back_whole() {
     assert_eq!(held.current(), 0);
 }
 
+/// hyper asks a body whether it ended, and doesn't read on to be told.
+#[tokio::test]
+async fn an_attempt_that_sent_everything_says_so() {
+    let held = Gauge::default();
+    let (mut body, mut handback) = FailoverBody::kept(Client::of(&["ab", "cd"]), &held, ROOMY);
+    for attempt in 1..=3 {
+        while !body.is_end_stream() {
+            body.frame().await.unwrap().unwrap();
+        }
+        drop(body);
+        let resend = handback.await.unwrap();
+        assert!(resend.sent_whole(), "attempt {attempt}");
+        (body, handback) = FailoverBody::resume(resend, ROOMY);
+    }
+    body.frame().await.unwrap().unwrap();
+    drop(body);
+    assert!(!handback.await.unwrap().sent_whole(), "half of it");
+}
+
 #[tokio::test]
 async fn a_partly_sent_body_resumes_where_it_stopped() {
     let held = Gauge::default();

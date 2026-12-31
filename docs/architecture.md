@@ -207,7 +207,7 @@ A client's connection has a 32 KiB buffer to read, which also limits its headers
 
 ## Rules
 
-Every change has to keep these. Two [known bugs](roadmap.md#known-bugs) break the second and the fifth in rare cases.
+Every change has to keep these. One [known bug](roadmap.md#known-bugs) breaks the second in a rare case.
 
 1. An answer is never collected before it's passed on.
 2. Memory stays bounded, however slow a client is or however large a request.

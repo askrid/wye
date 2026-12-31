@@ -36,6 +36,29 @@ async fn rejecting(tls: Option<&TestCa>) -> SocketAddr {
     wye_testkit::spawn_upstream(reject, tls, None).await
 }
 
+/// An upstream that reads a request to its end and closes without an answer:
+/// the provider may be processing it, so a resend could bill it twice.
+async fn losing() -> SocketAddr {
+    use tokio::io::AsyncReadExt;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let Ok((mut socket, _)) = listener.accept().await else {
+            return;
+        };
+        let mut request = Vec::new();
+        let mut buf = [0u8; 4096];
+        while let Ok(n @ 1..) = socket.read(&mut buf).await {
+            request.extend_from_slice(&buf[..n]);
+            if request.ends_with(BODY.as_bytes()) {
+                break;
+            }
+        }
+    });
+    addr
+}
+
 /// The lines of an upstream of `provider`, whose API is at `addr`.
 fn lines(provider: &str, addr: SocketAddr) -> String {
     format!("provider = \"{provider}\"\nbase_url = \"http://{addr}\"")
@@ -359,29 +382,9 @@ async fn early_rejections_over_http2_move_concurrent_uploads_on() {
 
 #[tokio::test]
 async fn a_connection_lost_after_the_whole_body_is_not_failed_over() {
-    use tokio::io::AsyncReadExt;
-
-    // Reads the whole request, then closes without answering: the provider
-    // may be processing it, so a resend could bill it twice.
-    let lost = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let lost_addr = lost.local_addr().unwrap();
-    tokio::spawn(async move {
-        let Ok((mut socket, _)) = lost.accept().await else {
-            return;
-        };
-        let mut request = Vec::new();
-        let mut buf = [0u8; 4096];
-        while let Ok(n @ 1..) = socket.read(&mut buf).await {
-            request.extend_from_slice(&buf[..n]);
-            if request.ends_with(BODY.as_bytes()) {
-                break;
-            }
-        }
-        drop(socket);
-    });
     let hits = Arc::new(AtomicUsize::new(0));
     let (b, _seen_b) = counted(StatusCode::OK, &hits).await;
-    let h = gateway(lost_addr, b).await;
+    let h = gateway(losing().await, b).await;
     let res = h.send(messages(), BODY).await;
     assert_eq!(res.status(), StatusCode::BAD_GATEWAY);
     read_body(res).await;
@@ -395,6 +398,32 @@ async fn a_connection_lost_after_the_whole_body_is_not_failed_over() {
     let record = h.usage_record().await;
     assert!(record.get("failovers").is_none());
     assert_eq!(record["outcome"], "upstream_error");
+    assert_eq!(record["upstream_error"], "closed");
+}
+
+/// The same after a failover: the third of three upstreams gets nothing.
+#[tokio::test]
+async fn a_resent_body_lost_after_the_whole_is_not_sent_again() {
+    let (a, _seen_a) = upstream(StatusCode::TOO_MANY_REQUESTS).await;
+    let hits = Arc::new(AtomicUsize::new(0));
+    let (c, _seen_c) = counted(StatusCode::OK, &hits).await;
+    let config = format!(
+        "{}[[upstreams]]\nid = \"c\"\nstandby = true\n{}\nprovider_key = {{ env = \"UNUSED\" }}\n",
+        two_upstreams(1024, &anthropic(a), &anthropic(losing().await)),
+        anthropic(c)
+    );
+    let resources = with_upstreams(vec![key("key-a"), key("key-b"), key("key-c")]);
+    let h = Harness::launch_config(&config, resources, Arc::default()).await;
+    let res = h.send(messages(), BODY).await;
+    assert_eq!(res.status(), StatusCode::BAD_GATEWAY);
+    read_body(res).await;
+    assert_eq!(
+        hits.load(Ordering::Relaxed),
+        0,
+        "the request was sent twice"
+    );
+    let record = h.usage_record().await;
+    assert_eq!(record["failovers"].as_array().unwrap().len(), 1);
     assert_eq!(record["upstream_error"], "closed");
 }
 

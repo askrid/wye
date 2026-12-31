@@ -177,6 +177,8 @@ where
         {
             // Already counted when first sent.
             keep.next += 1;
+            keep.ended =
+                keep.next == keep.chunks.len() && this.rest.as_ref().is_none_or(B::is_end_stream);
             return Poll::Ready(Some(Ok(Frame::data(chunk))));
         }
         let Some(rest) = this.rest.as_mut() else {

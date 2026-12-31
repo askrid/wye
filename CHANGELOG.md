@@ -22,6 +22,7 @@
 - The log says which program sent a request, in a new field `client` (`wye.client` in OpenTelemetry). It's the first word of the request's `User-Agent`, such as `claude-cli/2.1.358`. `wye report` has a table by client once there are two, and one by class only if a request has a class.
 - `wye report` no longer adds up the sessions of two people that have the same id, and each gets a trace of its own. Goose counts the sessions of a day on each machine, so everyone's first is `20261230_1`.
 - `wye report` cuts the ids of sessions and prompts where they differ, no longer always after eight characters.
+- With three or more providers for one API, a request could go to the third after the second had received all of it and its connection broke. Both may have run and billed it. Now such a request ends with a 502, as it always has with two providers.
 
 ## 0.2.0
 
