@@ -6,6 +6,7 @@ use gateway_core::{
     agent::{self, CacheMiss},
     pricing::{CostStatus, Pico, Pricing, Usd},
     prompt::HashKey,
+    upgrade::Target,
     usage::{Scanned, ToolCalls, UsageStatus},
 };
 use http::HeaderValue;
@@ -31,7 +32,7 @@ pub(super) const RECORD_VERSION: u8 = 3;
 pub(super) struct Context<'a> {
     pub(super) prompt_key: Option<&'a HashKey>,
     pub(super) pricing: Option<&'a Pricing>,
-    pub(super) upgrade_targets: Option<&'a [Box<str>]>,
+    pub(super) upgrade_targets: Option<&'a [Target]>,
 }
 
 /// One JSON line, serialized from borrowed fields: no per-record allocation

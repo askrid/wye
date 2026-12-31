@@ -123,11 +123,11 @@ fn a_price_table_without_a_version_is_named_by_its_prices() {
 }
 
 #[test]
-fn upgrade_check_targets_are_unique_model_names() {
+fn upgrade_check_targets_are_models_with_rules() {
     let check = |body: &str| parse(&format!("{FORWARDING}[upgrade_check]\n{body}"));
     let ok = check("targets = [\"claude-opus-5-5\"]\nsample_percent = 10").unwrap();
     let ok = ok.upgrade_check.unwrap();
-    assert_eq!(&*ok.targets[0], "claude-opus-5-5");
+    assert_eq!(ok.targets[0].name(), "claude-opus-5-5");
     assert_eq!(ok.sample_percent, 10);
     assert_eq!(
         check("targets = [\"claude-opus-5-5\"]")
@@ -139,11 +139,16 @@ fn upgrade_check_targets_are_unique_model_names() {
     );
     for bad in [
         "targets = []",
-        "targets = [\"claude-*\"]",
-        "targets = [\"claude\\\\x\"]",
-        "targets = [\"a\", \"a\"]",
-        "targets = [\"a\"]\nsample_percent = 0",
+        "targets = [\"claude-opus-5-5\", \"claude-opus-5-5\"]",
+        "targets = [\"claude-opus-5-5\"]\nsample_percent = 0",
     ] {
         assert!(check(bad).is_err(), "{bad}");
     }
+    let message = check("targets = [\"claude-opus-9\"]")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        message.starts_with("upgrade_check.targets: there are no rules for \"claude-opus-9\", "),
+        "{message}"
+    );
 }

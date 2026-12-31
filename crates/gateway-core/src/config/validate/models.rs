@@ -163,19 +163,14 @@ pub(super) fn validate_upgrade_check(raw: RawUpgradeCheck) -> Result<UpgradeChec
             "upgrade_check.targets: 1-16 model names; omit [upgrade_check] to disable",
         ));
     }
-    let mut targets: Vec<Box<str>> = Vec::with_capacity(raw.targets.len());
-    for target in raw.targets {
-        if !policy::is_model_name(&target) {
-            return Err(ConfigError::Invalid(
-                "upgrade_check.targets: a target is a model name of 1-256 bytes without * or escapes",
-            ));
-        }
-        if targets.iter().any(|t| **t == *target) {
+    let mut targets: Vec<Target> = Vec::with_capacity(raw.targets.len());
+    for model in raw.targets {
+        if targets.iter().any(|t| t.name() == model) {
             return Err(ConfigError::Invalid(
                 "upgrade_check.targets: duplicate model",
             ));
         }
-        targets.push(target.into());
+        targets.push(Target::new(&model).map_err(ConfigError::UpgradeTarget)?);
     }
     Ok(UpgradeCheck {
         targets: targets.into(),

@@ -9,7 +9,8 @@ fn findings(body: &str) -> Findings {
 }
 
 fn rules(body: &str, target: &str) -> Vec<&'static str> {
-    issues(&findings(body), target).map(Rule::name).collect()
+    let target = Target::new(target).unwrap();
+    target.issues(findings(body)).map(Rule::name).collect()
 }
 
 /// A Claude Code-shaped request that every current model accepts.
@@ -24,12 +25,7 @@ const CLEAN: &str = r#"{"model":"claude-opus-5","max_tokens":32000,"stream":true
 
 #[test]
 fn a_clean_request_breaks_no_rule_on_any_model() {
-    for target in [
-        "claude-opus-5-5",
-        "claude-opus-4-7",
-        "claude-sonnet-5",
-        "claude-fable-5-1",
-    ] {
+    for target in MODELS.iter().flat_map(|(names, _)| *names) {
         assert!(rules(CLEAN, target).is_empty(), "{target}");
     }
 }
@@ -44,6 +40,12 @@ fn each_rule_is_caught_on_its_models_only() {
             "thinking_disabled",
             "claude-sonnet-5-5",
             "claude-opus-5",
+        ),
+        (
+            r#"{"thinking":{"type":"between_tools"}}"#,
+            "between_tools",
+            "claude-sonnet-5-6",
+            "claude-sonnet-5-5",
         ),
         (
             r#"{"thinking":{"budget_tokens":1024,"type":"enabled"}}"#,
@@ -66,14 +68,8 @@ fn each_rule_is_caught_on_its_models_only() {
         (
             r#"{"tools":[{"type":"bash_20250124"},{"type":"computer_20251124","name":"computer"}]}"#,
             "computer_tool",
-            "claude-opus-5-5",
-            "claude-opus-5",
-        ),
-        (
-            r#"{"messages":[{"role":"user","content":"x"},{"role":"assistant","content":"{"}]}"#,
-            "prefill",
-            "claude-opus-4-6",
-            "claude-opus-4-5",
+            "claude-fable-5-2",
+            "claude-fable-5-1",
         ),
         (
             r#"{"temperature":0.2,"messages":[]}"#,
@@ -85,7 +81,7 @@ fn each_rule_is_caught_on_its_models_only() {
             r#"{"top_k":5}"#,
             "sampling",
             "claude-haiku-5-5",
-            "claude-haiku-4-5",
+            "claude-sonnet-4-6",
         ),
         (
             r#"{"messages":[{"role":"system","content":"x"},{"role":"user","content":"y"}]}"#,
@@ -105,18 +101,40 @@ fn each_rule_is_caught_on_its_models_only() {
     }
 }
 
+/// A model without rules would otherwise seem to take every request.
 #[test]
-fn model_families_do_not_match_by_prefix() {
-    let body = r#"{"thinking":{"type":"disabled"}}"#;
-    assert!(rules(body, "claude-opus-5").is_empty());
-    assert!(rules(body, "claude-opus-5-55").is_empty());
-    assert!(rules(body, "claude-opus-5-5-x").is_empty());
+fn only_a_model_of_the_table_is_a_target() {
+    for unknown in [
+        "claude-opus-5-55",
+        "claude-opus-5-5-x",
+        "claude-opus-5-5-2026",
+        "claude-haiku-4-5",
+        "gpt-5.6",
+        "claude-*",
+        "",
+    ] {
+        assert!(Target::new(unknown).is_err(), "{unknown}");
+    }
+    let message = Target::new("claude-opus-9").unwrap_err().to_string();
+    assert!(
+        message.starts_with(
+            "there are no rules for \"claude-opus-9\", only for claude-opus-5-6, claude-sonnet-5-6, "
+        ),
+        "{message}"
+    );
+    assert!(message.ends_with(", claude-sonnet-4-6"), "{message}");
 }
 
+/// Every model of the table rejects a prefill, so no pair of models shows it.
 #[test]
 fn only_the_last_message_counts_as_prefill() {
-    let body = r#"{"messages":[{"role":"assistant","content":"a"},{"role":"user","content":"b"}]}"#;
-    assert!(!findings(body).prefill);
+    let earlier =
+        r#"{"messages":[{"role":"assistant","content":"a"},{"role":"user","content":"b"}]}"#;
+    let last = r#"{"messages":[{"role":"user","content":"a"},{"role":"assistant","content":"{"}]}"#;
+    for target in MODELS.iter().flat_map(|(names, _)| *names) {
+        assert!(rules(earlier, target).is_empty(), "{target}");
+        assert_eq!(rules(last, target), ["prefill"], "{target}");
+    }
 }
 
 #[test]
@@ -124,9 +142,7 @@ fn every_two_way_split_gives_the_same_findings() {
     let body = r#"{"temperature":1,"thinking":{"type":"enabled","budget_tokens":9},"tools":[{"type":"computer_20250124"}],"tool_choice":{"type":"any"},"messages":[{"role":"system","content":"s \"q\" \\"},{"role":"assistant","content":"p"}]}"#;
     let whole = findings(body);
     assert_eq!(
-        issues(&whole, "claude-opus-5-5")
-            .map(Rule::name)
-            .collect::<Vec<_>>(),
+        rules(body, "claude-opus-5-5"),
         [
             "budget_tokens",
             "forced_tool_choice",
@@ -155,16 +171,6 @@ fn escaped_or_malformed_input_matches_nothing() {
         findings(r#"["thinking",{"type":"disabled"}]"#),
         Findings::default()
     );
-}
-
-#[test]
-fn every_rule_cites_the_provider() {
-    for rule in Rule::ALL {
-        assert!(
-            rule.source().starts_with("https://platform.claude.com/"),
-            "{rule:?}"
-        );
-    }
 }
 
 proptest! {

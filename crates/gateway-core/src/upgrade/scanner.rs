@@ -126,6 +126,7 @@ impl UpgradeScanner {
             (2, Key::Thinking) => {
                 f.thinking = Some(match text {
                     b"disabled" => Thinking::Disabled,
+                    b"between_tools" => Thinking::BetweenTools,
                     b"enabled" => Thinking::Enabled,
                     _ => Thinking::Other,
                 });

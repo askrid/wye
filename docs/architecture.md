@@ -195,7 +195,7 @@ Vertex AI isn't built. It wants the model in the URL and `anthropic_version` in 
 
 Two checks can read Claude requests on their way through. They read all of them, unless `sample_percent` limits a check to a share of the sessions. A hash of the session id decides which, so copies of the gateway choose the same ones.
 
-- **The upgrade check** (`upgrade.rs`) has a table of what each newer model rejects, with the place in Anthropic's migration guide. It reads the few fields the table names, and only reports.
+- **The upgrade check** (`upgrade.rs`) has a table of what each model rejects, with the page of Anthropic's docs that says so. It reads the few fields the table names, and only reports.
 - **Cache diagnostics** (`prompt.rs`) hash the tools, the system prompt and the last eight prefixes of the messages. Two records of a session then show which part changed. The hashes are keyed, so nobody can guess a prompt from them. Cache markers are left out, because Claude Code moves them every turn.
 
 ## Limits

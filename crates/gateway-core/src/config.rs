@@ -27,6 +27,7 @@ use crate::{
     policy::ModelPattern,
     pricing::Pricing,
     route::{Route, RouteId},
+    upgrade::{NoRules, Target},
 };
 
 /// The default `server.listen`, as a literal for `concat!`: also the
@@ -152,7 +153,7 @@ pub(crate) const MAX_UPGRADE_TARGETS: usize = 16;
 #[derive(Debug, Clone)]
 pub struct UpgradeCheck {
     /// Models an alias or a client may move to; unique.
-    pub targets: Box<[Box<str>]>,
+    pub targets: Box<[Target]>,
     /// Share of sessions checked (by session id, else token subject), every
     /// request of each.
     pub sample_percent: u8,
@@ -293,6 +294,8 @@ pub enum ConfigError {
     },
     /// A sampling share outside 1-100.
     Percent(&'static str),
+    /// A model in `upgrade_check.targets` that Wye has no rules for.
+    UpgradeTarget(NoRules),
     /// Any other problem, as a whole message.
     Invalid(&'static str),
     /// A problem with the upstreams that serve one route.
@@ -343,6 +346,7 @@ impl fmt::Display for ConfigError {
                 write!(f, "{field} must be at most {}", crate::duration::show(*max))
             }
             Self::Percent(field) => write!(f, "{field} must be between 1 and 100"),
+            Self::UpgradeTarget(problem) => write!(f, "upgrade_check.targets: {problem}"),
             Self::Invalid(message) => f.write_str(message),
             Self::Route { route, problem } => {
                 write!(f, "upstreams: {} {problem}", route.label())

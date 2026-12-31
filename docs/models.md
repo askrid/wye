@@ -35,7 +35,9 @@ For a single request, this says what to change:
 wye explain --target-model claude-sonnet-5-5 request.json
 ```
 
-Wye 0.2 knows the rules of models up to Opus 5.5, Sonnet 5.5, Haiku 5.5 and Fable 5.1. For any other name, including Opus 5.6 and Sonnet 5.6, it finds nothing wrong, whatever the request says.
+Wye has rules for Claude's models from 4.6 on, up to Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2, and refuses any other name. Wye 0.2 takes every name, but has no rules for Opus 5.6, Sonnet 5.6 and Fable 5.2 yet, and finds nothing wrong with any request for them.
+
+The rules look at single fields, so a request that breaks none of them can still be refused. Opus 5.6, Sonnet 5.6 and Fable 5.2, for example, answer 400 when an app [changes earlier messages](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks#outcomes) of a conversation with thinking in it.
 
 ## A few first
 

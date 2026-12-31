@@ -88,7 +88,7 @@ OpenAI counts both as part of the input. Wye subtracts them, so the fields mean 
 |---|---|
 | `tool_calls` | Tools the answer calls, and how often |
 | `cache_miss` | On a request that wrote to the cache and read nothing: `compaction`, `after_compaction` or `unexplained`. The first request of a session or a subagent says `unexplained` too, and only the report [sorts those out](usage.md#cache-misses) |
-| `upgrade_issues` | For each model in [`[upgrade_check]`](models.md#before-the-change), what it would refuse, or `{}` if none of them would refuse anything |
+| `upgrade_issues` | For each model in [`[upgrade_check]`](models.md#before-the-change), the rules that the request breaks, or `{}` if it breaks none |
 | `prompt_hashes` | With [`[cache_diagnostics]`](config.md), hashes of the prompt's parts |
 
 ## Agents and prompts

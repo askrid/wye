@@ -233,13 +233,25 @@ fn explains_upgrade_issues_per_target_without_refusing() {
         &none(),
         body,
         NOW,
-        &["claude-haiku-4-5"],
+        &[Target::new("claude-opus-4-8").unwrap()],
     );
-    assert!(!named.report().contains("would reject it"));
+    let named = named.report();
     assert!(
-        named
-            .report()
-            .contains("upgrade check: claude-haiku-4-5 accepts this request")
+        named.contains("claude-opus-4-8 would reject it: budget_tokens ("),
+        "{named}"
+    );
+    assert_eq!(named.matches("upgrade check:").count(), 1, "{named}");
+    let clean = explain_messages(
+        &config,
+        CallerToken::None,
+        br#"{"model":"claude-opus-4-6"}"#,
+    );
+    let clean = clean.report();
+    assert!(
+        clean.contains(
+            "upgrade check: it breaks none of the rules that Wye has for claude-opus-4-7"
+        ),
+        "{clean}"
     );
 }
 

@@ -18,7 +18,7 @@ use gateway_core::{
     pricing::{Pico, PriceEntry, Usd},
     route::{self, FAILOVER_MAX_BODY_BYTES, FailoverReason, Route},
     token::{Identity, Verifier},
-    upgrade::{self, UpgradeScanner},
+    upgrade::{Rule, Target, UpgradeScanner},
 };
 
 use super::{
@@ -53,6 +53,12 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
     let endpoint = parsed.value("endpoint").unwrap_or("/v1/messages");
     let headers =
         request_headers(parsed.value("session"), &parsed.values("header")).map_err(Error::Usage)?;
+    let targets = parsed
+        .values("target-model")
+        .into_iter()
+        .map(Target::new)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| Error::Usage(format!("--target-model: {e}")))?;
     let body = match parsed.positional.first() {
         Some(&"-") => {
             let mut body = Vec::new();
@@ -80,7 +86,7 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
         &headers,
         &body,
         super::unix_secs()?,
-        &parsed.values("target-model"),
+        &targets,
     );
     Ok(super::act_on(
         &super::about(&path, env, &explanation.report()),
@@ -468,7 +474,7 @@ impl Explanation {
         config: &Config,
         session: Option<&[u8]>,
         body: &[u8],
-        targets: &[&str],
+        targets: &[Target],
     ) {
         if let Some(diagnostics) = &config.cache_diagnostics {
             let sampled = route::sampled(session, diagnostics.sample_percent);
@@ -482,29 +488,27 @@ impl Explanation {
                 diagnostics.sample_percent
             ));
         }
-        let configured_targets = config
-            .upgrade_check
-            .as_ref()
-            .map_or(&[][..], |c| &c.targets[..]);
-        let targets: Vec<&str> = if targets.is_empty() {
-            configured_targets.iter().map(|t| &**t).collect()
-        } else {
-            targets.to_vec()
+        let targets = match &config.upgrade_check {
+            Some(check) if targets.is_empty() => &check.targets,
+            _ => targets,
         };
         if targets.is_empty() {
             return;
         }
         let mut scanner = UpgradeScanner::new();
         scanner.feed(body);
-        let findings = scanner.findings();
         for target in targets {
-            let rules: Vec<upgrade::Rule> = upgrade::issues(&findings, target).collect();
+            let rules: Vec<Rule> = target.issues(scanner.findings()).collect();
             if rules.is_empty() {
-                self.step(format!("upgrade check: {target} accepts this request"));
+                self.step(format!(
+                    "upgrade check: it breaks none of the rules that Wye has for {}",
+                    target.name()
+                ));
             }
             for rule in rules {
                 self.step(format!(
-                    "upgrade check: {target} would reject it: {} ({}; {})",
+                    "upgrade check: {} would reject it: {} ({}; {})",
+                    target.name(),
                     rule.name(),
                     rule.fix(),
                     rule.source()
@@ -526,7 +530,7 @@ pub fn explain(
     headers: &HeaderMap,
     body: &[u8],
     now: u64,
-    targets: &[&str],
+    targets: &[Target],
 ) -> Explanation {
     let mut out = Explanation::default();
     // The server's checks, in its order. Each stage records its steps; a

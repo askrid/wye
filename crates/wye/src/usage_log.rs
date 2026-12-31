@@ -29,7 +29,7 @@ use std::{
 
 use gateway_core::{
     api::Endpoint, config::Provider, pricing::Pricing, prompt::HashKey, route::FailoverReason,
-    token::Identity, usage::Scanned,
+    token::Identity, upgrade::Target, usage::Scanned,
 };
 use http::{HeaderValue, Response, StatusCode};
 use tokio::{
@@ -163,7 +163,7 @@ pub(crate) struct Sinks {
     /// Prices each record's usage, when `[pricing]` is configured.
     pub(crate) pricing: Option<Arc<Pricing>>,
     /// Upgrade-check targets, when `[upgrade_check]` is configured.
-    pub(crate) upgrade_targets: Option<Arc<[Box<str>]>>,
+    pub(crate) upgrade_targets: Option<Arc<[Target]>>,
 }
 
 /// Where the usage log goes.
