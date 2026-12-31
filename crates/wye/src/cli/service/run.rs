@@ -8,12 +8,15 @@ use crate::cli::{current_thread, probe::Checker};
 /// How often `install` asks launchd to load the service while the old gateway
 /// finishes its requests.
 const RETRY_EVERY: Duration = Duration::from_millis(500);
+/// `launchctl bootout`'s exit statuses when there is nothing to stop: the
+/// service isn't loaded, or its user has no session (macOS 26).
+const NOT_LOADED: [Option<i32>; 2] = [Some(3), Some(112)];
 
 /// Runs each command, printing it first, to stderr with the other messages.
-/// A `bootout` of a service that is not loaded is not an error. launchd
-/// reports `bootout` done while the old gateway still finishes its requests,
-/// and refuses `bootstrap` until it has exited, so that one is retried for as
-/// long as the old gateway may take: `settle`.
+/// A `bootout` of a service that is not loaded ([`NOT_LOADED`]) is not an
+/// error. launchd reports `bootout` done while the old gateway still finishes
+/// its requests, and refuses `bootstrap` until it has exited, so that one is
+/// retried for as long as the old gateway may take: `settle`.
 pub(super) fn run_all(
     commands: &Commands,
     show: &dyn Fn(&Path) -> String,
@@ -28,7 +31,9 @@ pub(super) fn run_all(
                 .args(args)
                 .output()
                 .map_err(|e| format!("cannot run {program}: {e}"))?;
-            if output.status.success() {
+            let nothing_to_stop =
+                verb == Some("bootout") && NOT_LOADED.contains(&output.status.code());
+            if output.status.success() || nothing_to_stop {
                 Ok(())
             } else {
                 Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
@@ -39,11 +44,7 @@ pub(super) fn run_all(
         } else {
             run()
         };
-        if let Err(why) = result
-            && verb != Some("bootout")
-        {
-            return Err(format!("{} failed: {why}", shell(command, show)));
-        }
+        result.map_err(|why| format!("{} failed: {why}", shell(command, show)))?;
     }
     Ok(())
 }

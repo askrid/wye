@@ -263,6 +263,34 @@ fn a_service_reads_its_secrets_from_files() {
     );
 }
 
+/// What would stop the new gateway is found while the old one still runs.
+#[test]
+fn a_config_the_gateway_would_not_start_with_is_refused() {
+    let dir = wye_testkit::TempDir::new("service-check");
+    std::fs::write(dir.join("anthropic.key"), "sk-test\n").unwrap();
+    // Whole as PEM, and no certificate inside.
+    let ca = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+    std::fs::write(dir.join("ca.pem"), ca).unwrap();
+    let config = dir.join("wye.toml");
+    let checked = |listen: &str, ca_file: &str| {
+        let text = format!(
+            "[server]\nlisten = \"{listen}\"\n\
+             [[upstreams]]\nprovider = \"anthropic\"\n\
+             provider_key = {{ file = \"anthropic.key\" }}\n{ca_file}\n\
+             [auth]\naudience = \"wye\"\n\
+             signing_keys = [\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"]\n"
+        );
+        std::fs::write(&config, text).unwrap();
+        check(&config, &|path| path.display().to_string())
+    };
+    checked("127.0.0.1:8080", "").unwrap();
+    let why = checked("127.0.0.1:8080", "ca_file = \"ca.pem\"").unwrap_err();
+    assert!(why.contains("invalid CA certificate"), "{why}");
+    // RFC 5737 keeps this address for examples, so no machine has it.
+    let why = checked("192.0.2.1:8080", "").unwrap_err();
+    assert!(why.contains("cannot listen on 192.0.2.1: "), "{why}");
+}
+
 #[test]
 fn the_gateway_is_asked_on_this_machine() {
     assert_eq!(

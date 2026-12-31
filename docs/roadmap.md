@@ -31,7 +31,6 @@ In this order:
 - Chat Completions' `n` asks for several answers, and each may be as long as the output limit.
 - A body sent in chunks with padded sizes takes 8 to 32 KB for each piece that Wye holds, and counts as 1 KB. It takes someone with a token and gigabytes of upload.
 - `wye run` starts the program even when the token in `WYE_TOKEN` has expired.
-- `wye service uninstall` takes any failure of `launchctl bootout` as "wasn't running".
 - `wye-bench` leaves its gateways running when something kills only the benchmark.
 
 ## Limits I accept

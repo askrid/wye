@@ -11,7 +11,7 @@
 
 use std::{
     io::{BufRead, IsTerminal},
-    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -27,7 +27,7 @@ use super::{
     say,
     text::file_size,
 };
-use crate::startup::env_secrets;
+use crate::{Gateway, Resources, startup::env_secrets};
 
 mod run;
 mod unit;
@@ -42,9 +42,10 @@ pub use unit::{Manager, Service};
 /// How long the gateway may take to answer once started.
 const START_WAIT: Duration = Duration::from_secs(5);
 
-/// The config at `path`, checked as the service will start it: parsed,
-/// with no secret in the environment, and every file it names readable.
-/// Errors name the config, which may not be the one the user expected.
+/// The config at `path`, checked as far as the service gets before it
+/// listens: no secret in the environment, every file it names usable, and an
+/// address that this machine has. Errors name the config, which may not be
+/// the one the user expected.
 fn check(path: &Path, show: &dyn Fn(&Path) -> String) -> Result<Config, String> {
     let named = |e: String| format!("{}: {e}", show(path));
     let config = files::load(path)?;
@@ -62,9 +63,20 @@ fn check(path: &Path, show: &dyn Fn(&Path) -> String) -> Result<Config, String> 
              {{ file = \"...\" }} for hash_key and otlp_headers. Another config: -c <path>"
         )));
     }
-    crate::startup::Resources::resolve(&config, files::config_dir(path))
+    Resources::resolve(&config, files::config_dir(path))
+        .and_then(|resources| Gateway::new(&config, resources))
         .map_err(|e| named(e.to_string()))?;
+    // On any port: a running gateway has the config's.
+    let ip = config.server.listen.ip();
+    TcpListener::bind((ip, 0)).map_err(|e| named(format!("cannot listen on {ip}: {e}")))?;
     Ok(config)
+}
+
+/// The path of this program, which `install` makes the service run.
+fn this_program() -> Result<PathBuf, String> {
+    std::env::current_exe()
+        .and_then(|p| p.canonicalize())
+        .map_err(|e| format!("cannot find this wye's path: {e}"))
 }
 
 /// The URL of a gateway listening on `listen`, from this machine.
@@ -147,11 +159,8 @@ pub fn install(parsed: &Parsed<'_>, env: &(impl Env + Clone + 'static)) -> Resul
     let show = &context.show;
     let config_path = std::path::absolute(config_path).map_err(|e| e.to_string())?;
     let config = check(&config_path, show)?;
-    let program = std::env::current_exe()
-        .and_then(|p| p.canonicalize())
-        .map_err(|e| format!("cannot find this wye's path: {e}"))?;
     let service = Service {
-        program,
+        program: this_program()?,
         config: config_path,
         usage_log: context.wye_home.join(USAGE_LOG_FILE),
         messages: context.wye_home.join(MESSAGE_LOG_FILE),
@@ -330,7 +339,7 @@ pub fn status(env: &(impl Env + Clone + 'static)) -> Result<Exit, Error> {
         }
         None => {
             say!(
-                "{:<LABEL_WIDTH$} its config does not parse; `wye doctor -c {}`",
+                "{:<LABEL_WIDTH$} its config does not load; `wye doctor -c {}` says why",
                 "State",
                 show(&service.config)
             );
@@ -370,27 +379,37 @@ pub fn restart(env: &(impl Env + Clone + 'static)) -> Result<Exit, Error> {
     let installed = context.ours()?;
     let config = check(&installed.config, show)
         .map_err(|e| format!("{e}\nThe service keeps running as it was."))?;
+    let this = this_program()?;
+    if this != installed.program {
+        eprintln!(
+            "The service runs {}, not this wye, {}. `wye service install` changes that.",
+            show(&installed.program),
+            show(&this)
+        );
+    }
     let service = refreshed(&installed, &config);
     let definition = service.definition(context.manager)?;
     let file = context.file();
     let uid = uid()?;
     // The running gateway stops under the definition its manager loaded.
     let wait = stopping(&installed).max(stopping(&service));
-    let commands = if std::fs::read_to_string(&file).ok().as_deref() == Some(&*definition) {
-        restart_commands(context.manager, &uid)
-    } else {
-        // This wye is at another path, or the config's drain or grace
-        // changed: the manager loads the new one, as `install` does when
-        // replacing.
+    // Another drain or grace in the config, or another version of Wye, changes
+    // the definition.
+    let changed = std::fs::read_to_string(&file).ok().as_deref() != Some(&*definition);
+    if changed {
         write_atomically(&file, &definition)?;
         eprintln!(
             "Updated {} for this wye and config (stop timeout {} s).",
             show(&file),
             service.stop_secs
         );
-        start_commands(context.manager, &uid, &file, true)
-    };
-    run_all(&commands, show, wait)?;
+    }
+    // The manager has to load a changed definition again, and launchd also a
+    // service that `launchctl bootout` stopped, which it can't restart.
+    if changed || run_all(&restart_commands(context.manager, &uid), show, wait).is_err() {
+        let load = start_commands(context.manager, &uid, &file, true);
+        run_all(&load, show, wait)?;
+    }
     wait_for(
         &local_url(config.server.listen),
         &service.messages,

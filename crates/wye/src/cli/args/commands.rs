@@ -96,9 +96,10 @@ pub const COMMANDS: &[Command] = &[
         id: Id::ServiceRestart,
         name: "service restart",
         summary: "Restart the background gateway, after checking its config",
-        notes: "Run it after editing the config or installing a new wye. It rewrites the \
-                service definition first when this wye or the config's drain and grace call \
-                for a new one.",
+        notes: "Run it after editing the config or updating wye. It starts a stopped service \
+                too, and rewrites the definition first if this wye or the config's drain and \
+                grace call for it. The service keeps running the wye that installed it, at \
+                its path; install again to change that.",
         ..BASE
     },
     Command {

@@ -19,6 +19,8 @@ mod identity_providers;
 mod lifecycle;
 mod openai;
 mod routes;
+#[cfg(target_os = "macos")]
+mod service;
 mod sleep;
 mod streaming;
 mod telemetry;

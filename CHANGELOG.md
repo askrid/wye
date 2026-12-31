@@ -19,6 +19,9 @@
 - Breaking: `[upgrade_check]` and `wye explain --target-model` refuse a model that Wye has no rules for, and say which it knows. Such a model used to look as if it took every request, a mistyped name too.
 - The upgrade check knows Opus 5.6, Sonnet 5.6, Fable 5.2 and Mythos 5.2, and finds the thinking type `between_tools`, which only Sonnet 5.5 takes.
 - `wye service install` and `uninstall` ask again if the answer is neither yes nor no. A command pasted along with them used to count as a no.
+- `wye service restart` starts a service on macOS that was stopped with `launchctl bootout`. It used to fail, though `wye service status` suggests it. It also says so when the service runs another `wye` than the one you typed.
+- `wye service install` and `restart` refuse a config with a `ca_file` that holds no certificate, or an address that this machine doesn't have. The running gateway used to be stopped for a new one that couldn't start.
+- `wye service uninstall` leaves the service as it is if launchd can't stop it. It used to remove the file and say that all went well.
 - `wye policy-diff` lists every setting that differs. It used to leave out `[[aliases]]`, `[pricing]`, `[telemetry]`, `workspace_id`, weights, time limits and more. It also exits with 3 now if requests or usage records go to an address that got none before, or if an entry with another `id` starts to use the gateway's key where callers brought their own.
 - `wye policy-test` fails a test when one of its two files is missing. It used to skip it if only the request was gone. A `status` or `error` that you expect of a request that goes through fails the test too, no longer ignored.
 - Errors and `wye policy-diff` speak of the Anthropic API and the OpenAI API instead of the Claude route and the OpenAI route.
