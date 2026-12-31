@@ -48,11 +48,11 @@ cargo test --locked
 site/check.sh
 ```
 
-The last one builds the website and follows every link. GitHub also runs `cargo deny`, which looks at the licenses and known vulnerabilities of the dependencies. And there's `bench`. For now it [never finishes](docs/roadmap.md#known-bugs), whatever you changed.
+The last one builds the website and follows every link. GitHub also runs `cargo deny`, which looks at the licenses and known vulnerabilities of the dependencies. For a change to the code, `bench` compares it with `main`, and fails if it allocates more memory or a request fails. It only reports the speed, because GitHub's machines vary too much to go by.
 
 ### The gate
 
-Wye should never be what a request waits for, so a change to the code is measured as well. I do that on a Mac before it goes in, and you don't have to. If you have a Mac and want to know beforehand, `git config core.hooksPath .githooks` makes every commit run `scripts/check.sh`. It starts with the checks above and takes 8 to 10 minutes with the benchmark. A commit that only touches the site or Markdown takes seconds. On Linux, leave the hook off, because the script [doesn't end there](docs/roadmap.md#known-bugs).
+Wye should never be what a request waits for, so a change to the code is measured as well. I do that on a Mac before it goes in, and you don't have to. If you want to know beforehand, `git config core.hooksPath .githooks` makes every commit run `scripts/check.sh`. It starts with the checks above and takes 8 to 10 minutes with the benchmark. A commit that only touches the site or Markdown takes seconds.
 
 When code that a request passes through has changed, the script then builds the commit and its parent and benchmarks them in turn, three rounds each. Tests, comments and the commands don't count. It fails when a request or stream fails, or when a number is worse than the parent's by more than a set margin, twice in a row. For the time added to a small request the margin is 20% plus 40 µs. A single extra allocation per stream event is already too much.
 

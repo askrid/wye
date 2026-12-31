@@ -6,16 +6,20 @@
 #   scripts/machine-lock.sh <command> [arguments...]
 #
 # The lock is one file in the git common directory, so every worktree of the
-# repository shares it. A job already holding it (WYE_MACHINE_LOCKED is set)
-# runs nested jobs directly. CI runs one job per runner and has no lockf
-# (Linux): both run the command without a lock.
+# repository shares it. The command finds WYE_MACHINE_LOCKED set, and jobs it
+# starts run directly. In CI, which runs one job per machine, and on Linux,
+# which has no lockf, the command runs without a lock.
 set -euo pipefail
 
 if (( $# == 0 )); then
   echo "usage: scripts/machine-lock.sh <command> [arguments...]" >&2
   exit 2
 fi
-if [[ -n ${WYE_MACHINE_LOCKED:-} || -n ${CI:-} || ! -x /usr/bin/lockf ]]; then
+nested=${WYE_MACHINE_LOCKED:-}
+# Also without a lock: check.sh and bench.sh start themselves again through
+# this script until they find it.
+export WYE_MACHINE_LOCKED=1
+if [[ -n $nested || -n ${CI:-} || ! -x /usr/bin/lockf ]]; then
   exec "$@"
 fi
 
@@ -23,4 +27,4 @@ lock="$(git rev-parse --path-format=absolute --git-common-dir)/wye-machine.lock"
 if ! /usr/bin/lockf -k -s -t 0 "$lock" true; then
   echo "machine-lock: another heavy job holds $lock; waiting" >&2
 fi
-exec /usr/bin/lockf -k "$lock" env WYE_MACHINE_LOCKED=1 "$@"
+exec /usr/bin/lockf -k "$lock" "$@"

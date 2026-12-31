@@ -19,9 +19,11 @@ on:
 permissions:
   contents: read
 
+# A pull request needs only its newest run. Each commit on main keeps its own,
+# which release-checks.yml asks for.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -41,6 +43,8 @@ jobs:
       # The only unsafe code (alloc_stats.rs) builds only with this feature.
       - run: cargo clippy --locked -p wye --features alloc-stats -- -D warnings
       - run: RUSTDOCFLAGS='-D warnings' cargo doc --locked --no-deps --workspace --document-private-items
+      # Without this variable, bench.sh and check.sh start themselves forever.
+      - run: scripts/machine-lock.sh printenv WYE_MACHINE_LOCKED
 
   test:
     strategy:

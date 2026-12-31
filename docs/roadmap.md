@@ -34,7 +34,6 @@ In this order:
 - `wye run` starts the program even when the token in `WYE_TOKEN` has expired.
 - `wye service uninstall` takes any failure of `launchctl bootout` as "wasn't running".
 - `wye-bench` leaves its gateways running when something kills only the benchmark.
-- On Linux, `scripts/check.sh` and `scripts/bench.sh` start themselves over forever, and so does the benchmark of a pull request on GitHub. `scripts/machine-lock.sh` finds no `lockf` there and runs the command without saying that it has been asked.
 
 ## Limits I accept
 
