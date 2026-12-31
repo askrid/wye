@@ -4,7 +4,7 @@ This page follows a request through Wye and gives the reason for each step. Most
 
 The first is that Wye passes each provider's own API through. It doesn't translate, so a new field or a new kind of event works the day the provider ships it, and Wye [has nothing to catch up with](compare.md#what-it-doesnt-do).
 
-The second is that it remembers nothing between requests. A decision uses the request, its token, the config read at startup, and the time. Copies of a gateway agree without talking to each other, any of them can take any request, and there's no database. In return, Wye can't count anything across requests, so it has no rate limits and no budgets ([more on that](roadmap.md#decided-against)).
+The second is that it remembers nothing between requests. A decision uses the request, its token, the config, and the time. Copies of a gateway agree without talking to each other, any of them can take any request, and there's no database. In return, Wye can't count anything across requests, so it has no rate limits and no budgets ([more on that](roadmap.md#decided-against)).
 
 ## Terms
 
@@ -33,7 +33,7 @@ The code and the documentation use one name for each thing.
 
 `gateway-core` makes every decision and opens no socket. `wye` reads the sockets, hands over bytes and headers, and acts on the answer. In order, with files from `crates/wye/src` unless they say otherwise:
 
-1. `server.rs` accepts the connection.
+1. `server.rs` accepts the connection and hands the request to the gateway that the config has made. When the config changes, `cli/serve/config_files.rs` makes another one, which gets the requests from then on.
 2. `gateway.rs` looks at the path. Four paths belong to an API and go on. Clients disagree about who adds the `/v1`, so any number of them at the start will do, and the provider gets exactly one. Health checks, the model list and Claude Code's warm-up request are answered here, and anything else gets a 404.
 3. `auth.rs` checks the token. Without `[auth]`, a request that a web page could have sent is refused instead.
 4. `gateway/forward.rs` takes one of the `max_concurrent_requests` places, which the request keeps until its answer ends. A body that is declared too long is refused.
@@ -152,7 +152,7 @@ Wye listens only on the local machine then, and whoever reaches the port may use
 
 ## Costs
 
-Prices become whole pico-dollars per token at startup, so $0.10 for a million tokens is 100,000, and no floating point is involved. The price is that of the model the provider says it ran, not of the one requested.
+Prices are kept as whole pico-dollars per token, so $0.10 for a million tokens is 100,000, and no floating point is involved. The price is that of the model the provider says it ran, not of the one requested.
 
 If a request used something the table can't price, such as a tool billed by use, its cost is `partial`. Without a price or a count it's `unknown`, and the record has no cost.
 

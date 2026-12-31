@@ -156,7 +156,7 @@ const STREAM_WINDOW: u32 = 256 * 1024;
 const CONNECTION_WINDOW: u32 = (1 << 31) - 1;
 
 /// One upstream of a route, ready to forward to: its connections, address,
-/// credential, and timeouts, resolved at startup.
+/// credential, and timeouts, resolved from the config.
 pub(crate) struct Upstream {
     /// The route's name for it, in usage records.
     pub(crate) id: Arc<str>,

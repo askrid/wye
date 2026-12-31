@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Checks the OCI image: its wye runs without a warning from the dynamic
 # loader, and the gateway starts with an [auth] config, becomes healthy,
-# answers /readyz, and rejects an unauthenticated request before any upstream
-# contact (no provider call is made).
+# answers /readyz, rejects an unauthenticated request before any upstream
+# contact (no provider call is made), and follows a change to the mounted
+# config.
 #
 #   scripts/image-smoke.sh                     builds wye:smoke from this checkout
 #   WYE_IMAGE=<image> scripts/image-smoke.sh   checks that image, pulled if not
@@ -63,5 +64,17 @@ code=$(curl -s --max-time 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$p
 [ "$code" = 200 ] || { echo "/readyz: $code"; exit 1; }
 code=$(curl -s --max-time 10 -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$port/v1/messages" -d '{}')
 [ "$code" = 401 ] || { echo "unauthenticated request: $code"; exit 1; }
+
+# Without models to list, the model list is a 404. With them, it needs a token.
+models() { curl -s --max-time 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/v1/models"; }
+code=$(models)
+[ "$code" = 404 ] || { echo "model list before the change: $code"; exit 1; }
+printf '\n[[discovery.models]]\nid = "claude-opus-5-6"\n' >> "$work/wye.toml"
+for _ in $(seq 1 10); do
+    code=$(models)
+    [ "$code" = 401 ] && break
+    sleep 1
+done
+[ "$code" = 401 ] || { docker logs "$name"; echo "model list after the change: $code"; exit 1; }
 docker stop -t 10 "$name" >/dev/null
 echo "image smoke test passed"

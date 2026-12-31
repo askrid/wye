@@ -191,15 +191,18 @@ fn a_gateway_is_started_shown_and_stopped() {
     assert_eq!(machine.says(&["start"], 0), "Wye runs at <url> already.\n");
     assert_eq!(machine.asked(), [""; 0]);
 
-    // A change to the config or the program takes a restart.
-    std::thread::sleep(Duration::from_millis(1100));
+    // The gateway follows its config by itself. Only the service manager has
+    // to know how long it may take to stop.
     let config = machine.setup.home.join(".wye/wye.toml");
     let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, format!("{text}max_concurrent_requests = 9\n")).unwrap();
+    assert_eq!(machine.says(&["start"], 0), "Wye runs at <url> already.\n");
     std::fs::write(&config, format!("{text}shutdown_grace = \"1m\"\n")).unwrap();
     let status = machine.says(&["status"], 0);
     assert!(
         status.ends_with(
-            "\nThe config or the program has changed. `wye start` restarts the gateway.\n"
+            "\nThe program has changed, or how long the gateway may take to stop. `wye start` \
+             restarts it.\n"
         ),
         "{status}"
     );
@@ -218,7 +221,7 @@ fn a_gateway_is_started_shown_and_stopped() {
     std::fs::write(&config, format!("{text}no_such_setting = 1\n")).unwrap();
     let status = machine.says(&["status"], 0);
     assert!(
-        status.contains("The gateway couldn't start again as things are:\n")
+        status.contains("\nThe gateway goes on with the config from before, since this one ")
             && status.contains("no_such_setting"),
         "{status}"
     );

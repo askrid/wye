@@ -1,5 +1,5 @@
 //! Resolves what the configuration references: secrets from the environment
-//! and files from disk. Runs once, before serving.
+//! and files from disk. Runs before a config serves.
 
 use std::{
     fmt,
@@ -97,7 +97,7 @@ impl StartupError {
     }
 }
 
-/// Secrets and files the configuration references, loaded at startup.
+/// The secrets and files that a config references, loaded with it.
 #[derive(Debug)]
 pub struct Resources {
     /// One per upstream, in `Routes::upstreams` order: the Anthropic
@@ -213,6 +213,22 @@ pub(crate) fn secrets(config: &Config) -> Vec<(&'static str, &Secret)> {
             .map(|headers| ("telemetry.otlp_headers", headers)),
     );
     secrets
+}
+
+/// The files [`Resources::resolve`] reads.
+pub(crate) fn files(config: &Config, config_dir: &Path) -> Vec<PathBuf> {
+    let secrets = secrets(config);
+    let secrets = secrets.iter().filter_map(|(_, secret)| match secret {
+        Secret::File(path) => Some(path),
+        Secret::Env(_) => None,
+    });
+    let issuers = config.auth.iter().flat_map(|auth| &auth.identity_providers);
+    let roots = config.routes.upstreams().filter_map(|u| u.ca_file.as_ref());
+    secrets
+        .chain(issuers.map(|issuer| &issuer.jwks_file))
+        .chain(roots)
+        .map(|path| config_dir.join(path))
+        .collect()
 }
 
 /// The environment variables [`Resources::resolve`] reads secrets from,

@@ -104,7 +104,7 @@ pub struct Start<'a, E> {
     /// Whether one answers there now.
     runs: bool,
     /// Whether that one was started just like this, so that nothing is left
-    /// to do.
+    /// to do. It follows the config by itself.
     current: bool,
     /// How long the service that is there now may take to stop, if there is
     /// one.
@@ -136,12 +136,8 @@ impl<'a, E: Env> Start<'a, E> {
         let (current, stopping) = match installed {
             Some((old, stopping)) => {
                 let running = messages::running(&messages::tail(&service.messages));
-                let unchanged = running.is_some_and(|gateway| {
-                    [&program, &found.path]
-                        .iter()
-                        .all(|file| changed(file) <= gateway.since)
-                });
-                (runs && unchanged && old == definition, Some(stopping))
+                let same = running.is_some_and(|gateway| changed(&program) <= gateway.since);
+                (runs && same && old == definition, Some(stopping))
             }
             None if runs => {
                 return Err(format!(
@@ -344,9 +340,16 @@ pub fn status(env: &impl Env) -> Result<Exit, Error> {
     if installed {
         match Start::new(env) {
             Ok(start) if start.runs && !start.current => {
-                say!("\nThe config or the program has changed. `wye start` restarts the gateway.");
+                say!(
+                    "\nThe program has changed, or how long the gateway may take to stop. \
+                     `wye start` restarts it."
+                );
             }
             Ok(_) => {}
+            Err(why) if answer.is_ok() => say!(
+                "\nThe gateway goes on with the config from before, since this one can't be \
+                 used:\n  {why}"
+            ),
             Err(why) => say!("\nThe gateway couldn't start again as things are:\n  {why}"),
         }
     }

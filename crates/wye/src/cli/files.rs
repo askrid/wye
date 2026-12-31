@@ -42,11 +42,7 @@ impl Found {
     /// not apply unless it is named. A message then says so.
     pub fn new(parsed: &Parsed<'_>, env: &impl Env) -> Result<Self, String> {
         if let Some(path) = parsed.value("config") {
-            return Ok(Self {
-                config: load(Path::new(path))?,
-                path: path.into(),
-                written: true,
-            });
+            return Self::at(path.into());
         }
         let found = Self::home(env)?;
         if !found.written {
@@ -55,20 +51,26 @@ impl Found {
         Ok(found)
     }
 
+    /// The config in the file `path`.
+    pub fn at(path: PathBuf) -> Result<Self, String> {
+        Ok(Self {
+            config: load(&path)?,
+            path,
+            written: true,
+        })
+    }
+
     /// The config in the home directory, else the defaults.
     pub fn home(env: &impl Env) -> Result<Self, String> {
         let path = in_home(CONFIG_FILE, env)?;
         // A link to a file that is gone is a config that can't be read.
-        let written = path.symlink_metadata().is_ok();
-        let config = if written {
-            load(&path)?
-        } else {
-            named(&path, Config::from_toml_str(""))?
-        };
+        if path.symlink_metadata().is_ok() {
+            return Self::at(path);
+        }
         Ok(Self {
-            config,
+            config: named(&path, Config::from_toml_str(""))?,
             path,
-            written,
+            written: false,
         })
     }
 
@@ -90,6 +92,15 @@ impl Found {
         } else {
             format!("config: none at {path}, so the defaults")
         }
+    }
+}
+
+/// The file of the config that `-c` names, else the one in the home
+/// directory, whether it's there or not.
+pub fn config_path(parsed: &Parsed<'_>, env: &impl Env) -> Result<PathBuf, String> {
+    match parsed.value("config") {
+        Some(path) => Ok(path.into()),
+        None => in_home(CONFIG_FILE, env),
     }
 }
 

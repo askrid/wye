@@ -88,7 +88,7 @@ Everyone then runs plain `claude`. Someone who loses their company account loses
 
 The address of the public keys is the `jwks_uri` in the service's `/.well-known/openid-configuration`. Save them as `okta.jwks`, and in a container mount that file too, with `-v ./okta.jwks:/etc/wye/okta.jwks:ro`.
 
-Wye reads the file when it starts and never fetches keys. When the service signs with a new key, requests get a 401 until you save the file again and restart the gateway, so have a scheduled job do that. I have tested this with keys of my own, but not yet with a real sign-in service.
+Wye never fetches these keys. When the service signs with a new key, requests get a 401 until you save the file again, so have a scheduled job do that with `curl -fsS -o okta.jwks <jwks_uri>`. (Wye 0.2 also needs a restart then.) I have tested this with keys of my own, but not yet with a real sign-in service.
 
 ## GitHub Actions
 
@@ -173,7 +173,7 @@ A container's output is a poor place to keep these lines. Send them to [OpenTele
 
 ## When someone leaves
 
-Delete their entry from the config and restart the gateway. Someone who signs in with a company account needs nothing more than [the end of that account](#signing-in-with-company-accounts).
+[Delete their entry](tokens.md#ending-a-token) from the config. Someone who signs in with a company account needs nothing more than [the end of that account](#signing-in-with-company-accounts).
 
 Wye 0.2 can't end a single token early, so give it short lifetimes, with `--ttl 1d` for one token or `max_gateway_token_ttl = "1d"` in the config for all of them.
 
@@ -190,5 +190,7 @@ wye check --offline -c wye.toml --against ../main/wye.toml
 `wye check` runs the [policy tests](commands.md#wye-check) next to the config, each a request with the answer the gateway should give. `--against` lists every setting that differs from the config on `main`, which needs a checkout of its own because its `.jwks` files are read from the folder it's in. The command exits with 1 if a test fails, and with 3 if the change lets anyone do more, or sends requests or usage records to an address that got none before. Wye 0.2 has `wye policy-test` and `wye policy-diff` for this.
 
 Someone should still read every change to this file. A line that begins with `changes:` can matter too, though the exit status stays 0. Another `provider_key` or `workspace_id` decides who pays, and whoever made the certificates in a `ca_file` can read the traffic. For `[[aliases]]`, `[pricing]` and the other optional sections, `wye check` says that they differ, but not how.
+
+Once the new file is on the server, the gateway [uses it by itself](config.md), unless [a container](server.md#docker) keeps it from seeing the file.
 
 [examples/team/wye.toml](../examples/team/wye.toml) is a complete config with company sign-in, GitHub Actions and prices, and its tests are next to it.

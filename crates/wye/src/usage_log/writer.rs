@@ -11,7 +11,10 @@ use std::{
     time::Duration,
 };
 
-use tokio::{io::AsyncWrite, sync::mpsc};
+use tokio::{
+    io::AsyncWrite,
+    sync::{Mutex, mpsc},
+};
 
 use super::{
     QUEUE_CAPACITY, Record, Sinks, UsageOut,
@@ -36,7 +39,7 @@ const OTLP_LAST_EXPORTS: Duration = Duration::from_secs(2);
 
 pub(super) async fn write_records<W>(
     mut rx: mpsc::Receiver<Record>,
-    mut out: UsageOut<W>,
+    out: Arc<Mutex<UsageOut<W>>>,
     dropped: Arc<AtomicU64>,
     sinks: Sinks,
 ) where
@@ -131,7 +134,7 @@ pub(super) async fn write_records<W>(
                 // OTLP export: records and ticks are served while the write
                 // waits. Cancel safety: the write is never dropped before it
                 // completes, and `recv` loses nothing.
-                let write = out.write(&buf);
+                let write = async { out.lock().await.write(&buf).await };
                 tokio::pin!(write);
                 let written = loop {
                     tokio::select! {
@@ -182,7 +185,7 @@ pub(super) async fn write_records<W>(
         let line = format!(
             "{{\"event\":\"usage_log_dropped\",\"v\":{RECORD_VERSION},\"records\":{count}}}\n"
         );
-        let _ = out.write(line.as_bytes()).await;
+        let _ = out.lock().await.write(line.as_bytes()).await;
     }
     if let Some((mut batch, metrics)) = otlp {
         batch.flush();
@@ -203,7 +206,7 @@ pub(super) async fn write_records<W>(
             let line = format!(
                 "{{\"event\":\"otlp_dropped\",\"v\":{RECORD_VERSION},\"records\":{otlp_dropped}}}\n"
             );
-            let _ = out.write(line.as_bytes()).await;
+            let _ = out.lock().await.write(line.as_bytes()).await;
         }
     }
 }

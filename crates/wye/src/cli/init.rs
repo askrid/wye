@@ -6,12 +6,7 @@
 
 use std::{io::Write, path::Path};
 
-use super::{
-    Env, Error, Exit,
-    args::Parsed,
-    files::{self, CONFIG_FILE},
-    text::wrap,
-};
+use super::{Env, Error, Exit, args::Parsed, files, text::wrap};
 
 /// The first lines of either config.
 macro_rules! head {
@@ -68,10 +63,7 @@ provider_key = { env = "OPENAI_API_KEY" }
 /// `wye init`: the config, written where there is none. What to do next is a
 /// message, since the result is the file.
 pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
-    let path = match parsed.value("config") {
-        Some(path) => path.into(),
-        None => files::in_home(CONFIG_FILE, env)?,
-    };
+    let path = files::config_path(parsed, env)?;
     let shared = parsed.flag("shared");
     let shown = files::tilde(&path, env);
     write_new(&path, if shared { SHARED } else { OWN }).map_err(|why| format!("{shown}: {why}"))?;
@@ -87,17 +79,17 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
 /// What to do with the config; `flag` names it to a command.
 fn next(shared: bool, flag: &str) -> String {
     if !shared {
-        let start = match flag {
-            "" => "`wye start` starts the gateway with it, or restarts it".to_owned(),
-            _ => format!("`wye serve{flag}` runs the gateway with it"),
-        };
-        return wrap(
-            &format!(
-                "It says what Wye does without a config, so nothing is different yet. When \
-                 you have changed it, {start}."
-            ),
+        let words = wrap(
+            "It says what Wye does without a config, so nothing is different yet. You can \
+             change it while the gateway runs. This starts the gateway, if it doesn't run \
+             already:",
             0,
         );
+        let start = match flag {
+            "" => "wye start".to_owned(),
+            _ => format!("wye serve{flag}"),
+        };
+        return format!("{words}     {start}\n");
     }
     let mut out = "Next:\n".to_owned();
     for (i, (words, command)) in [

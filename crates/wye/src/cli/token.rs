@@ -4,7 +4,7 @@
 //! `[[auth.tokens]]` entry at the end of the config, so the config holds
 //! nothing that lets anyone in.
 
-use std::{fs::OpenOptions, io, io::Write, path::PathBuf};
+use std::{fs::OpenOptions, io, io::Write};
 
 use gateway_core::{
     config::Config,
@@ -12,22 +12,13 @@ use gateway_core::{
 };
 use ring::rand::{SecureRandom, SystemRandom};
 
-use super::{
-    Env, Error, Exit,
-    args::Parsed,
-    emit,
-    files::{self, CONFIG_FILE},
-    tell,
-};
+use super::{Env, Error, Exit, args::Parsed, emit, files, tell};
 
 /// `wye token <name>`: adds the entry, then prints the token, which is all
 /// that goes to stdout.
 pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
     let name = parsed.positional.first().copied().unwrap_or_default();
-    let path = match parsed.value("config") {
-        Some(path) => PathBuf::from(path),
-        None => files::in_home(CONFIG_FILE, env)?,
-    };
+    let path = files::config_path(parsed, env)?;
     let shown = files::tilde(&path, env);
     let text = std::fs::read_to_string(&path).map_err(|e| match e.kind() {
         io::ErrorKind::NotFound => {

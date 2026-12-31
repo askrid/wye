@@ -19,6 +19,7 @@ mod upgrade_issues;
 mod writer;
 
 use std::{
+    future::Future,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -33,8 +34,7 @@ use gateway_core::{
 use http::{HeaderValue, Response, StatusCode};
 use tokio::{
     io::{AsyncWrite, AsyncWriteExt},
-    sync::mpsc,
-    task::JoinHandle,
+    sync::{Mutex, mpsc},
 };
 
 use crate::{gauge::Gauge, scanned_body::UpgradeSlot, upstream::UpstreamError};
@@ -189,15 +189,19 @@ pub(crate) struct UsageLog {
 }
 
 impl UsageLog {
-    /// Starts the writer task. It ends after every handle is dropped and the
-    /// queue is written.
-    pub(crate) fn start<W>(out: UsageOut<W>, sinks: Sinks) -> (Self, JoinHandle<()>)
+    /// A handle, and the writer that its records need. The writer ends after
+    /// every handle is dropped and the queue is written. Several can share
+    /// `out`, a write at a time.
+    pub(crate) fn new<W>(
+        out: Arc<Mutex<UsageOut<W>>>,
+        sinks: Sinks,
+    ) -> (Self, impl Future<Output = ()> + use<W>)
     where
-        W: AsyncWrite + Send + Unpin + 'static,
+        W: AsyncWrite + Unpin,
     {
         let (tx, rx) = mpsc::channel(QUEUE_CAPACITY);
         let dropped = Arc::new(AtomicU64::new(0));
-        let writer = tokio::spawn(writer::write_records(rx, out, Arc::clone(&dropped), sinks));
+        let writer = writer::write_records(rx, out, Arc::clone(&dropped), sinks);
         (Self { tx, dropped }, writer)
     }
 

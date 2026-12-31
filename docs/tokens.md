@@ -16,7 +16,7 @@ name = "alice"
 sha256 = "2cc8b201be057073104f40b7511231b64590ad743259e743e2afb06a5d83b22d"
 ```
 
-Copy the token now, because it's shown only this once. The config has nothing but its hash, which lets nobody in, so the config can go into a repository. After a restart, the gateway accepts the token, and its log has the name with each of Alice's requests.
+Copy the token now, because it's shown only this once. The config has nothing but its hash, which lets nobody in, so the config can go into a repository. A gateway that runs with this config accepts the token within two seconds, and its log has the name with each of Alice's requests.
 
 A token is valid until you [delete its entry](#ending-a-token). The entry can have [`models`](#models) and [`max_output_tokens`](#output-tokens) of its own, which allow this token less than the others.
 
@@ -72,13 +72,13 @@ endpoint: POST /v1/messages
 decision: refuse 401 authentication_error: token is not in [[auth.tokens]]
 ```
 
-If `wye explain` accepts a token that the gateway refuses, the gateway still has an older config and needs a restart.
+If `wye explain` accepts a token that the gateway refuses, the gateway still has an older config. Its messages say why, or it runs [in a container](server.md#docker) that doesn't see the new file.
 
 A valid token that asks for too much gets a 403 instead, which names the model or the limit.
 
 ## Ending a token
 
-Delete its entry from the config and restart the gateway. The other tokens stay valid.
+Delete its entry from the config. Within two seconds, the gateway refuses the token, while an answer in progress goes on to its end. The other tokens stay valid.
 
 To replace a token while it's in use, run `wye token alice` again. A name can have several tokens, so both work until you delete the old one's entry.
 

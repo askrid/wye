@@ -47,7 +47,7 @@ const EXPORT_TIMEOUT: Duration = Duration::from_secs(10);
 
 type ExportClient = Client<HttpsConnector<HttpConnector>, Full<Bytes>>;
 
-/// Where and how usage records are exported, resolved at startup.
+/// Where and how usage records are exported, resolved from the config.
 pub(crate) struct OtlpTarget {
     logs_uri: Uri,
     metrics_uri: Uri,

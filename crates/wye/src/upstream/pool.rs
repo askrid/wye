@@ -5,7 +5,7 @@
 //! wait inside that connection. Each lane here is a separate `Client` with its
 //! own pool, so each holds its own HTTP/2 connection. A request takes a slot on
 //! the least loaded lane; the slot is held until the response body ends. Lanes
-//! are created at startup and connect lazily, so unused lanes cost no sockets.
+//! come with the gateway and connect lazily, so unused lanes cost no sockets.
 //!
 //! Spreading rather than packing is deliberate: `h2` guards all streams of one
 //! connection with a single mutex, and packing streams onto one connection made

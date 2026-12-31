@@ -20,7 +20,7 @@ const STOPPING: &str =
     "wye: stopping; open requests have 30s to finish (a second Ctrl-C ends them now)";
 
 /// `wye`, without the caller's gateway and token.
-fn wye() -> Command {
+pub(super) fn wye() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_wye"));
     command.env_remove("WYE_URL").env_remove("WYE_TOKEN");
     command
@@ -47,7 +47,7 @@ impl Running {
 
     /// The gateway's messages on stderr, as they come. Each has the time in
     /// front, which is left out here.
-    fn stderr_lines(&mut self) -> impl Iterator<Item = String> + use<> {
+    pub(super) fn stderr_lines(&mut self) -> impl Iterator<Item = String> + use<> {
         lines(self.0.stderr.take().unwrap()).map(|line| {
             let (time, message) = line.split_once(' ').unwrap();
             assert!(time.len() == 20 && time.ends_with('Z'), "{line}");
@@ -77,7 +77,7 @@ impl Running {
 }
 
 /// The address in the first line of a gateway's messages.
-fn listens_on(message: &str) -> SocketAddr {
+pub(super) fn listens_on(message: &str) -> SocketAddr {
     message
         .split_once("wye: listening on http://")
         .and_then(|(_, rest)| rest.split(' ').next())
@@ -117,7 +117,7 @@ fn serve_by(
 
 /// A connection to the gateway at `addr` that has sent a small Messages
 /// request and asked to close after the answer.
-fn post(addr: SocketAddr) -> std::net::TcpStream {
+pub(super) fn post(addr: SocketAddr) -> std::net::TcpStream {
     let mut request = std::net::TcpStream::connect(addr).unwrap();
     std::io::Write::write_all(
         &mut request,
@@ -770,7 +770,7 @@ fn the_defaults_work_on_a_fresh_home() {
         "{}",
         err(&init)
     );
-    assert!(err(&init).contains("`wye start`"), "{}", err(&init));
+    assert!(err(&init).ends_with("\n     wye start\n"), "{}", err(&init));
     assert!(out(&init).is_empty(), "{}", out(&init));
     let home_config = setup.home.join(".wye/wye.toml");
     let config = std::fs::read_to_string(&home_config).unwrap();
@@ -802,7 +802,7 @@ fn the_defaults_work_on_a_fresh_home() {
     let named = run(&["init", "-c", "other/wye.toml"]);
     assert!(named.status.success(), "{}", err(&named));
     assert!(
-        err(&named).contains("`wye serve -c other/wye.toml`"),
+        err(&named).ends_with("\n     wye serve -c other/wye.toml\n"),
         "{}",
         err(&named)
     );

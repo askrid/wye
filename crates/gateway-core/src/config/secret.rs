@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// A secret config names: `{ env = "NAME" }` or `{ file = "path" }`. Read
-/// at startup, never here.
+/// A secret config names: `{ env = "NAME" }` or `{ file = "path" }`. The
+/// binary reads it, never this crate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Secret {
     /// The value of this environment variable.

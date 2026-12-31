@@ -28,7 +28,7 @@ The API key or Claude login your agent uses goes on to the provider, and Wye kee
 
 ## Choosing a setup
 
-On your own machine, Wye needs no config. To change something, such as the port, let `wye init` write one. It says what Wye does by itself, and `wye start` starts the gateway with your changes.
+On your own machine, Wye needs no config. To change something, such as the providers, let `wye init` write one. It says what Wye does by itself, and a change to it applies [as soon as you save it](config.md).
 
 The gateway can also hold an API key and send that for every program, whatever the program sends itself. For this, take the `#` from the line `provider_key` in the config and put the key into the file that the line names. Everyone who has an account on the machine could then spend it. If you share the machine, run `wye token <your name>`, and from then on the gateway refuses a request without [a token](tokens.md).
 

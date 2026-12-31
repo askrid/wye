@@ -69,7 +69,7 @@ fn run(args: Vec<OsString>) -> Result<Exit, Box<dyn Error>> {
     };
     let env = |name: &str| std::env::var(name).ok();
     let exit = match command.id {
-        Id::Serve => cli::serve::run(&parsed, &env),
+        Id::Serve => cli::serve::run(&parsed, env),
         Id::Start => service::start(&env)?,
         Id::Stop => service::stop(&env)?,
         Id::Status => service::status(&env)?,

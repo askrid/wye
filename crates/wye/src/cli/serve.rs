@@ -3,6 +3,7 @@
 use std::{error::Error, sync::Arc, time::Duration};
 
 use gateway_core::duration::show;
+use tokio::sync::watch;
 
 use super::{
     Env, Exit,
@@ -10,17 +11,21 @@ use super::{
     files::{self, Found},
 };
 use crate::{
-    Gateway, LISTENING, Resources, STOPPED, message, server,
-    startup::{cannot_listen, key_file_warnings},
+    LISTENING, STOPPED, message, server,
+    startup::cannot_listen,
     usage_log::{UsageFile, UsageOut},
 };
+
+mod config_files;
+
+use config_files::ConfigFiles;
 
 /// How long it waits, after the server stopped, for blocking work such as a
 /// usage-log write to finish before the process exits anyway.
 const STOP_WAIT: Duration = Duration::from_secs(1);
 
 /// `wye serve`. Whatever it has to say, an error too, goes to the message log.
-pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Exit {
+pub fn run(parsed: &Parsed<'_>, env: impl Env + Copy + Send + 'static) -> Exit {
     match serve(parsed, env) {
         Ok(()) => Exit::Done,
         Err(why) => {
@@ -30,19 +35,14 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Exit {
     }
 }
 
-fn serve(parsed: &Parsed<'_>, env: &impl Env) -> Result<(), Box<dyn Error>> {
-    let found = Found::new(parsed, env)?;
-    let config = &found.config;
-    let resources = found.named(Resources::resolve(config, found.dir()))?;
-    for warning in key_file_warnings(config, found.dir()) {
-        message(format_args!("warning: {warning}"));
-    }
-    let gateway = Arc::new(found.named(Gateway::new(config, resources))?);
+fn serve(parsed: &Parsed<'_>, env: impl Env + Copy + Send + 'static) -> Result<(), Box<dyn Error>> {
+    let mut config_files = ConfigFiles::new(files::config_path(parsed, &env)?);
+    let (found, gateway) = config_files.gateway(|| Found::new(parsed, &env))?;
     let (usage_out, usage_shown) = match parsed.value("usage-log") {
         Some("-") => (UsageOut::Stream(tokio::io::stdout()), "stdout".to_owned()),
         path => {
-            let log = path.map_or_else(|| files::usage_log(env), |path| Ok(path.into()))?;
-            let shown = files::tilde(&log, env);
+            let log = path.map_or_else(|| files::usage_log(&env), |path| Ok(path.into()))?;
+            let shown = files::tilde(&log, &env);
             let file = UsageFile::open(&log).map_err(|e| {
                 format!(
                     "cannot open the usage log {shown}: {e}; --usage-log names another file, \
@@ -56,7 +56,7 @@ fn serve(parsed: &Parsed<'_>, env: &impl Env) -> Result<(), Box<dyn Error>> {
         .enable_all()
         .build()?;
     let flushed = runtime.block_on(async {
-        let listen = config.server.listen;
+        let listen = found.config.server.listen;
         let listener = tokio::net::TcpListener::bind(listen)
             .await
             .map_err(|e| cannot_listen(listen, &e))?;
@@ -69,17 +69,25 @@ fn serve(parsed: &Parsed<'_>, env: &impl Env) -> Result<(), Box<dyn Error>> {
             } else {
                 "no config at"
             },
-            files::tilde(&found.path, env),
+            files::tilde(&found.path, &env),
         ));
-        let longest = config.server.drain_delay + config.server.shutdown_grace;
+        let (gateways, current) = watch::channel(Arc::new(gateway));
+        // A thread of its own, because a file on a disk that hangs would hold
+        // up the requests.
+        std::thread::spawn(move || config_files.follow(listen, &gateways, &env));
+        let served = current.clone();
         let shutdown = async {
             stop_signal().await;
+            let longest = {
+                let gateway = current.borrow();
+                gateway.drain_delay + gateway.shutdown_grace
+            };
             message(format_args!(
                 "stopping; open requests have {} to finish (a second Ctrl-C ends them now)",
                 show(longest)
             ));
         };
-        let flushed = server::serve(listener, gateway, shutdown, stop_signal(), usage_out).await;
+        let flushed = server::serve(listener, served, shutdown, stop_signal(), usage_out).await;
         Ok::<_, Box<dyn Error>>(flushed)
     })?;
     // A write to a stdout nobody reads blocks its thread for good: dropping the

@@ -8,7 +8,7 @@ If you find a hole, please [tell me privately on GitHub](https://github.com/askr
 
 Prompts and answers pass through memory and are never written down. The [usage log](records.md) says when a request came, which model it went to, how many tokens it took and which tools were called. It also has the name that belongs to the caller's token, which can be an email address. Only you can read the file. A gateway in the background also keeps its own messages in `~/.wye/wye.log`.
 
-The provider's key is read from an environment variable or a file when the gateway starts, and goes only to that provider. With the setup that passes on your own login, Wye holds no key at all.
+The provider's key is read from an environment variable or a file, and goes only to that provider. With the setup that passes on your own login, Wye holds no key at all.
 
 There is no database and no admin page. Someone who takes over the machine gets the keys and the usage log, and sees the requests from then on, but no earlier prompt or answer.
 

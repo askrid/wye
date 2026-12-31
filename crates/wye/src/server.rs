@@ -19,6 +19,7 @@ use hyper_util::{
 use tokio::{
     io::AsyncWrite,
     net::{TcpListener, TcpStream},
+    sync::{Mutex, watch},
     task::JoinSet,
 };
 
@@ -66,11 +67,23 @@ const CLIENT_IDLE_TIMEOUT: Duration = Duration::from_secs(620);
 /// How long `serve` waits for the last usage records after connections close:
 /// two seconds for a collector, and one to write the log.
 const LOG_FLUSH_TIMEOUT: Duration = Duration::from_secs(3);
+
 /// The pause after an accept error that is not one connection's (out of file
 /// descriptors, say): the listener stays ready, so retrying at once spins a core.
 const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
 
+/// What answers a request: a config's gateway, and the usage log with that
+/// config's prices and exports.
+struct Serving {
+    gateway: Arc<Gateway>,
+    log: UsageLog,
+}
+
 /// Serves connections until `shutdown` resolves, then shuts down in two phases.
+///
+/// `gateways` holds the gateway that answers. When another one takes its
+/// place, that one gets each request that comes from then on, also over the
+/// connections that are open. The old one finishes what it has begun.
 ///
 /// At most the gateway's `max_connections` are open at once: at the limit,
 /// accepting stops until one closes, and new connections wait in the
@@ -92,15 +105,29 @@ const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
 /// block a thread for good, so the caller should not wait on one.
 pub async fn serve(
     listener: TcpListener,
-    gateway: Arc<Gateway>,
+    mut gateways: watch::Receiver<Arc<Gateway>>,
     shutdown: impl Future<Output = ()>,
     stop_now: impl Future<Output = ()>,
     usage_out: UsageOut<impl AsyncWrite + Send + Unpin + 'static>,
 ) -> bool {
-    let (log, writer) = UsageLog::start(usage_out, gateway.sinks());
-    // Aborted on return, and if `serve` itself is dropped.
-    let mut background = JoinSet::new();
-    background.spawn(gateway.watch_for_sleep());
+    let usage_out = Arc::new(Mutex::new(usage_out));
+    // What runs beside the requests of each gateway, until the last of them
+    // is written down.
+    let mut writers = JoinSet::new();
+    let mut start = |gateway: Arc<Gateway>| {
+        let (log, writer) = UsageLog::new(Arc::clone(&usage_out), gateway.sinks());
+        let watch = gateway.watch_for_sleep();
+        while writers.try_join_next().is_some() {}
+        writers.spawn(async {
+            tokio::select! {
+                () = writer => {}
+                never = watch => match never {},
+            }
+        });
+        Arc::new(Serving { gateway, log })
+    };
+    let first = Arc::clone(&gateways.borrow_and_update());
+    let (current, serving) = watch::channel(start(first));
     let graceful = GracefulShutdown::new();
     let mut http = http1::Builder::new();
     http.timer(TokioTimer::new());
@@ -125,26 +152,38 @@ pub async fn serve(
         let _ = socket2::SockRef::from(&stream).set_send_buffer_size(CLIENT_SEND_BUFFER);
         let io = TokioIo::new(ClientSocket::new(
             stream,
-            gateway.client_write_timeout,
+            serving.borrow().gateway.client_write_timeout,
             Arc::clone(&stopping),
         ));
-        let gateway = Arc::clone(&gateway);
-        let log = log.clone();
+        let serving = serving.clone();
         let service = service_fn(move |req| {
-            let gateway = Arc::clone(&gateway);
-            let log = log.clone();
-            async move { Ok::<_, Infallible>(gateway.handle(req, &log).await) }
+            let now = Arc::clone(&serving.borrow());
+            async move { Ok::<_, Infallible>(now.gateway.handle(req, &now.log).await) }
         });
         // Watched by `graceful` so shutdown can ask it to finish its current request.
         connections.spawn(graceful.watch(http.serve_connection(io, service)));
         false
     };
 
-    let most = gateway.max_connections;
-    accept_until(&listener, most, &mut connections, &accept, shutdown).await;
+    tokio::pin!(shutdown);
+    let gateway = loop {
+        let gateway = Arc::clone(&serving.borrow().gateway);
+        let next = async {
+            tokio::select! {
+                () = &mut shutdown => None,
+                Ok(()) = gateways.changed() => Some(Arc::clone(&gateways.borrow_and_update())),
+            }
+        };
+        let most = gateway.max_connections;
+        match accept_until(&listener, most, &mut connections, &accept, next).await {
+            Some(next) => current.send_replace(start(next)),
+            None => break gateway,
+        };
+    };
     gateway.start_draining();
     tokio::pin!(stop_now);
     let drain = tokio::time::timeout(gateway.drain_delay, &mut stop_now);
+    let most = gateway.max_connections;
     let drained = accept_until(&listener, most, &mut connections, &accept, drain).await;
 
     drop(listener);
@@ -160,10 +199,10 @@ pub async fn serve(
     // Past the grace period: cancel what is left. Dropping a connection drops
     // its response bodies, which closes their upstream requests.
     connections.shutdown().await;
-    background.shutdown().await;
-    // The writer ends once the last handle is gone: here and in drained connections.
-    drop(log);
-    tokio::time::timeout(LOG_FLUSH_TIMEOUT, writer)
+    // The writers end once the last handle is gone: here and in drained connections.
+    drop((current, serving));
+    let written = async { while writers.join_next().await.is_some() {} };
+    tokio::time::timeout(LOG_FLUSH_TIMEOUT, written)
         .await
         .is_ok()
 }
@@ -183,13 +222,15 @@ async fn accept_until<T: 'static, S>(
     // wins; a pause delays the other branches by at most ACCEPT_ERROR_PAUSE.
     loop {
         tokio::select! {
+            // In this order, so that a connection meets what came before it.
+            biased;
+            stopped = &mut stop => return stopped,
+            Some(_) = connections.join_next() => {}
             accepted = listener.accept(), if connections.len() < most => {
                 if accept(connections, accepted) {
                     tokio::time::sleep(ACCEPT_ERROR_PAUSE).await;
                 }
             },
-            Some(_) = connections.join_next() => {}
-            stopped = &mut stop => return stopped,
         }
     }
 }

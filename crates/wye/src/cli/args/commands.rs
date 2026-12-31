@@ -43,7 +43,8 @@ pub const COMMANDS: &[Command] = &[
                 "Where to keep the usage log, or - for stdout (default: $WYE_HOME/usage.jsonl)",
             ),
         ],
-        notes: "Each request adds one line of JSON to the usage log. At 64 MiB the log is \
+        notes: "A change to the config applies within two seconds, except to `listen`. Each \
+                request adds one line of JSON to the usage log. At 64 MiB the log is \
                 renamed beside itself with the UTC time, and never deleted. Messages go \
                 to stderr.",
         ..BASE
@@ -53,10 +54,10 @@ pub const COMMANDS: &[Command] = &[
         name: "start",
         summary: "Run the gateway in the background, now and at every login",
         notes: "It's a service of your own: a LaunchAgent on macOS, a systemd user unit on \
-                Linux. The config is the one in $WYE_HOME. Run it again after an update of \
-                wye or a change to the config, and it restarts the gateway. Answers in \
-                progress have the config's shutdown_grace to finish, and new requests are \
-                refused until then.",
+                Linux. The config is the one in $WYE_HOME, and a change to it applies by \
+                itself. Run `wye start` again after an update of wye or for a new `listen`, \
+                and it restarts the gateway. Answers in progress have the config's \
+                shutdown_grace to finish, and new requests are refused until then.",
         ..BASE
     },
     Command {

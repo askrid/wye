@@ -20,6 +20,8 @@ In a container, Wye has to listen on `0.0.0.0:8080`, as the config from `wye ini
 
 A key can come from a mounted file instead of a variable, as in `provider_key = { file = "/run/secrets/anthropic" }`.
 
+A change to the config [applies by itself](config.md) here too, if it's written into the same file, as `wye token` and `cp` do. Vim, `sed -i` and `rsync` put a new file in its place, and the container sees that one only after `docker restart wye`. Wye 0.2 needs the restart every time.
+
 ## HTTPS
 
 Something in front of Wye has to hold the certificate. [Caddy](https://caddyserver.com/docs/quick-starts/reverse-proxy) gets one by itself:

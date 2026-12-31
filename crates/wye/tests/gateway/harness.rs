@@ -34,7 +34,7 @@ pub(crate) use hyper_util::{
 pub(crate) use tokio::{
     io::{AsyncBufReadExt, BufReader, DuplexStream, Lines},
     net::TcpListener,
-    sync::{Mutex, mpsc, oneshot},
+    sync::{Mutex, mpsc, oneshot, watch},
     task::JoinHandle,
 };
 pub(crate) use wye::{Gateway, Resources, UpstreamAuth, UpstreamResources, UsageOut};
@@ -63,6 +63,8 @@ pub(crate) struct Harness {
     pub(crate) gateway: SocketAddr,
     /// The config the gateway serves, for `explain` to answer from.
     pub(crate) config: Config,
+    /// The gateway that answers.
+    gateways: watch::Sender<Arc<Gateway>>,
     /// Requests the mock upstream received.
     pub(crate) upstream_hits: Arc<AtomicUsize>,
     pub(crate) client: Client<HttpConnector, Full<Bytes>>,
@@ -195,20 +197,15 @@ impl Harness {
         upstream_hits: Arc<AtomicUsize>,
         adjust: impl FnOnce(Gateway) -> Gateway,
     ) -> Self {
-        let config = Config::from_toml_str(config).unwrap();
-        // Key files in test configs are absolute paths.
-        let resources = Resources {
-            verifier: wye::verifier(&config, Path::new("/")).unwrap(),
-            ..resources
-        };
-        let gateway = Arc::new(adjust(Gateway::new(&config, resources).unwrap()));
+        let (config, gateway) = made_of(config, resources);
+        let (gateways, current) = watch::channel(Arc::new(adjust(gateway)));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let (usage_out, usage_in) = tokio::io::duplex(64 * 1024);
         let (shutdown, shutdown_rx) = oneshot::channel::<()>();
         let served = tokio::spawn(wye::serve(
             listener,
-            gateway,
+            current,
             async move {
                 let _ = shutdown_rx.await;
             },
@@ -218,12 +215,22 @@ impl Harness {
         Self {
             gateway: addr,
             config,
+            gateways,
             upstream_hits,
             client: Client::builder(TokioExecutor::new()).build_http(),
             usage: Mutex::new(BufReader::new(usage_in).lines()),
             shutdown: Some(shutdown),
             served,
         }
+    }
+
+    /// Puts the gateway that `config` makes in the place of the one that
+    /// answers, as `wye serve` does when its config changes. It answers the
+    /// next request, because a test's one thread runs the server before that.
+    pub(crate) fn change(&self, config: &str, resources: Resources) {
+        let (_, gateway) = made_of(config, resources);
+        let gateway = gateway.after(&self.gateways.borrow());
+        self.gateways.send_replace(Arc::new(gateway));
     }
 
     /// Gateway in front of `handler`, exporting OTLP to `collector` with
@@ -355,8 +362,20 @@ impl Harness {
     }
 }
 
-/// What `wye serve` resolves at startup, for tests: the upstreams'
-/// credentials in config order, nothing else.
+/// The TOML document `config`, and the gateway it makes with `resources`.
+fn made_of(config: &str, resources: Resources) -> (Config, Gateway) {
+    let config = Config::from_toml_str(config).unwrap();
+    // Key files in test configs are absolute paths.
+    let resources = Resources {
+        verifier: wye::verifier(&config, Path::new("/")).unwrap(),
+        ..resources
+    };
+    let gateway = Gateway::new(&config, resources).unwrap();
+    (config, gateway)
+}
+
+/// What a config references, for tests: the upstreams' credentials in config
+/// order, nothing else.
 pub(crate) fn with_upstreams(upstreams: Vec<UpstreamResources>) -> Resources {
     Resources {
         upstreams,

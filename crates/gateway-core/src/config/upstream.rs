@@ -214,7 +214,7 @@ pub enum UpstreamHttpVersion {
 /// login or key the caller sends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderKey {
-    /// Read at startup from the environment or a file.
+    /// Read with the config, from the environment or a file.
     Secret(Secret),
     /// The caller's own login or key, unchanged (without `[auth]` only).
     ForwardCaller,

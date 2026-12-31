@@ -104,6 +104,11 @@ async fn requests_beyond_the_hold_budget_get_an_overload_error() {
     assert_eq!(res.status().as_u16(), 529);
     assert_eq!(res.headers()["retry-after"], "1");
     assert_eq!(res.headers()["x-should-retry"], "true");
+    // Another config doesn't bring another budget.
+    h.change(&write(h.gateway), keyed_resources());
+    let body = format!(r#"{{"messages":[],"pad":"{PAD}","model":"coding"}}"#);
+    let res = h.send(messages(), body).await;
+    assert_eq!(res.status().as_u16(), 529);
     assert_eq!(h.upstream_hits.load(Ordering::Relaxed), 0);
     drop(tx);
 }

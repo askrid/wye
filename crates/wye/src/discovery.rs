@@ -4,10 +4,10 @@
 //! The answer has the fields of both APIs' lists, so Claude Code's model
 //! picker, the SDKs, and OpenAI-compatible agents all read it.
 //!
-//! Each entry is serialized once at startup and entries the configured
-//! ceiling excludes are dropped then, so a request only narrows by the
-//! gateway token's models (its claim, or an identity provider's grants) and
-//! concatenates bytes. Aliases follow the models; each is listed when the
+//! Each entry is serialized once, when the gateway is made, and entries the
+//! configured ceiling excludes are dropped then, so a request only narrows by
+//! the gateway token's models (its entry's, or an identity provider's grants)
+//! and concatenates bytes. Aliases follow the models; each is listed when the
 //! model it resolves to for the caller is permitted, since `when` rules
 //! make that per subject.
 

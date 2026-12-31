@@ -1,5 +1,5 @@
-//! Identity providers' keys, from a JSON Web Key Set (RFC 7517), parsed once at
-//! startup.
+//! Identity providers' keys, from a JSON Web Key Set (RFC 7517), parsed once
+//! with the config.
 //!
 //! A key set is read for the one algorithm its issuer is pinned to. Keys of
 //! another type, curve, or `alg`, and keys marked for encryption, are skipped,
@@ -69,7 +69,7 @@ impl fmt::Debug for IssuerKeys {
     }
 }
 
-/// Why a key set cannot be used. Startup fails on any of these.
+/// Why a key set cannot be used, and with it the config that names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeySetError {
     /// Larger than 1 MiB.

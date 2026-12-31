@@ -16,6 +16,8 @@ provider_key = { env = "ANTHROPIC_API_KEY" }
 - Paths start from the folder the config is in.
 - Keys and other secrets don't go into the config. You name an environment variable, as `{ env = "NAME" }`, or a file that only you can read, as `{ file = "path" }`.
 
-Wye doesn't reload the file. It reads all of it when it starts, and refuses to start on a name it doesn't know. [`wye check`](commands.md#wye-check), or `wye doctor` in Wye 0.2, finds mistakes in a config before that.
+When you save the config, the gateway that runs uses it within two seconds. The same is true of the files that it names, such as a key. Answers in progress go on as they began. If there is a mistake, such as a setting that Wye doesn't know, the gateway keeps the old config, and `wye status` and the gateway's messages say what is wrong. Only a new `listen` and new values of environment variables need a restart. Wye 0.2 reads its config only when it starts.
+
+[`wye check`](commands.md#wye-check), or `wye doctor` in Wye 0.2, finds the mistakes in a config before a gateway uses it.
 
 {{reference examples/wye.toml}}

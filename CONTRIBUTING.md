@@ -103,7 +103,7 @@ Requests have to arrive as they were sent, and that comes before speed. After th
 - Don't block a worker. More than about 100 µs of CPU goes to `spawn_blocking`.
 - Don't take a lock. Where one can't be avoided, never hold it across an `.await`.
 - Don't panic. `unwrap`, `expect` and indexing fail the lint outside tests.
-- Prepare at startup whatever doesn't depend on the request. A stream event should allocate nothing.
+- Prepare whatever doesn't depend on the request in `Gateway::new`. A stream event should allocate nothing.
 - Each spawned task has an owner that waits for it or stops it. At each `select!`, write down what happens to the branch that loses.
 - Usage records never slow a request. When their queue is full, they're dropped and counted.
 

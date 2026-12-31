@@ -47,7 +47,7 @@ The gateway in the background is a service of your own, a LaunchAgent on macOS a
 
 The service is `wye serve` without any option, so it has the config in `~/.wye`, if you wrote one. It doesn't get your shell's variables, so an API key goes in a file next to the config, as in `provider_key = { file = "anthropic.key" }`.
 
-After an update of Wye or a change to the config, run `wye start` again. It checks the config before it touches the gateway that runs, and then restarts it. Answers in progress have 30 seconds to finish, or the `shutdown_grace` in your config.
+After an update of Wye, or when the config has a new `listen`, run `wye start` again. It checks the config before it touches the gateway that runs, and then restarts it. Answers in progress have 30 seconds to finish, or the `shutdown_grace` in your config. Any other change to the config [applies by itself](config.md).
 
 On Linux, the gateway stops when you log out, unless you run `loginctl enable-linger` once.
 

@@ -30,9 +30,9 @@ No prompt or answer is ever sent, and neither is a key. If the backend is down o
 | `wye.upgrade.issues` | next model, rule, name in the token |
 | `wye.records.dropped` | |
 
-They go out every 10 seconds and count from the gateway's start. Wye has no address for Prometheus to scrape, but a collector can offer one. No metric has the caller's name on it except the upgrade issues. For the cost per person, add up `wye.cost_usd` in the logs by `enduser.id`. It is sent as text to stay exact, so it has to be turned into a number first.
+They go out every 10 seconds and count from the gateway's start, or from the last change to its config. Wye has no address for Prometheus to scrape, but a collector can offer one. No metric has the caller's name on it except the upgrade issues. For the cost per person, add up `wye.cost_usd` in the logs by `enduser.id`. It is sent as text to stay exact, so it has to be turned into a number first.
 
-Several gateways can send to the same backend. Each picks a random `service.instance.id` when it starts, so the backend can tell their metrics apart and add them up. (Wye 0.2 doesn't send one, so give each gateway its own `service_name` there.)
+Several gateways can send to the same backend. Each picks a random `service.instance.id` when it starts and when its config changes, so the backend can tell their metrics apart and add them up. (Wye 0.2 doesn't send one, so give each gateway its own `service_name` there.)
 
 ## Traces
 

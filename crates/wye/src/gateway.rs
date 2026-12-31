@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashMap,
+    convert::Infallible,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -45,9 +46,10 @@ pub(crate) type ResBody = Either<Full<Bytes>, Observed<UpstreamBody<Incoming>>>;
 /// W3C trace context: the parent of the request's OTLP span.
 const TRACEPARENT: HeaderName = HeaderName::from_static("traceparent");
 
-/// Per-process gateway state shared by every connection. Immutable after
-/// startup except its gauges (in flight, held bytes, failover bytes), the
-/// draining flag, and the upstream pools' clock.
+/// What a config makes: everything that a request needs, shared by every
+/// connection. Only its gauges (in flight, held bytes, failover bytes), the
+/// draining flag, and the upstream pools' clock change. Another config makes
+/// another gateway, which takes the next requests ([`crate::serve`]).
 pub struct Gateway {
     /// Checks gateway tokens; `None` on a loopback-only gateway without `[auth]`.
     verifier: Option<Verifier>,
@@ -176,6 +178,16 @@ impl Gateway {
         })
     }
 
+    /// The gateway in the place of `old`. Requests that `old` still answers
+    /// count against the same limits on the bytes held and kept.
+    pub fn after(self, old: &Self) -> Self {
+        Self {
+            held_bytes: old.held_bytes.clone(),
+            kept_bytes: old.kept_bytes.clone(),
+            ..self
+        }
+    }
+
     /// The gateway with another client write timeout than
     /// [`CLIENT_WRITE_TIMEOUT`], so a test need not wait a minute for one.
     #[doc(hidden)]
@@ -196,7 +208,7 @@ impl Gateway {
 
     /// Watches for the host's sleeps, which age the upstreams' pooled
     /// connections, until dropped.
-    pub(crate) fn watch_for_sleep(&self) -> impl Future<Output = ()> + Send + 'static {
+    pub(crate) fn watch_for_sleep(&self) -> impl Future<Output = Infallible> + use<> {
         watch_for_sleep(self.pool_clock.clone(), self.wall_clock)
     }
 

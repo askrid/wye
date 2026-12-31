@@ -1,0 +1,118 @@
+//! A config that changes while the gateway runs.
+
+use wye_testkit::TempDir;
+
+use super::{
+    cli::{Running, listens_on, post, wye},
+    harness::*,
+    usage_log::USAGE_STREAM,
+};
+
+/// A request keeps the config of the moment when it came, up to its record.
+#[tokio::test]
+async fn a_change_applies_from_the_next_request_on() {
+    let (tx, rx) = mpsc::channel(1);
+    let (before, _) = spawn_counted(once(rx, async |rx| sse(channel(rx)))).await;
+    let answer = || sse(full(StatusCode::OK, USAGE_STREAM));
+    let (after, _) = spawn_counted(answering(answer)).await;
+    let priced = |provider: SocketAddr, version: &str| {
+        let pricing = format!(
+            "[pricing]\nversion = \"{version}\"\n[[pricing.prices]]\n\
+             models = [\"claude-test\"]\ninput = \"1.00\"\noutput = \"10.00\"\n"
+        );
+        config("", &upstream(provider, &pricing))
+    };
+    let first = priced(before, "before");
+    let h = Harness::launch_config(&first, keyed_resources(), Arc::default()).await;
+    let running = h.send(messages(), "{}").await;
+
+    h.change(&priced(after, "after"), keyed_resources());
+    let next = h.send(messages(), "{}").await;
+    assert_eq!(read_body(next).await, USAGE_STREAM);
+    assert_eq!(h.usage_record().await["pricing_version"], "after");
+
+    tx.send(USAGE_STREAM.into()).await.unwrap();
+    drop(tx);
+    assert_eq!(read_body(running).await, USAGE_STREAM);
+    assert_eq!(h.usage_record().await["pricing_version"], "before");
+}
+
+/// Clients keep their connections over a change, and a connection that waited
+/// for the old limit gets the new one.
+#[tokio::test]
+async fn a_change_reaches_the_connections_that_are_open() {
+    const POST: &[u8] =
+        b"POST /v1/messages HTTP/1.1\r\nhost: localhost\r\ncontent-length: 2\r\n\r\n{}";
+    async fn status(stream: &mut tokio::net::TcpStream) -> String {
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).await.unwrap();
+        line
+    }
+    let h = Harness::with_server_config(ok(), "max_concurrent_requests = 1").await;
+    let mut open = h.raw(b"").await;
+    let _idle = h.raw(b"").await;
+    let mut third = h.raw(POST).await;
+    let waits = tokio::time::timeout(QUIET, status(&mut third)).await;
+    assert!(waits.is_err(), "{waits:?}");
+
+    let rest = upstream(h.gateway, &auth_section(""));
+    let changed = config("max_concurrent_requests = 2", &rest);
+    h.change(&changed, keyed_resources());
+    tokio::io::AsyncWriteExt::write_all(&mut open, POST)
+        .await
+        .unwrap();
+    for stream in [&mut third, &mut open] {
+        let status = tokio::time::timeout(WAIT, status(stream)).await.unwrap();
+        assert_eq!(status, "HTTP/1.1 401 Unauthorized\r\n");
+    }
+}
+
+/// The files themselves, with the command that adds a token.
+#[tokio::test]
+async fn a_saved_config_applies_within_seconds() {
+    let (upstream, _) = spawn_counted(ok()).await;
+    let dir = TempDir::new("live-config");
+    let config = dir.join("wye.toml");
+    std::fs::write(&config, self::config("", &self::upstream(upstream, ""))).unwrap();
+    let mut serve = wye();
+    serve
+        .arg("serve")
+        .env("WYE_HOME", &*dir)
+        .env("UNUSED", PROVIDER_KEY);
+    let mut running = Running::spawn(serve);
+    // Off the runtime, which also serves the upstream.
+    let said = tokio::task::spawn_blocking(move || {
+        let mut said = running.stderr_lines();
+        let addr = listens_on(&said.next().unwrap());
+        let status = || {
+            let mut answer = String::new();
+            std::io::Read::read_to_string(&mut post(addr), &mut answer).unwrap();
+            answer.lines().next().unwrap().to_owned()
+        };
+        assert_eq!(status(), "HTTP/1.1 200 OK");
+
+        let path = config.to_str().unwrap();
+        let added = wye().args(["token", "alice", "-c", path]).output().unwrap();
+        assert!(added.status.success(), "{added:?}");
+        let applies = said.next().unwrap();
+        assert_eq!(status(), "HTTP/1.1 401 Unauthorized");
+
+        // A mistake leaves the token in force.
+        let text = std::fs::read_to_string(&config).unwrap();
+        std::fs::write(&config, format!("no_such_section = 1\n{text}")).unwrap();
+        let refused = said.next().unwrap();
+        assert_eq!(status(), "HTTP/1.1 401 Unauthorized");
+        [applies, refused].map(|line| line.replace(path, "<config>"))
+    })
+    .await
+    .unwrap();
+    assert_eq!(said[0], "wye: the change to <config> applies from now on");
+    assert!(
+        said[1].starts_with(
+            "wye: the change to <config> doesn't apply, and the gateway goes on as before: \
+             <config>: "
+        ),
+        "{}",
+        said[1]
+    );
+}

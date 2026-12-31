@@ -56,8 +56,7 @@ pub struct IdentityProvider {
     pub audience: String,
     /// The one algorithm accepted from this issuer, never read from the token.
     pub algorithm: Algorithm,
-    /// The issuer's JSON Web Key Set, relative to the config file; read at
-    /// startup.
+    /// The issuer's JSON Web Key Set, relative to the config file.
     pub jwks_file: PathBuf,
     /// The claim that names the token's subject (default `sub`).
     pub subject_claim: String,

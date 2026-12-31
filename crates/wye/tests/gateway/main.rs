@@ -17,6 +17,7 @@ mod gateway_tokens;
 mod harness;
 mod identity_providers;
 mod lifecycle;
+mod live_config;
 mod openai;
 mod routes;
 #[cfg(any(target_os = "macos", target_os = "linux"))]

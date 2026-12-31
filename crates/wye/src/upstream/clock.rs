@@ -23,6 +23,7 @@
 //! out on an old connection.
 
 use std::{
+    convert::Infallible,
     pin::Pin,
     sync::{
         Arc,
@@ -106,7 +107,10 @@ impl Timer for PoolClock {
 
 /// Checks once a second, by `wall_clock`, whether the host slept, and counts
 /// each sleep on `clock`. Runs until dropped.
-pub(crate) async fn watch_for_sleep(clock: PoolClock, wall_clock: fn() -> SystemTime) {
+pub(crate) async fn watch_for_sleep(
+    clock: PoolClock,
+    wall_clock: fn() -> SystemTime,
+) -> Infallible {
     let mut watch = SleepWatch::new(wall_clock(), Instant::now());
     let mut ticks = tokio::time::interval(SLEEP_CHECK_INTERVAL);
     // A tick late from a busy runtime is not a sleep: the clocks are

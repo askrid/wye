@@ -13,7 +13,7 @@ const ISS: &str = "https://token.actions.githubusercontent.com";
 /// Gateway trusting `key` (kid `gh-1`) as a GitHub Actions-style issuer,
 /// with subject `repository` and one grant for the `acme` owner.
 async fn harness(key: &IdpKey) -> (Harness, mpsc::Receiver<HeaderMap>) {
-    // Key sets are read once, at startup: the directory goes with this function.
+    // Key sets are read once, here: the directory goes with this function.
     let dir = TempDir::new("idp");
     let jwks_file = dir.join(format!("{}.jwks", key.alg()));
     std::fs::write(&jwks_file, jwks(&[(key, "gh-1")])).unwrap();
