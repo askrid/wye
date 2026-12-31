@@ -125,7 +125,7 @@ impl Checker {
                 .0
                 .request(request)
                 .await
-                .map_err(|e| super::error_chain(&e))?;
+                .map_err(|e| crate::error_chain(&e))?;
             let (head, body) = res.into_parts();
             let body = body.collect().await.map_err(|e| e.to_string())?;
             Ok(Response::from_parts(head, body.to_bytes()))

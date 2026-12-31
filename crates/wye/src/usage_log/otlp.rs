@@ -5,7 +5,8 @@
 //! and to a span batch as a span, and hands full (or one-second-old) batches,
 //! and the periodic metrics export, to an exporter task through one bounded
 //! queue. A full queue or a failed export drops the batch and counts
-//! its records; nothing here can slow a request. Attribute names follow the
+//! its records, and the message log says why an export failed; nothing here
+//! can slow a request. Attribute names follow the
 //! OpenTelemetry semantic conventions where one exists (`gen_ai.*`,
 //! `http.*`, `session.id`, `enduser.id`), and use a `wye.` prefix otherwise.
 
@@ -33,7 +34,7 @@ use tokio::{sync::mpsc, task::JoinHandle};
 mod encode;
 
 use super::Line;
-use crate::StartupError;
+use crate::{StartupError, error_chain, message};
 pub(super) use encode::{Value, write_attributes};
 use encode::{write_log_record, write_record_attributes, write_span};
 
@@ -104,6 +105,30 @@ impl OtlpTarget {
                 .build(crate::tls::https_connector(extra_roots)?),
             resource: resource.into(),
         })
+    }
+
+    /// Posts `body` to `uri`; else why the collector doesn't have it.
+    async fn send(&self, uri: &Uri, body: Bytes) -> Result<(), String> {
+        let mut req = Request::new(Full::new(body));
+        *req.method_mut() = Method::POST;
+        *req.uri_mut() = uri.clone();
+        let headers = req.headers_mut();
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        headers.extend(self.headers.clone());
+        let res = self.client.request(req).await;
+        let res = res.map_err(|e| error_chain(&e))?;
+        let status = res.status();
+        // Read the response so the connection can be reused, keeping none
+        // of it: a collector's answer is not bounded.
+        let mut body = res.into_body();
+        while let Some(frame) = body.frame().await {
+            frame.map_err(|e| error_chain(&e))?;
+        }
+        if status.is_success() {
+            Ok(())
+        } else {
+            Err(format!("it answered {status}"))
+        }
     }
 }
 
@@ -223,30 +248,21 @@ struct Export {
 }
 
 /// Sends queued batches one at a time until the writer drops its sender.
+/// The first failure at an address goes to the message log, and so does the
+/// first after a success there.
 async fn export(target: Arc<OtlpTarget>, mut rx: mpsc::Receiver<Export>, dropped: Arc<AtomicU64>) {
+    // A collector can take one signal and refuse another for good.
+    let mut failing = Vec::new();
     while let Some(Export { uri, body, records }) = rx.recv().await {
-        let mut req = Request::new(Full::new(body));
-        *req.method_mut() = Method::POST;
-        *req.uri_mut() = uri;
-        let headers = req.headers_mut();
-        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        for (name, value) in &target.headers {
-            headers.insert(name, value.clone());
-        }
-        let sent = tokio::time::timeout(EXPORT_TIMEOUT, async {
-            let res = target.client.request(req).await.ok()?;
-            let ok = res.status().is_success();
-            // Read the response so the connection can be reused, keeping none
-            // of it: a collector's answer is not bounded.
-            let mut body = res.into_body();
-            while let Some(frame) = body.frame().await {
-                frame.ok()?;
-            }
-            ok.then_some(())
-        })
-        .await;
-        if !matches!(sent, Ok(Some(()))) {
-            dropped.fetch_add(records as u64, Ordering::Relaxed);
+        let sent = tokio::time::timeout(EXPORT_TIMEOUT, target.send(&uri, body)).await;
+        let Err(why) = sent.unwrap_or_else(|_| Err("no answer in time".to_owned())) else {
+            failing.retain(|other| *other != uri);
+            continue;
+        };
+        dropped.fetch_add(records as u64, Ordering::Relaxed);
+        if !failing.contains(&uri) {
+            message(format_args!("cannot export to {uri}: {why}"));
+            failing.push(uri);
         }
     }
 }

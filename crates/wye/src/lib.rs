@@ -34,6 +34,19 @@ pub fn message(text: impl std::fmt::Display) {
     let _ = writeln!(std::io::stderr().lock(), "wye: {text}");
 }
 
+/// An error with its causes, which carry the useful part: a refused
+/// connection, a certificate, a name that has no address.
+pub(crate) fn error_chain(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
+}
+
 pub use cli::{CallerToken, doctor, explain, policy_diff, policy_test, probe, request_headers};
 pub use gateway::Gateway;
 pub use server::serve;

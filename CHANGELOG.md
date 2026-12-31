@@ -29,6 +29,7 @@
 - `wye token issue --models 'claude-sonnet-*, claude-haiku-*'` allows both. The space used to become part of the second name, which then matched nothing. Tokens that were issued that way work now too.
 - `wye explain` reads the gateway token from a header given with `-H`, as the gateway does. It used to say that the request had no token.
 - `wye run`, `wye probe` and `wye service status` notice if another program answers at the gateway's address, such as a development server on port 8080. An agent could send its login there. `wye service install` stops before it changes anything if its port is taken.
+- If a collector doesn't take the records, the gateway's messages say why. Until now they were only counted.
 - `wye explain` shows the date until which a token is valid, no longer a number of seconds. It refuses `--target-model` for a request to OpenAI's API, which it used to ignore.
 - If `listen` isn't an IP address and a port, as in `localhost:8080`, the error shows what it should look like.
 - Errors and `wye policy-diff` speak of the Anthropic API and the OpenAI API instead of the Claude route and the OpenAI route.

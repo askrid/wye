@@ -10,7 +10,7 @@
 
 use std::{error::Error, fmt, io};
 
-use crate::message;
+use crate::{error_chain, message};
 
 /// Why an upstream gave no usable response, in records as `upstream_error`:
 /// before a connection (`connect_*`), while waiting for the response headers
@@ -137,31 +137,9 @@ fn unclassified(kind: UpstreamError, e: &(dyn Error + 'static)) -> UpstreamError
     message(format_args!(
         "upstream error {}: {}",
         kind.as_str(),
-        Chain(e)
+        error_chain(e)
     ));
     kind
-}
-
-/// An error and its sources, each link's text joined by ": ".
-struct Chain<'a>(&'a (dyn Error + 'static));
-
-impl fmt::Display for Chain<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut next = Some(self.0);
-        let mut separator = "";
-        while let Some(e) = next {
-            // An I/O error that wraps another displays as it, so only the
-            // inner one is written.
-            if let Some(inner) = e.downcast_ref::<io::Error>().and_then(io::Error::get_ref) {
-                next = Some(inner as &(dyn Error + 'static));
-                continue;
-            }
-            write!(f, "{separator}{e}")?;
-            separator = ": ";
-            next = e.source();
-        }
-        Ok(())
-    }
 }
 
 /// An HTTP/2 error code (RFC 9113, section 7), as the peer sent it.
@@ -456,10 +434,7 @@ mod tests {
         }
         let inner = io::Error::other("socket is not connected");
         let e = Outer(io::Error::other(inner));
-        assert_eq!(
-            Chain(&e).to_string(),
-            "connection error: socket is not connected"
-        );
+        assert_eq!(error_chain(&e), "connection error: socket is not connected");
         assert_eq!(unclassified(UpstreamError::Other, &e), UpstreamError::Other);
     }
 }

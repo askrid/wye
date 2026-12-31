@@ -13,7 +13,7 @@ It adds `/v1/logs`, `/v1/metrics` and `/v1/traces` to the endpoint and sends JSO
 
 Headers are written as `name=value`, with commas between them. When Wye runs as a service, keep them in a file, with `{ file = "otlp-headers" }`.
 
-No prompt or answer is ever sent, and neither is a key. If the backend is down, requests go on as usual and those records are lost.
+No prompt or answer is ever sent, and neither is a key. If the backend is down or refuses them, requests go on as usual and those records are lost. The gateway's messages say why.
 
 ## Metrics
 

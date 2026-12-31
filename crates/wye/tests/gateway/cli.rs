@@ -37,12 +37,24 @@ impl Running {
 
     /// The first line on stderr; a process that writes none fails the test.
     pub(super) fn stderr_line(&mut self) -> String {
-        first_line(self.0.stderr.take().unwrap())
+        self.stderr_lines().next().unwrap()
+    }
+
+    /// The lines on stderr, as they come.
+    fn stderr_lines(&mut self) -> impl Iterator<Item = String> + use<> {
+        lines(self.0.stderr.take().unwrap())
     }
 
     /// The first line on stdout; a process that writes none fails the test.
     fn stdout_line(&mut self) -> String {
-        first_line(self.0.stdout.take().unwrap())
+        lines(self.0.stdout.take().unwrap()).next().unwrap()
+    }
+
+    /// Asks the process to stop, as a service manager does.
+    #[cfg(unix)]
+    fn terminate(&self) {
+        let pid = self.0.id().to_string();
+        assert!(Command::new("kill").arg(pid).status().unwrap().success());
     }
 
     /// The first line `wye serve` writes on stderr, and the address it says
@@ -67,17 +79,25 @@ fn listens_on(message: &str) -> SocketAddr {
 /// `wye serve` with `args`, from a passthrough config in `dir` for the
 /// upstream at `upstream`.
 fn serve(dir: &Path, upstream: SocketAddr, args: &[&str]) -> Running {
-    serve_by(wye(), dir, upstream, args)
+    serve_by(wye(), dir, upstream, "", args)
 }
 
-/// The same started by `command`, which is `wye` or runs it.
-fn serve_by(mut command: Command, dir: &Path, upstream: SocketAddr, args: &[&str]) -> Running {
+/// The same started by `command`, which is `wye` or runs it, with more
+/// `sections` in the config.
+fn serve_by(
+    mut command: Command,
+    dir: &Path,
+    upstream: SocketAddr,
+    sections: &str,
+    args: &[&str],
+) -> Running {
     let config = dir.join("wye.toml");
     std::fs::write(
         &config,
         format!(
             "[server]\nlisten = \"127.0.0.1:0\"\n\
-             [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"http://{upstream}\"\nforward_caller_credential = true\n"
+             [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"http://{upstream}\"\nforward_caller_credential = true\n\
+             {sections}"
         ),
     )
     .unwrap();
@@ -107,20 +127,20 @@ impl Drop for Running {
     }
 }
 
-/// The first line of `pipe`, within [`OUTPUT_WAIT`]. The rest is read and
-/// discarded on a thread that ends with the writer, so a later write neither
-/// blocks nor fails.
-fn first_line(pipe: impl Read + Send + 'static) -> String {
+/// The lines of `pipe`, each within [`OUTPUT_WAIT`]. A thread that ends with
+/// the writer reads them all, so a write neither blocks nor fails, however
+/// many lines the test asks for.
+fn lines(pipe: impl Read + Send + 'static) -> impl Iterator<Item = String> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let mut reader = BufReader::new(pipe);
-        let mut line = String::new();
-        let _ = reader.read_line(&mut line);
-        let _ = tx.send(line);
-        let _ = std::io::copy(&mut reader, &mut std::io::sink());
+        for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+            let _ = tx.send(line);
+        }
     });
-    rx.recv_timeout(OUTPUT_WAIT)
-        .expect("the process wrote nothing")
+    std::iter::from_fn(move || match rx.recv_timeout(OUTPUT_WAIT) {
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("the process wrote nothing"),
+        line => line.ok(),
+    })
 }
 
 /// A directory with a user's home and a repository in it.
@@ -430,6 +450,7 @@ async fn a_full_disk_costs_the_records_of_that_time_only() {
         limited,
         &dir,
         upstream,
+        "",
         &["--usage-log", log.to_str().unwrap()],
     );
     let last = tokio::task::spawn_blocking(move || {
@@ -452,8 +473,7 @@ async fn a_full_disk_costs_the_records_of_that_time_only() {
         std::fs::File::create(&log).unwrap();
         request();
         while !wait().ends_with('\n') {}
-        let pid = running.0.id().to_string();
-        assert!(Command::new("kill").arg(pid).status().unwrap().success());
+        running.terminate();
         assert!(running.0.wait().unwrap().success());
         wait()
     })
@@ -469,6 +489,45 @@ async fn a_full_disk_costs_the_records_of_that_time_only() {
     assert_eq!(record["event"], "request");
     assert_eq!(lost["event"], "usage_log_dropped");
     assert!(lost["records"].as_u64().unwrap() >= 1, "{lost}");
+}
+
+/// A collector that doesn't take the records is named with the reason, once
+/// for each signal.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failing_export_says_why_once() {
+    let (upstream, _) = spawn_counted(ok()).await;
+    let refuse =
+        |_: http::Request<hyper::body::Incoming>| async { full(StatusCode::UNAUTHORIZED, "{}") };
+    let collector = wye_testkit::spawn_upstream(refuse, None, None).await;
+    let dir = TempDir::new("collector");
+    let telemetry = format!("[telemetry]\notlp_endpoint = \"http://{collector}\"\n");
+    let mut running = serve_by(wye(), &dir, upstream, &telemetry, &[]);
+    let said = tokio::task::spawn_blocking(move || {
+        let mut said = running.stderr_lines();
+        let addr = listens_on(&said.next().unwrap());
+        let request = || std::io::copy(&mut post(addr), &mut std::io::sink()).unwrap();
+        request();
+        let first: Vec<_> = said.by_ref().take(2).collect();
+        // Refused too, when the gateway stops.
+        request();
+        running.terminate();
+        [first, said.collect()].concat()
+    });
+    let refused = |signal| {
+        format!(
+            "wye: cannot export to http://{collector}/v1/{signal}: it answered 401 Unauthorized"
+        )
+    };
+    assert_eq!(
+        said.await.unwrap(),
+        [
+            refused("logs"),
+            refused("traces"),
+            refused("metrics"),
+            "wye: stopped".into()
+        ]
+    );
 }
 
 /// The policy tests of the team and app examples pass against their configs.
