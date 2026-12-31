@@ -67,20 +67,29 @@ code=$(curl -s --max-time 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$p
 code=$(curl -s --max-time 10 -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$port/v1/messages" -d '{}')
 [ "$code" = 401 ] || { echo "unauthenticated request: $code"; exit 1; }
 
-# Without models to list, the model list is a 404. With them, it needs a token.
-models() { curl -s --max-time 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/v1/models"; }
-code=$(models)
-[ "$code" = 404 ] || { echo "model list before the change: $code"; exit 1; }
+# A token gets a 401 until it's in the config. After that this path is a 404,
+# since the config lists no models.
+with_token() {
+    curl -s --max-time 10 -o /dev/null -w '%{http_code}' -H 'x-api-key: wye_a' \
+        "http://127.0.0.1:$port/v1/models"
+}
+code=$(with_token)
+[ "$code" = 401 ] || { echo "an unknown token: $code"; exit 1; }
 # A new file in the old one's place, as many editors save it.
 cp "$work/wye/wye.toml" "$work/wye/new"
-printf '\n[[discovery.models]]\nid = "claude-opus-5-6"\n' >> "$work/wye/new"
+cat >> "$work/wye/new" <<TOML
+
+[[auth.tokens]]
+name = "a"
+sha256 = "af51bdb2629cd43623d80da34ac57d5c64d37821a7d3158b3d29404e23a54e03"
+TOML
 mv "$work/wye/new" "$work/wye/wye.toml"
 for _ in $(seq 1 10); do
-    code=$(models)
-    [ "$code" = 401 ] && break
+    code=$(with_token)
+    [ "$code" = 404 ] && break
     sleep 1
 done
-[ "$code" = 401 ] || { docker logs "$name"; echo "model list after the change: $code"; exit 1; }
+[ "$code" = 404 ] || { docker logs "$name"; echo "the token in the config: $code"; exit 1; }
 # The commands of the documentation find the config by themselves.
 docker exec "$name" wye check --offline
 docker logs "$name" 2>/dev/null | docker exec -i "$name" wye report - >/dev/null

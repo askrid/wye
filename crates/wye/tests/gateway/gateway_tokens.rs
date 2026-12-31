@@ -321,6 +321,12 @@ async fn model_discovery_lists_only_permitted_models() {
 #[tokio::test]
 async fn model_discovery_is_absent_without_a_catalog() {
     let (h, _bodies) = body_harness("").await;
-    let req = Request::get("/v1/models").header("x-api-key", token("alice"));
-    assert_eq!(h.send(req, "").await.status(), StatusCode::NOT_FOUND);
+    // A bad token still gets a 401, which `wye run` asks for.
+    for (name, status) in [
+        ("alice", StatusCode::NOT_FOUND),
+        ("mallory", StatusCode::UNAUTHORIZED),
+    ] {
+        let req = Request::get("/v1/models").header("x-api-key", token(name));
+        assert_eq!(h.send(req, "").await.status(), status, "{name}");
+    }
 }

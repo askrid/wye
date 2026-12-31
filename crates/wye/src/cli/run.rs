@@ -20,7 +20,7 @@ use serde_json::json;
 use super::{
     AGENTS_PAGE, Env, Error, Exit,
     args::Parsed,
-    client::{answers, gateway_url, on_this_machine},
+    client::{accepts, answers, gateway_url, on_this_machine},
     files,
     service::Start,
 };
@@ -226,6 +226,16 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
             return Err(format!("the gateway that $WYE_URL names doesn't answer ({why})").into());
         }
         offer_to_start(&why, env)?;
+    }
+    if let Some(token) = &launch.token
+        && !accepts(&launch.gateway, token)?
+    {
+        return Err(format!(
+            "the gateway at {} doesn't accept the token in $WYE_TOKEN. Whoever runs it can make \
+             you a new one",
+            launch.gateway
+        )
+        .into());
     }
     let program = launch.program;
     if launch.way == Way::Standard {

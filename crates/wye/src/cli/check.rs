@@ -18,7 +18,7 @@ use gateway_core::{
     config::{Config, ProviderKey, Secret, Upstream},
     route::RouteId,
 };
-use http::{Method, StatusCode, Uri};
+use http::{Method, Request, StatusCode, Uri};
 
 use super::{
     Env, Error, Exit,
@@ -213,7 +213,8 @@ async fn collector(uri: &Uri, config: &Config, config_dir: &Path) -> Check {
 /// The status of `method uri`, and after how many milliseconds it came.
 async fn answer(checker: &Checker, method: Method, uri: Uri) -> Result<(StatusCode, u128), String> {
     let started = Instant::now();
-    match checker.ask(method, uri.clone()).await {
+    let request = Request::builder().method(method).uri(uri.clone());
+    match checker.ask(request).await {
         Ok(answer) => Ok((answer.status(), started.elapsed().as_millis())),
         Err(why) => Err(format!("{uri} unreachable: {why}")),
     }

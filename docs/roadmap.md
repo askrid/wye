@@ -27,7 +27,6 @@ I would like to build these in this order:
 - When Anthropic is overloaded, Claude Code gets a 529 and tries again. If Wye moves the request to another organization instead, the provider can answer with a 403 about the thinking from earlier in the conversation, and Claude Code stops.
 - With Chat Completions' `n`, one request can ask for several answers. The output limit then applies to each of them, and not to all of them together.
 - A body sent in chunks with padded sizes takes 8 to 32 KB of memory for each piece that Wye holds, but counts as only 1 KB. To use this against a gateway, someone needs a token and gigabytes of upload.
-- `wye run` starts the program even when the gateway doesn't accept the token in `WYE_TOKEN`.
 - `wye-bench` leaves its gateways running when something kills only the benchmark.
 
 ## Limits I accept

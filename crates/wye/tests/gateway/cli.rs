@@ -212,7 +212,8 @@ pub(super) fn err(output: &Output) -> String {
 #[cfg(unix)]
 #[tokio::test]
 async fn wye_run_becomes_the_program() {
-    let h = Harness::provider_key(ok()).await;
+    let h = Harness::keyed(ok(), &auth_section("")).await;
+    let token = token("alice");
     let dir = TempDir::new("claude");
     // A stand-in for claude that records what it was given and exits 3.
     let fake = dir.join("claude");
@@ -255,7 +256,7 @@ async fn wye_run_becomes_the_program() {
         })
     };
     let fake = fake.to_str().unwrap();
-    let output = run(&[fake, "-p", "fix tests"], &gateway, Some("gateway-token"))
+    let output = run(&[fake, "-p", "fix tests"], &gateway, Some(&token))
         .await
         .unwrap();
     assert_eq!(
@@ -268,7 +269,7 @@ async fn wye_run_becomes_the_program() {
         // The URL and the switches also go in --settings, for background
         // sessions; the credential never goes on the command line.
         format!(
-            "{gateway}|gateway-token|unset|--settings {{\"env\":{{\"ANTHROPIC_BASE_URL\":\"{gateway}\",\"CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING\":\"1\",\"CLAUDE_CODE_GATEWAY_HINT_HEADERS\":\"1\"}}}} -p fix tests\n"
+            "{gateway}|{token}|unset|--settings {{\"env\":{{\"ANTHROPIC_BASE_URL\":\"{gateway}\",\"CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING\":\"1\",\"CLAUDE_CODE_GATEWAY_HINT_HEADERS\":\"1\"}}}} -p fix tests\n"
         )
     );
 
@@ -287,8 +288,16 @@ async fn wye_run_becomes_the_program() {
     let line = err(&output);
     assert!(line.contains("wye: cannot run no-such-agent: "), "{line}");
 
-    // Without a gateway that answers, claude isn't started.
+    // Claude isn't started for a gateway that would refuse it, or that
+    // doesn't answer.
     std::fs::remove_file(&seen).unwrap();
+    let output = run(&[fake], &gateway, Some("wye_old")).await.unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let line = err(&output);
+    assert!(
+        line.contains("doesn't accept the token in $WYE_TOKEN"),
+        "{line}"
+    );
     let output = run(&[fake], "http://127.0.0.1:9", None).await.unwrap();
     assert_eq!(output.status.code(), Some(1));
     let line = err(&output);

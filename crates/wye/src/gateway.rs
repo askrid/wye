@@ -269,20 +269,20 @@ impl Gateway {
     }
 
     pub(crate) async fn handle(&self, req: Request<Incoming>, log: &UsageLog) -> Response<ResBody> {
-        let endpoint = match (req.method(), req.uri().path(), &self.catalog) {
-            (&Method::GET, path, Some(catalog))
+        let endpoint = match (req.method(), req.uri().path()) {
+            (&Method::GET, path)
                 if api::unversioned(path) == "/models" && !is_codex_catalog(req.uri().query()) =>
             {
-                return self.list_models(catalog, &req);
+                return self.list_models(&req);
             }
-            (&Method::POST, path, _) => match api::endpoint(path) {
+            (&Method::POST, path) => match api::endpoint(path) {
                 Some(endpoint) if self.routes.get(endpoint.api).is_some() => endpoint,
                 Some(endpoint) => {
                     return responses::refuse(endpoint.api, &Refusal::NoRoute(endpoint));
                 }
                 None => return self.local(req.method(), path),
             },
-            (method, path, _) => return self.local(method, path),
+            (method, path) => return self.local(method, path),
         };
         let api = endpoint.api;
         let mut info = RequestInfo {
@@ -308,10 +308,15 @@ impl Gateway {
     /// The catalog this caller's credential may use. Admitted like a
     /// proxied request, since the answer reveals the credential's
     /// permissions. Not a usage record: nothing reaches the provider.
-    fn list_models(&self, catalog: &ModelCatalog, req: &Request<Incoming>) -> Response<ResBody> {
+    /// Without a catalog it still tells a good token, a 404, from a bad one,
+    /// a 401, which `wye run` asks for.
+    fn list_models(&self, req: &Request<Incoming>) -> Response<ResBody> {
         let identity = match self.identify(req.headers()) {
             Ok(identity) => identity,
             Err(refusal) => return responses::refuse(Api::Messages, &refusal),
+        };
+        let Some(catalog) = &self.catalog else {
+            return responses::not_proxied();
         };
         let body = catalog.list(
             identity.as_ref().and_then(|i| i.models.as_deref()),

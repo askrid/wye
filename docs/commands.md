@@ -35,7 +35,7 @@ The SDKs of Anthropic and OpenAI read the last two, so `wye run python app.py` w
 
 Codex, Kilo Code and OpenCode can run your sessions in a server in the background, which keeps the settings it started with. A session from `wye run` stays out of it, and Codex shows a warning that says so. Hermes Agent always uses such a server, so it needs the address in its settings.
 
-`wye run` looks for the gateway on this machine, at the address in its config, and offers to start it if it isn't running. `WYE_URL` names one on another machine, which has to be `https`, and `WYE_TOKEN` holds the token for it. Without a token, the program sends its own login or API key.
+`wye run` looks for the gateway on this machine, at the address in its config, and offers to start it if it isn't running. `WYE_URL` names one on another machine, which has to be `https`, and `WYE_TOKEN` holds the token for it. If the gateway doesn't accept the token, `wye run` says so and doesn't start the program. Without a token, the program sends its own login or API key.
 
 If you pass Claude Code `--settings` of your own, it reads only yours. Put `ANTHROPIC_BASE_URL` under `env` in it, or a session you start with `--bg` goes past the gateway.
 

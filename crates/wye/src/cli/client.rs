@@ -9,7 +9,11 @@ use std::{
 
 use bytes::Bytes;
 use gateway_core::config::{DEFAULT_LISTEN, is_loopback_host};
-use http::{Method, Request, Response, Uri, header::CONTENT_LENGTH};
+use http::{
+    HeaderValue, Method, Request, Response, StatusCode, Uri,
+    header::{AUTHORIZATION, CONTENT_LENGTH},
+    request,
+};
 use http_body_util::{BodyExt, Empty};
 use hyper_rustls::HttpsConnector;
 use hyper_util::{
@@ -70,7 +74,6 @@ pub fn on_this_machine(gateway: &str) -> bool {
 /// Whether a gateway answers at base URL `gateway`, which may have a path;
 /// else why it doesn't.
 pub fn answers(gateway: &str) -> Result<(), String> {
-    let runtime = super::current_thread().map_err(|e| e.to_string())?;
     let url = format!("{gateway}{}", crate::HEALTH_PATH);
     let uri: Uri = url.parse().map_err(|_| format!("{url}: not a valid URL"))?;
     if !matches!(uri.scheme_str(), Some("http" | "https")) {
@@ -78,9 +81,7 @@ pub fn answers(gateway: &str) -> Result<(), String> {
             "{url}: the URL must start with http:// or https://"
         ));
     }
-    let answer = runtime
-        .block_on(async { Checker::new(&[])?.ask(Method::GET, uri).await })
-        .map_err(|why| format!("{gateway}: {why}"))?;
+    let answer = ask(Request::get(uri)).map_err(|why| format!("{gateway}: {why}"))?;
     if !answer.status().is_success() {
         return Err(format!("{url}: {}", answer.status()));
     }
@@ -90,6 +91,20 @@ pub fn answers(gateway: &str) -> Result<(), String> {
         return Err(format!("{gateway}: another program answers there"));
     }
     Ok(())
+}
+
+/// Whether the gateway at base URL `gateway` accepts `token`. One without
+/// `[auth]` accepts any.
+pub fn accepts(gateway: &str, token: &str) -> Result<bool, String> {
+    let request = Request::get(format!("{gateway}/v1/models"))
+        .header(AUTHORIZATION, format!("Bearer {token}"));
+    Ok(ask(request)?.status() != StatusCode::UNAUTHORIZED)
+}
+
+/// The answer to a single request.
+fn ask(request: request::Builder) -> Result<Response<Bytes>, String> {
+    let runtime = super::current_thread().map_err(|e| e.to_string())?;
+    runtime.block_on(async { Checker::new(&[])?.ask(request).await })
 }
 
 /// An HTTP and HTTPS client for checks, built once for any number of them.
@@ -102,18 +117,15 @@ impl Checker {
         Ok(Self(Client::builder(TokioExecutor::new()).build(https)))
     }
 
-    /// The answer to `method uri`, read to its end within [`TIMEOUT`]; else
-    /// why there is none.
-    pub async fn ask(&self, method: Method, uri: Uri) -> Result<Response<Bytes>, String> {
-        let mut request = Request::builder().uri(uri);
-        if method == Method::POST {
+    /// The answer to `request`, which has no body, read to its end within
+    /// [`TIMEOUT`]; else why there is none.
+    pub async fn ask(&self, request: request::Builder) -> Result<Response<Bytes>, String> {
+        let mut request = request.body(Empty::new()).map_err(|e| e.to_string())?;
+        if request.method() == Method::POST {
             // Without it some servers answer 411, whatever the path.
-            request = request.header(CONTENT_LENGTH, 0);
+            let none = HeaderValue::from_static("0");
+            request.headers_mut().insert(CONTENT_LENGTH, none);
         }
-        let request = request
-            .method(method)
-            .body(Empty::new())
-            .map_err(|e| e.to_string())?;
         tokio::time::timeout(TIMEOUT, async {
             let res = self.0.request(request).await.map_err(|e| {
                 if refused(&e) {
