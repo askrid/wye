@@ -1,13 +1,15 @@
 /* The front page: words beside four threads of syrup. */
 
+body { display: flow-root; position: relative; }
 body > header { flex-wrap: wrap; align-items: baseline; gap: 0 1.5rem; padding-top: 1.6rem; }
 h1 { font-size: 4rem; line-height: 1; letter-spacing: -0.04em; text-indent: -0.03em; }
 .tagline { margin-block: 0.6rem 1.6rem; font-size: 1.5rem; line-height: 1.2; letter-spacing: -0.01em; }
 
 /* The threads, drawn by index.js in these colours, from edge to edge of the
-   page. A new size is drawn a frame late, and until then the old picture is
-   cut, not stretched. */
-canvas { display: block; background: var(--paper); width: calc(100% + 2 * var(--side)); height: min(92vw, 62vh); margin: 0 calc(-1 * var(--side)) 1.6rem; object-fit: cover; }
+   page. A browser finds the place of a reopened page by what stood at the top
+   of the window, and that must not be the canvas, which moves along. */
+.threads { height: min(92vw, 62vh); margin: 0 calc(-1 * var(--side)) 1.6rem; overflow: hidden; overflow-anchor: none; background: var(--paper); }
+canvas { display: block; width: 100%; height: 100%; }
 
 @media (max-width: 40rem) {
   table { font-size: min(var(--small), 3.4vw); }
@@ -15,7 +17,7 @@ canvas { display: block; background: var(--paper); width: calc(100% + 2 * var(--
 }
 
 @media (min-width: 40rem) {
-  main > :not(canvas) { max-width: 40rem; margin-inline: auto; }
+  main > :not(.threads) { max-width: 40rem; margin-inline: auto; }
   h1 { font-size: 4.5rem; }
 }
 
@@ -23,9 +25,10 @@ canvas { display: block; background: var(--paper); width: calc(100% + 2 * var(--
 @media (min-width: 62rem) {
   :root { --words: min(40rem, 50%); }
   body > header, main { width: var(--words); margin-left: var(--left); }
-  canvas { position: fixed; inset: 0 0 auto auto; width: calc(100% - var(--left) - var(--words) - 2.5rem); height: 100%; margin: 0; }
+  .threads { position: absolute; inset: 0 0 auto auto; width: calc(100% - var(--left) - var(--words) - 2.5rem); height: 100%; min-height: 100vh; margin: 0; }
+  canvas { height: 100vh; height: 100svh; }
 }
 
 @media print, (scripting: none) {
-  canvas { display: none; }
+  .threads { display: none; }
 }
