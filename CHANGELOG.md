@@ -22,15 +22,18 @@
 - Breaking, CLI: `wye start`, `wye stop` and `wye status` take the place of `wye service` and `wye probe`. `wye start` runs the gateway in the background with the config in `~/.wye`, and restarts it after an update or a change to the config. It asks nothing, and `wye stop` undoes it. For a container's health check, use `wye status`.
 - `wye run` offers to start the gateway when none runs.
 - Breaking, CLI: `--url` and `--token-file` are gone. The variables `WYE_URL` and `WYE_TOKEN` hold the address of another gateway and the token for it.
+- Breaking, CLI: `wye check` takes the place of `wye doctor`, `wye policy-test` and `wye policy-diff`. It checks the config, its keys and providers, and runs the policy tests in the folder next to it. `--offline` leaves out the keys and the providers, for CI, and `--against <old config>` lists what a change allows or forbids.
+- Breaking, CLI: `wye init` writes the config alone, and no longer sample policy tests.
+- Breaking, CLI: `wye explain` has no `--session` any more. Give it the header that your client sends, as in `-H 'x-session-id: 7f2c4a10'`.
 - The gateway's messages begin with the time, except on a terminal.
-- `wye doctor` finds a wrong `base_url`, if the provider answers 404 there. It sends an empty request without a key to the API itself, no longer to the start of the address. No model runs.
+- `wye check` finds a wrong `base_url`, unlike `wye doctor` before it, if the provider answers 404 there. It sends an empty request without a key to the API itself, no longer to the start of the address. No model runs.
 - `/v1/models` can be read by clients of OpenAI's API too, and each model has a `display_name`.
 - Breaking: `[upgrade_check]` and `wye explain --target-model` refuse a model that Wye has no rules for, and say which it knows. Such a model used to look as if it took every request, a mistyped name too.
 - The upgrade check knows Opus 5.6, Sonnet 5.6, Fable 5.2 and Mythos 5.2, and finds the thinking type `between_tools`, which only Sonnet 5.5 takes.
 - `wye start` finds more mistakes than `wye service install` did before it stops the old gateway, such as a `ca_file` that holds no certificate or an address that this machine doesn't have.
-- `wye policy-diff` lists every setting that differs. It used to leave out `[[aliases]]`, `[pricing]`, `[telemetry]`, `workspace_id`, weights, time limits and more. It also exits with 3 now if requests or usage records go to an address that got none before, or if an entry with another `id` starts to use the gateway's key where callers brought their own.
-- `wye policy-test` fails a test when one of its two files is missing. It used to skip it if only the request was gone. A `status` or `error` that you expect of a request that goes through fails the test too, no longer ignored.
-- `wye doctor` accepts a collector whose certificate comes from an upstream's `ca_file`, as the gateway does. It used to call such a collector unreachable.
+- `wye check --against` lists every setting that differs. `wye policy-diff` left out `[[aliases]]`, `[pricing]`, `[telemetry]`, `workspace_id`, weights, time limits and more. It also exits with 3 now if requests or usage records go to an address that got none before, or if an entry with another `id` starts to use the gateway's key where callers brought their own.
+- A policy test fails when one of its two files is missing. It used to be skipped if only the request was gone. A `status` or `error` that you expect of a request that goes through fails the test too, no longer ignored.
+- `wye check` accepts a collector whose certificate comes from an upstream's `ca_file`, as the gateway does. `wye doctor` called such a collector unreachable.
 - An empty argument is refused, such as in `wye token issue "$NAME"` when `NAME` isn't set. That used to issue a token for nobody.
 - `wye token issue --models 'claude-sonnet-*, claude-haiku-*'` allows both. The space used to become part of the second name, which then matched nothing. Tokens that were issued that way work now too.
 - `wye explain` reads the gateway token from a header given with `-H`, as the gateway does. It used to say that the request had no token.
@@ -56,7 +59,7 @@
 - `wye explain` shows the date until which a token is valid, no longer a number of seconds. It refuses `--target-model` for a request to OpenAI's API, which it used to ignore.
 - `/healthz` and `/readyz` answer a `HEAD` request too, which some uptime checkers send. It got a 404.
 - If `listen` isn't an IP address and a port, as in `localhost:8080`, the error shows what it should look like.
-- Errors and `wye policy-diff` speak of the Anthropic API and the OpenAI API instead of the Claude route and the OpenAI route.
+- Errors and `wye check` speak of the Anthropic API and the OpenAI API instead of the Claude route and the OpenAI route.
 - `wye run claude` turns on Claude Code's streaming of tool input, which it leaves off at any address but Anthropic's own. Without it, a long file write looks like a hang.
 - The gateway's address works with and without `/v1` at its end, for every API and for the model list. Some clients add the `/v1` themselves and others expect it in the address, and the wrong one of the two used to answer every request with a 404.
 - The log has the session of most agents, on every API. OpenCode, Kilo Code, Crush, Goose, Grok Build and Mistral Vibe send it in headers that Wye didn't read before, Hermes Agent, Pi, Qwen Code and OpenClaw do so with a setting, and an app can send `x-session-id`. Requests of OpenCode's and Kilo Code's subagents count toward the session that started them, with the class `subagent`. With several providers for one API, a session of these agents now stays with one provider by its own id instead of the token's. One that is open while you update can move once, and then pays for its cache again.

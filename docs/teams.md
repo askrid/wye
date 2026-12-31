@@ -177,17 +177,16 @@ If the signing key leaks, [replace it](tokens.md#revoking-a-token). No token tha
 
 ## Changing the config
 
-`wye policy-test` runs the cases in `policy-tests/`, each one a request and the answer the gateway should give. `wye policy-diff` lists every setting that a change touches. It exits with 3 if the change lets anyone do more, or sends requests or usage records to an address that got none before. Neither command reads your API key, so both can run in CI:
+If the config is in a repository, CI can check a change to it before anyone merges it. It needs no API key for that, since `--offline` leaves out the keys and the providers:
 
 ```bash
-wye policy-test -c wye.toml
 git fetch origin main
 git worktree add --detach ../main FETCH_HEAD
-wye policy-diff ../main/wye.toml wye.toml
+wye check --offline -c wye.toml --against ../main/wye.toml
 ```
 
-The old config needs a checkout of its own because its `.jwks` files are read from the folder it's in.
+`wye check` runs the [policy tests](commands.md#wye-check) next to the config, each a request with the answer the gateway should give. `--against` lists every setting that differs from the config on `main`, which needs a checkout of its own because its `.jwks` files are read from the folder it's in. The command exits with 1 if a test fails, and with 3 if the change lets anyone do more, or sends requests or usage records to an address that got none before. Wye 0.2 has `wye policy-test` and `wye policy-diff` for this.
 
-Someone should still read every change to this file. A line that begins with `changes:` can matter too, though the exit status stays 0. Another `provider_key` or `workspace_id` decides who pays, and whoever made the certificates in a `ca_file` can read the traffic. For `[[aliases]]`, `[pricing]` and the other optional sections, `policy-diff` says that they differ, but not how.
+Someone should still read every change to this file. A line that begins with `changes:` can matter too, though the exit status stays 0. Another `provider_key` or `workspace_id` decides who pays, and whoever made the certificates in a `ca_file` can read the traffic. For `[[aliases]]`, `[pricing]` and the other optional sections, `wye check` says that they differ, but not how.
 
 [examples/team/wye.toml](../examples/team/wye.toml) is a complete config with company sign-in, GitHub Actions and prices, and its tests are next to it.

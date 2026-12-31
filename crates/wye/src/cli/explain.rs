@@ -24,13 +24,14 @@ use gateway_core::{
 use super::{
     Env, Error, Exit,
     args::Parsed,
+    emit,
     files::{self, Found},
-    paint::{FORWARD, REFUSE},
+    paint::{FORWARD, Paint, REFUSE},
     text::{model_list, plural, size},
 };
 use crate::{
     auth::token_from,
-    usage_log::{CLAUDE_CODE_SESSION_ID, session_id},
+    usage_log::session_id,
     utc::{self, readable},
 };
 
@@ -52,8 +53,7 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
     let config = &found.config;
     let verifier = found.named(crate::startup::verifier(config, found.dir()))?;
     let endpoint = parsed.value("endpoint").unwrap_or("/v1/messages");
-    let headers =
-        request_headers(parsed.value("session"), &parsed.values("header")).map_err(Error::Usage)?;
+    let headers = request_headers(&parsed.values("header")).map_err(Error::Usage)?;
     let token = match token_from(&headers) {
         Some(token) => Some(token.to_owned()),
         None => files::caller_token(env)?,
@@ -102,15 +102,17 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
         utc::now(),
         &targets,
     );
-    Ok(super::act_on(
-        &found.about(env, &explanation.report()),
-        explanation.refused.is_some(),
-    ))
+    let report = format!("{}\n{}", found.shown(env), explanation.report());
+    emit(&Paint::stdout().style(&report));
+    Ok(match explanation.refused {
+        Some(_) => Exit::ActOn,
+        None => Exit::Done,
+    })
 }
 
-/// The headers of a request: each `Name: value` line, as curl's `-H` takes
-/// it, and the client's `session` id, which counts before one in the lines.
-pub fn request_headers(session: Option<&str>, lines: &[&str]) -> Result<HeaderMap, String> {
+/// The headers of a request: each a `Name: value` line, as curl's `-H` takes
+/// it.
+pub fn request_headers(lines: &[&str]) -> Result<HeaderMap, String> {
     let mut headers = HeaderMap::new();
     for line in lines {
         let (name, value) = line
@@ -122,16 +124,11 @@ pub fn request_headers(session: Option<&str>, lines: &[&str]) -> Result<HeaderMa
             .map_err(|_| format!("--header {line:?}: not a header value"))?;
         headers.append(name, value);
     }
-    if let Some(session) = session {
-        let value = HeaderValue::from_str(session)
-            .map_err(|_| format!("--session {session:?}: not a header value"))?;
-        headers.insert(CLAUDE_CODE_SESSION_ID, value);
-    }
     Ok(headers)
 }
 
-/// The error for `wye explain` without a request: a command to copy, with a
-/// sample `wye init` wrote next to the config when there is one.
+/// The error for `wye explain` without a request: a command to copy, with
+/// the request of a policy test if there is one.
 fn missing_request(flag: Option<&str>, config: &Path, env: &impl Env) -> String {
     let samples = files::config_dir(config).join(files::POLICY_TESTS_DIR);
     let first = std::fs::read_dir(samples).ok().and_then(|files| {

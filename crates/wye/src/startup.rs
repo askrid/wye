@@ -231,7 +231,7 @@ pub(crate) fn env_secrets(config: &Config) -> Vec<String> {
     names
 }
 
-// One resolver per secret, so `wye doctor` checks exactly what `serve`
+// One resolver per secret, so `wye check` checks exactly what `serve`
 // will do with it.
 
 /// The credential Wye presents to `upstream`: its key from the environment
@@ -327,7 +327,7 @@ pub fn cannot_listen(listen: impl fmt::Display, e: &std::io::Error) -> String {
 
 /// Each secret file (relative to `config_dir`) that group or others may
 /// open, and the command that closes it: `serve` warns of each, and `wye
-/// doctor` fails on it.
+/// check` fails on it.
 pub fn key_file_warnings(config: &Config, config_dir: &Path) -> Vec<String> {
     secrets(config)
         .into_iter()

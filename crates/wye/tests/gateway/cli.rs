@@ -605,19 +605,25 @@ async fn a_second_signal_stops_at_once() {
     assert_eq!(said.await.unwrap(), ["wye: stopped"]);
 }
 
-/// The policy tests of the team and app examples pass against their configs.
+/// The policy tests of the team and app examples pass against their configs,
+/// on a machine without their keys.
 #[test]
 fn example_policy_tests_pass() {
     for (example, tests) in [("team", 5), ("app", 7)] {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let config = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples")
-            .join(example);
-        let config = std::fs::read_to_string(dir.join("wye.toml")).unwrap();
-        let config = Config::from_toml_str(&config).unwrap();
-        let (report, passed) = wye::policy_test(&config, &dir.join("policy-tests"), 0).unwrap();
-        assert!(passed, "{example}: {report}");
-        let all = format!("{tests} passed, 0 failed\n");
-        assert!(report.ends_with(&all), "{example}: {report}");
+            .join(example)
+            .join("wye.toml");
+        let mut check = wye();
+        check.args(["check", "--offline", "-c"]).arg(config);
+        let checked = check.output().unwrap();
+        let report = out(&checked);
+        assert!(checked.status.success(), "{report}{}", err(&checked));
+        assert_eq!(
+            report.matches("ok    policy test ").count(),
+            tests,
+            "{report}"
+        );
     }
 }
 
@@ -648,7 +654,7 @@ fn the_cli_answers_help_and_version_and_names_an_unknown_command() {
 }
 
 /// Exit status: 1 for a check that found problems, 3 for a result a script
-/// should act on, 2 for wrong usage.
+/// should act on, 2 for wrong usage. `check` says all that it finds.
 #[test]
 fn checks_exit_1_on_problems_and_3_on_what_to_act_on() {
     let dir = TempDir::new("exit");
@@ -657,7 +663,7 @@ fn checks_exit_1_on_problems_and_3_on_what_to_act_on() {
         std::fs::write(&path, text).unwrap();
         path.display().to_string()
     };
-    // Nothing listens on port 1: `doctor` stays on this machine.
+    // Nothing listens on port 1: `check` stays on this machine.
     let loopback = write(
         "loopback.toml",
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
@@ -669,35 +675,37 @@ fn checks_exit_1_on_problems_and_3_on_what_to_act_on() {
          [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"http://127.0.0.1:1\"\nprovider_key = { env = \"WYE_TEST_UNSET\" }\n",
     );
     let request = write("request.json", r#"{"messages":[]}"#);
-    let status = |args: &[&str]| {
-        wye()
-            .args(args)
-            .env_remove("WYE_TEST_UNSET")
-            .output()
-            .unwrap()
-            .status
-            .code()
+    let run = |args: &[&str]| {
+        let output = wye().args(args).env_remove("WYE_TEST_UNSET").output();
+        let output = output.unwrap();
+        (output.status.code(), out(&output) + &err(&output))
     };
+    let status = |args: &[&str]| run(args).0;
     // A provider key where callers brought their own widens access.
-    assert_eq!(status(&["policy-diff", &loopback, &keyed]), Some(3));
-    assert_eq!(status(&["policy-diff", &keyed, &loopback]), Some(0));
+    let since = |old: &str, new: &str| run(&["check", "--offline", "-c", new, "--against", old]);
+    let (code, report) = since(&loopback, &keyed);
+    assert_eq!(code, Some(3), "{report}");
+    assert!(
+        report.contains(&format!(
+            "1 check passed\n\nSince {loopback}:\nwidens: the Anthropic API: "
+        )),
+        "{report}"
+    );
+    assert_eq!(since(&keyed, &loopback).0, Some(0));
+    let (code, report) = since("gone.toml", &keyed);
+    assert_eq!(code, Some(1));
+    assert!(report.contains("FAIL  cannot read gone.toml: "), "{report}");
     // explain: a path no route serves is a refusal; the key is not read.
     let explain =
         |path: &str| status(&["explain", "--config", &keyed, "--endpoint", path, &request]);
     assert_eq!(explain("/v1/messages"), Some(0));
     assert_eq!(explain("/v1/unknown"), Some(3));
-    // policy-test: a case whose expectation is wrong fails.
-    let cases = dir.join("cases");
-    std::fs::create_dir_all(&cases).unwrap();
-    std::fs::write(cases.join("wrong.json"), r#"{"model":"m"}"#).unwrap();
-    std::fs::write(cases.join("wrong.expect.toml"), "decision = \"refuse\"\n").unwrap();
-    let cases = cases.display().to_string();
-    assert_eq!(
-        status(&["policy-test", "--config", &keyed, &cases]),
-        Some(1)
-    );
-    // policy-test reads what the gateway reads at startup but secrets: an
-    // identity provider's key set missing fails it, with no key set.
+    // A key that isn't set, and nothing at the provider's address.
+    let (code, report) = run(&["check", "-c", &keyed]);
+    assert_eq!(code, Some(1));
+    assert!(report.ends_with("2 of 3 checks failed\n"), "{report}");
+    // In CI there is no key. What the gateway reads from files is checked
+    // there too, and a policy test with a wrong expectation fails.
     let idp = write(
         "idp.toml",
         "[server]\nlisten = \"0.0.0.0:8080\"\n\
@@ -705,26 +713,33 @@ fn checks_exit_1_on_problems_and_3_on_what_to_act_on() {
          [auth]\n[[auth.identity_providers]]\nissuer = \"https://idp.example\"\naudience = \"wye\"\n\
          algorithm = \"RS256\"\njwks_file = \"idp.jwks\"\n",
     );
-    std::fs::write(
-        dir.join("cases/wrong.expect.toml"),
-        "decision = \"refuse\"\nstatus = 401\n",
-    )
-    .unwrap();
-    let missing = wye()
-        .args(["policy-test", "--config", &idp, &cases])
-        .output()
-        .unwrap();
-    assert_eq!(missing.status.code(), Some(1));
-    assert!(
-        err(&missing).contains("idp.toml: auth.identity_providers.jwks_file "),
-        "{}",
-        err(&missing)
-    );
+    std::fs::create_dir(dir.join("policy-tests")).unwrap();
+    write("policy-tests/a.json", r#"{"model":"m"}"#);
+    write("policy-tests/a.expect.toml", "decision = \"forward\"\n");
+    let offline = || run(&["check", "--offline", "-c", &idp]);
+    let (code, report) = offline();
+    assert_eq!(code, Some(1));
+    for line in [
+        "FAIL  auth: auth.identity_providers.jwks_file ",
+        "FAIL  policy test a: expected decision forward, got decision: refuse 401 ",
+    ] {
+        assert!(report.contains(line), "{line}: {report}");
+    }
     let key = wye_testkit::jwt::IdpKey::rs256();
     write("idp.jwks", &wye_testkit::jwt::jwks(&[(&key, "k1")]));
-    assert_eq!(status(&["policy-test", "--config", &idp, &cases]), Some(0));
-    // The provider key is not set.
-    assert_eq!(status(&["doctor", "--config", &keyed]), Some(1));
+    write(
+        "policy-tests/a.expect.toml",
+        "decision = \"refuse\"\nstatus = 401\n",
+    );
+    let (code, report) = offline();
+    assert_eq!(code, Some(0), "{report}");
+    assert_eq!(
+        report,
+        format!(
+            "ok    config: {idp}\nok    auth: identity providers' key sets read\n\
+             ok    policy test a\n3 checks passed\n"
+        )
+    );
     // A flag's value the command cannot read is wrong usage.
     assert_eq!(status(&["report", "--since", "1w", &request]), Some(2));
     assert_eq!(
@@ -778,10 +793,7 @@ fn the_defaults_work_on_a_fresh_home() {
     let init = run(&["init"]);
     assert!(init.status.success(), "{}", err(&init));
     assert!(
-        err(&init).starts_with(
-            "Wrote ~/.wye/wye.toml\n\
-             Wrote 3 policy tests in ~/.wye/policy-tests, for `wye policy-test`\n"
-        ),
+        err(&init).starts_with("Wrote ~/.wye/wye.toml\nNext:\n"),
         "{}",
         err(&init)
     );
@@ -797,14 +809,6 @@ fn the_defaults_work_on_a_fresh_home() {
         "{config}"
     );
     printed.borrow_mut().push_str(&config);
-    // Its policy tests pass with no argument.
-    let tested = run(&["policy-test"]);
-    assert!(tested.status.success(), "{}{}", out(&tested), err(&tested));
-    assert!(
-        out(&tested).ends_with("3 passed, 0 failed\n"),
-        "{}",
-        out(&tested)
-    );
     // The next steps' `wye report` has nothing yet.
     let report = err(&run(&["report"]));
     assert!(
@@ -838,26 +842,15 @@ fn the_defaults_work_on_a_fresh_home() {
     std::fs::remove_file(setup.repo.join("wye.toml")).unwrap();
     let shared = run(&[&SHARED[..], &["-c", "wye.toml"]].concat());
     assert!(shared.status.success(), "{}", err(&shared));
-    assert!(
-        err(&shared).contains(
-            "\nWrote 2 policy tests in policy-tests, for `wye policy-test -c wye.toml`\n"
-        ),
-        "{}",
-        err(&shared)
-    );
     assert!(setup.repo.join("wye.toml").exists());
     assert!(setup.home.join(".wye/signing.key").exists());
-    let tested = run(&["policy-test", "-c", "wye.toml"]);
-    assert!(tested.status.success(), "{}{}", out(&tested), err(&tested));
-    assert!(
-        out(&tested).ends_with("2 passed, 0 failed\n"),
-        "{}",
-        out(&tested)
-    );
+    let checked = run(&["check", "--offline", "-c", "wye.toml"]);
+    assert_eq!(out(&checked), "ok    config: wye.toml\n1 check passed\n");
+    std::fs::write(setup.repo.join("request.json"), r#"{"model":"m"}"#).unwrap();
     let issued = run(&["token", "issue", "alice", "-c", "wye.toml"]);
     assert!(out(&issued).starts_with("eyJ"), "{}", err(&issued));
     // explain presents $WYE_TOKEN, as the agent wrappers do.
-    let mut explain = setup.wye(&["explain", "-c", "wye.toml", "policy-tests/messages.json"]);
+    let mut explain = setup.wye(&["explain", "-c", "wye.toml", "request.json"]);
     explain.env("WYE_TOKEN", out(&issued).trim());
     let explained = explain.output().unwrap();
     assert_eq!(explained.status.code(), Some(0), "{}", err(&explained));
@@ -866,14 +859,14 @@ fn the_defaults_work_on_a_fresh_home() {
         "{}",
         out(&explained)
     );
-    let without = run(&["explain", "-c", "wye.toml", "policy-tests/messages.json"]);
+    let without = run(&["explain", "-c", "wye.toml", "request.json"]);
     assert_eq!(without.status.code(), Some(3), "refused: {}", out(&without));
     assert!(err(&without).contains("$WYE_TOKEN"), "{}", err(&without));
     // Or the token in the headers of a request, copied as the client sent it.
     for header in ["Authorization: Bearer", "x-api-key:"] {
         let header = format!("{header} {}", out(&issued).trim());
         let mut explain = setup.wye(&["explain", "-c", "wye.toml", "-H", &header]);
-        explain.arg("policy-tests/messages.json");
+        explain.arg("request.json");
         let explained = out(&explain.output().unwrap());
         assert!(explained.contains(" UTC; subject alice, "), "{explained}");
     }
@@ -885,7 +878,11 @@ fn the_defaults_work_on_a_fresh_home() {
         "{}",
         err(&named)
     );
-    assert!(setup.repo.join("other/policy-tests/messages.json").exists());
+    // Only the config: whoever wants policy tests writes them.
+    assert_eq!(
+        std::fs::read_dir(setup.repo.join("other")).unwrap().count(),
+        1
+    );
     let written = run(&[
         "token",
         "issue",
@@ -956,10 +953,6 @@ fn a_command_without_its_arguments_says_what_to_run() {
         "wye: missing <subject>: who the token is for, as in \
          `wye token issue alice --out alice.token`\n"
     );
-    assert!(
-        line(&["policy-diff"]).contains("`wye policy-diff ../base/wye.toml wye.toml`"),
-        "policy-diff"
-    );
     // explain names a sample next to the config, when there is one.
     assert_eq!(
         line(&["explain", "-c", "wye.toml"]),
@@ -975,11 +968,6 @@ fn a_command_without_its_arguments_says_what_to_run() {
     assert!(
         line(&[&["explain", "-c", "wye.toml"], &target[..]].concat())
             .starts_with("wye: --target-model is for requests to /v1/messages"),
-    );
-    assert_eq!(
-        exits(1, &["policy-test", "-c", "wye.toml"]),
-        "wye: no policy tests in policy-tests: write <name>.json and <name>.expect.toml \
-         there, as on https://askrid.github.io/wye/docs/commands/#wye-policy-test\n"
     );
     std::fs::create_dir_all(setup.repo.join("policy-tests")).unwrap();
     std::fs::write(setup.repo.join("policy-tests/a.json"), "{}").unwrap();
@@ -1020,12 +1008,12 @@ fn a_reader_going_away_is_not_a_failure() {
 fn help_answers_the_usual_ways_of_asking() {
     let setup = Setup::new();
     for args in [
-        &["help", "doctor"][..],
-        &["--help", "doctor"][..],
-        &["doctor", "--help"][..],
+        &["help", "check"][..],
+        &["--help", "check"][..],
+        &["check", "--help"][..],
     ] {
         assert!(
-            out(&setup.run(args)).starts_with("Check a config's secrets, files, and upstreams"),
+            out(&setup.run(args)).starts_with("Check a config, its keys, and its policy tests"),
             "{args:?}"
         );
     }
@@ -1041,7 +1029,7 @@ fn help_answers_the_usual_ways_of_asking() {
     assert!(out(&setup.run(&["version"])).starts_with("wye "));
     // Color is for terminals: a pipe, as here, stays plain.
     assert!(!out(&setup.run(&["--help"])).contains('\x1b'));
-    let leading = err(&setup.run(&["-c", "x", "doctor"]));
+    let leading = err(&setup.run(&["-c", "x", "check"]));
     assert!(
         leading.contains("options go after the command"),
         "{leading}"

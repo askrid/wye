@@ -1,5 +1,5 @@
 //! The TLS client every outbound connection uses: upstreams, the OTLP
-//! exporter, `wye doctor`, and the question whether a gateway answers.
+//! exporter, `wye check`, and the question whether a gateway answers.
 //! Built-in web PKI roots plus the configured extra roots, ring as the
 //! crypto provider.
 

@@ -1,13 +1,15 @@
-//! `wye doctor --config <path>`: checks what a configuration needs before
-//! `wye serve` runs it, and says what to change.
+//! `wye check`: whether a config works, before a gateway runs with it, and
+//! what to change if it doesn't.
 //!
-//! Each referenced secret is checked to be present (never printed), each
-//! secret file, and the signing key if this machine has one, to be closed
-//! to other users, each file to parse, and each upstream and the OTLP
-//! endpoint to answer over the network. An upstream gets one empty `POST`
+//! Each secret it names is checked to be present (never printed) and closed
+//! to other users, each file to parse, and each provider and the OTLP
+//! endpoint to answer over the network. A provider gets one empty `POST`
 //! without a key at the address of its API, so DNS, TCP, TLS (with the
 //! configured extra roots), HTTP, and the path are proven while no model
-//! runs and nothing is billed. Every check runs, so one pass lists every
+//! runs and nothing is billed. With `--offline`, only what a pull request
+//! can break is checked: no secret and no network is needed. The policy
+//! tests next to the config run either way, and `--against` lists what has
+//! changed since another config. Every check runs, so one pass lists every
 //! problem.
 
 use std::{path::Path, time::Instant};
@@ -22,10 +24,18 @@ use super::{
     Env, Error, Exit,
     args::Parsed,
     client::Checker,
-    files::{self, Found, SIGNING_KEY_FILE},
-    paint::verdict,
+    emit,
+    files::{self, Found, POLICY_TESTS_DIR, SIGNING_KEY_FILE},
+    paint::{Paint, verdict},
+    text::plural,
 };
-use crate::startup::{open_to_others, otlp_headers, upstream_auth, upstream_roots, verifier};
+use crate::{
+    startup::{open_to_others, otlp_headers, upstream_auth, upstream_roots, verifier},
+    utc,
+};
+
+mod compare;
+mod policy_tests;
 
 /// Which address a provider has.
 const PROVIDERS_PAGE: &str = "https://askrid.github.io/wye/docs/providers/";
@@ -33,48 +43,82 @@ const PROVIDERS_PAGE: &str = "https://askrid.github.io/wye/docs/providers/";
 /// One finding: a line of the report, for a check that passed or failed.
 type Check = Result<String, String>;
 
-/// `wye doctor`: every check of the config, printed under it; `Failed`
-/// when one fails.
+/// `wye check`: a line for each check, then what has changed since the
+/// config that `--against` names. `Failed` when a check does, and `ActOn`
+/// when a change widens access.
 pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
     let found = Found::new(parsed, env)?;
-    // The key `wye token issue` signs with by default, if this machine has
-    // one.
-    let signing_key = files::home(env)
-        .map(|home| home.join(SIGNING_KEY_FILE))
-        .filter(|key| key.exists());
-    let (report, ok) = super::current_thread()
-        .map_err(|e| e.to_string())?
-        .block_on(doctor(&found.config, found.dir(), signing_key.as_deref()));
-    Ok(super::checked(&found.about(env, &report), ok))
+    let (config, dir) = (&found.config, found.dir());
+    let mut checks = vec![Ok(found.shown(env))];
+    checks.extend(key_sets(config, dir));
+    if !parsed.flag("offline") {
+        // The key `wye token issue` signs with by default, if this machine
+        // has one: anyone who can read it can sign tokens.
+        let signing_key = files::in_home(SIGNING_KEY_FILE, env)?;
+        checks.extend(open_to_others(&signing_key).map(|why| Err(format!("signing key {why}"))));
+        let runtime = super::current_thread().map_err(|e| e.to_string())?;
+        checks.extend(runtime.block_on(services(config, dir)));
+    }
+    let tests = dir.join(POLICY_TESTS_DIR);
+    checks.extend(policy_tests::run(config, &tests, utc::now())?);
+    let mut changes = None;
+    if let Some(old) = parsed.value("against") {
+        match compare::since(Path::new(old), &found) {
+            Ok(comparison) => changes = Some((old, comparison)),
+            Err(why) => checks.push(Err(why)),
+        }
+    }
+    let (mut report, passed) = report(&checks);
+    let mut widens = false;
+    if let Some((old, changes)) = changes {
+        report.push_str(&format!("\nSince {old}:\n{}", changes.report()));
+        widens = changes.widens();
+    }
+    emit(&Paint::stdout().style(&report));
+    Ok(match (passed, widens) {
+        (false, _) => Exit::Failed,
+        (true, true) => Exit::ActOn,
+        (true, false) => Exit::Done,
+    })
 }
 
-/// Runs every check of `config` (read from `config_dir`), and of the
-/// `signing_key` file this machine holds, if any; the report and whether
-/// all passed.
-pub async fn doctor(
-    config: &Config,
-    config_dir: &Path,
-    signing_key: Option<&Path>,
-) -> (String, bool) {
+/// The checks as text, and whether all of them passed.
+fn report(checks: &[Check]) -> (String, bool) {
+    let mut out: String = checks
+        .iter()
+        .map(|check| match check {
+            Ok(line) => verdict(true, line),
+            Err(line) => verdict(false, line),
+        })
+        .collect();
+    let all = plural(checks.len() as u64, "check", "checks");
+    let failed = checks.iter().filter(|check| check.is_err()).count();
+    out.push_str(&match failed {
+        0 => format!("{all} passed\n"),
+        _ => format!("{failed} of {all} failed\n"),
+    });
+    (out, failed == 0)
+}
+
+/// The identity providers' key sets can be read, if the config has any.
+fn key_sets(config: &Config, config_dir: &Path) -> Option<Check> {
+    let auth = config.auth.as_ref()?;
+    match verifier(config, config_dir) {
+        Ok(_) if auth.identity_providers.is_empty() => None,
+        Ok(_) => Some(Ok("auth: identity providers' key sets read".to_owned())),
+        Err(e) => Some(Err(format!("auth: {e}"))),
+    }
+}
+
+/// What the gateway needs from outside, its keys and the services it sends
+/// to.
+async fn services(config: &Config, config_dir: &Path) -> Vec<Check> {
     let mut checks = Vec::new();
     for upstream in config.routes.upstreams() {
         let name = format!("upstream {}", upstream.id);
         checks.push(provider_key(&name, upstream, config_dir));
         checks.push(reachable(&name, upstream, config_dir).await);
     }
-    if let Some(auth) = &config.auth {
-        match verifier(config, config_dir) {
-            Ok(_) if auth.identity_providers.is_empty() => {}
-            Ok(_) => checks.push(Ok("auth: identity providers' key sets read".to_owned())),
-            Err(e) => checks.push(Err(format!("auth: {e}"))),
-        }
-    }
-    // It signs gateway tokens: anyone who can read it can mint one.
-    checks.extend(
-        signing_key
-            .and_then(open_to_others)
-            .map(|why| Err(format!("signing key {why}"))),
-    );
     if let Some(telemetry) = &config.telemetry {
         if let Some(source) = &telemetry.otlp_headers {
             checks.push(
@@ -89,19 +133,7 @@ pub async fn doctor(
         }
         checks.push(collector(&telemetry.otlp_logs_uri, config, config_dir).await);
     }
-    let problems = checks.iter().filter(|c| c.is_err()).count();
-    let mut report = String::new();
-    for check in &checks {
-        report.push_str(&match check {
-            Ok(line) => verdict(true, line),
-            Err(line) => verdict(false, line),
-        });
-    }
-    report.push_str(&match problems {
-        0 => "no problems found\n".to_owned(),
-        n => format!("{}\n", super::text::plural(n as u64, "problem", "problems")),
-    });
-    (report, problems == 0)
+    checks
 }
 
 /// The provider key is present, without printing it, and its file, if

@@ -15,7 +15,7 @@ pub const SIGNING_KEY_FILE: &str = "signing.key";
 pub const USAGE_LOG_FILE: &str = "usage.jsonl";
 /// The message log: what the gateway in the background has to say.
 pub const MESSAGE_LOG_FILE: &str = "wye.log";
-/// Where `wye policy-test` looks for cases, next to the config.
+/// The policy tests, next to the config.
 pub const POLICY_TESTS_DIR: &str = "policy-tests";
 
 /// Where a user's files live: `$WYE_HOME`, else `~/.wye`.
@@ -96,13 +96,13 @@ impl Found {
         named(&self.path, result)
     }
 
-    /// `report`, headed by the config it is about.
-    pub(super) fn about(&self, env: &impl Env, report: &str) -> String {
+    /// The line that names it in a report.
+    pub(super) fn shown(&self, env: &impl Env) -> String {
         let path = tilde(&self.path, env);
         if self.written {
-            format!("config: {path}\n{report}")
+            format!("config: {path}")
         } else {
-            format!("config: none at {path}, so the defaults\n{report}")
+            format!("config: none at {path}, so the defaults")
         }
     }
 }
@@ -196,8 +196,8 @@ mod tests {
         assert!(!none.written);
         assert_eq!(none.config.routes.upstreams().count(), 2);
         assert_eq!(
-            none.about(&user, "a line\n"),
-            "config: none at ~/.wye/wye.toml, so the defaults\na line\n"
+            none.shown(&user),
+            "config: none at ~/.wye/wye.toml, so the defaults"
         );
         let required = none.only_written(&user).err().unwrap();
         assert_eq!(
@@ -211,7 +211,7 @@ mod tests {
         std::fs::write(home.join("wye.toml"), listen(1)).unwrap();
         let own = find(&[], &user).unwrap();
         assert_eq!(own.config.server.listen.port(), 1);
-        assert_eq!(own.about(&user, ""), "config: ~/.wye/wye.toml\n");
+        assert_eq!(own.shown(&user), "config: ~/.wye/wye.toml");
 
         let other = dir.join("other");
         std::fs::create_dir(&other).unwrap();

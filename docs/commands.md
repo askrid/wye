@@ -12,12 +12,10 @@
 | `wye serve` | Runs the gateway in the foreground, as on [a server](server.md) |
 | `wye init` | Writes a [config](start.md#choosing-a-setup) to start from |
 | `wye token` | Makes signing keys and [tokens](tokens.md): `keygen`, `issue` |
-| `wye doctor` | Checks a config, finds its keys, and tries the address of each provider. It doesn't try the keys, and no model runs |
+| `wye check` | [Checks a config](#wye-check), its keys, its providers and its policy tests |
 | `wye explain` | [Shows what the gateway would do](#wye-explain) with a request |
-| `wye policy-test` | [Checks sample requests](#wye-policy-test) against the answers you expect |
-| `wye policy-diff` | Shows what [a change to the config](teams.md#changing-the-config) allows or forbids |
 
-Wye 0.2 has `wye service install`, `status`, `restart` and `uninstall` where it now has `wye start`, `wye status` and `wye stop`.
+Wye 0.2 has `wye service install`, `status`, `restart` and `uninstall` where it now has `wye start`, `wye status` and `wye stop`. In place of `wye check`, it has `wye doctor`, `wye policy-test` and `wye policy-diff`.
 
 ## `wye run`
 
@@ -58,7 +56,7 @@ On Linux, the gateway stops when you log out, unless you run `loginctl enable-li
 It takes a request from a file and goes through the gateway's steps with it, without sending anything:
 
 ```console
-$ wye explain --session 7f2c4a10 request.json
+$ wye explain request.json
 config: ~/.wye/wye.toml
 endpoint: POST /v1/messages
 gateway token: not required (no [auth]); a local client: a loopback Host, no Origin
@@ -74,9 +72,13 @@ decision: forward
 
 For a request that Wye would refuse, the last line has the status and the reason. The caller may be told less, as with [a bad token](tokens.md#when-a-token-is-refused).
 
-## `wye policy-test`
+## `wye check`
 
-A test is two files in `policy-tests/`, next to the config. One is a request, such as `contractor-opus.json`. The other, `contractor-opus.expect.toml`, says what should happen to it:
+It reads a config, finds the keys, and asks each provider whether it answers. It sends no key along, so no model runs and nothing is billed, and it can't tell whether a key is right.
+
+If there are policy tests next to the config, `wye check` runs them too. `--offline` leaves out the keys and the providers, and `--against` compares the config with an older one. A pull request that changes the config [can use both](teams.md#changing-the-config).
+
+A policy test is two files in the folder `policy-tests/`. One is a request, such as `contractor-opus.json`. The other, `contractor-opus.expect.toml`, says what should happen to it:
 
 ```toml contractor-opus.expect.toml
 decision = "refuse"          # or "forward"
@@ -97,7 +99,7 @@ The tests say nothing about the [grants](tokens.md#tokens-from-somebody-else) fo
 | In `~/.wye` | What it is |
 |---|---|
 | `wye.toml` | The config, if you have one |
-| `policy-tests/` | Its tests |
+| `policy-tests/` | Its [tests](#wye-check), if you write some |
 | `usage.jsonl` | The usage log. When it's full, it's renamed to `usage-<time>.jsonl` |
 | `wye.log` | The messages of the gateway in the background, such as why it didn't start |
 | `signing.key` | The key that signs tokens. The gateway never reads it |
@@ -120,6 +122,6 @@ A `wye.toml` in the folder you are in counts only if you name it with `-c`. A co
 | 0 | Done |
 | 1 | Failed, or a check found a problem |
 | 2 | A mistake in the command itself, such as an unknown option |
-| 3 | Done, but look at it: `explain` met a refusal, `policy-diff` found [a change that widens access](teams.md#changing-the-config), or `status` found no gateway |
+| 3 | Done, but look at it: `explain` met a refusal, `check` found [a change that widens access](teams.md#changing-the-config), or `status` found no gateway |
 
 `wye run` ends with the status of the program it started.

@@ -66,15 +66,13 @@ pub enum Id {
     Start,
     Stop,
     Status,
-    Doctor,
     Run,
     Report,
     Init,
     TokenKeygen,
     TokenIssue,
+    Check,
     Explain,
-    PolicyTest,
-    PolicyDiff,
 }
 
 /// One command: what it does and what it takes.
@@ -86,7 +84,7 @@ pub struct Command {
     pub name: &'static str,
     /// What it does, in one line of help.
     pub summary: &'static str,
-    /// Positional arguments as help shows them: `<dir>`, `[<usage-log>]`.
+    /// Positional arguments as help shows them: `<subject>`, `[<usage-log>]`.
     pub args: &'static str,
     /// Fewest and most positional arguments.
     pub arity: (usize, usize),
@@ -319,7 +317,7 @@ pub fn overview() -> String {
     out.push_str(&wrap(
         "`wye <command> --help` shows a command's options. Exit status: 0 done; 1 failed, \
          or a check found problems; 2 wrong usage; 3 done, but look at it (explain's \
-         request would be refused, policy-diff found widened access, or status found no \
+         request would be refused, check found widened access, or status found no \
          gateway).",
         0,
     ));
@@ -371,6 +369,16 @@ pub fn unknown_command(typed: &str) -> String {
             return "`wye service` is now `wye start`, `wye stop` and `wye status`".to_owned();
         }
         "probe" => return "`wye probe` is now `wye status`".to_owned(),
+        "doctor" => return "`wye doctor` is now `wye check`".to_owned(),
+        "policy-test" => {
+            return "`wye policy-test` is now a part of `wye check`, and `--offline` leaves out \
+                    the rest"
+                .to_owned();
+        }
+        "policy-diff" => {
+            return "`wye policy-diff <old> <new>` is now `wye check -c <new> --against <old>`"
+                .to_owned();
+        }
         _ => {}
     }
     let names = GROUPS.iter().flat_map(|(_, names)| names.iter());

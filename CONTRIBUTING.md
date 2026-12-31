@@ -90,7 +90,7 @@ Requests have to arrive as they were sent, and that comes before speed. After th
 ### Structure
 
 - `gateway-core` makes the decisions. It opens no socket or file and never asks for the time, so a test can call every decision directly. The rest is in `wye`. Its commands call `gateway-core` too, and never reach into the path of a request.
-- Write each decision once. `wye explain` and `wye policy-test` call the same functions as the gateway, so their answers can't differ from it.
+- Write each decision once. `wye explain` and the policy tests of `wye check` call the same functions as the gateway, so their answers can't differ from it.
 - Turn input into a type where it's read. Later code then only meets configs, tokens, patterns and prices that have been checked.
 - Use a guard for anything that has to be given back, such as a permit, a counter, a share of a budget or the record of a request. Tokio cancels a task by dropping it, and then only a guard's `Drop` still runs.
 - Give every buffer, queue and wait a limit, and count what a thing really takes. A body sent byte by byte needs far more memory than its length, so each piece that's held counts as at least 1 KiB.

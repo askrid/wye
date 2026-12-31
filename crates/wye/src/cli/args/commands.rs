@@ -75,13 +75,6 @@ pub const COMMANDS: &[Command] = &[
         ..BASE
     },
     Command {
-        id: Id::Doctor,
-        name: "doctor",
-        summary: "Check a config's secrets, files, and upstreams",
-        options: &[CONFIG],
-        ..BASE
-    },
-    Command {
         id: Id::Run,
         name: "run",
         summary: "Start a program through the gateway",
@@ -120,7 +113,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         id: Id::Init,
         name: "init",
-        summary: "Write a starter config and policy tests",
+        summary: "Write a config to start from",
         options: &[
             CONFIG,
             Opt {
@@ -142,8 +135,7 @@ pub const COMMANDS: &[Command] = &[
                 in it, the login or API key a caller sends goes through, and the gateway \
                 holds none. With --provider-key it has only the providers named. A shared \
                 gateway's config belongs in the repository it is reviewed in: -c wye.toml \
-                there. Sample policy tests go in policy-tests, next to the config, for \
-                `wye policy-test`. Never overwrites a file.",
+                there. Never overwrites a file.",
         ..BASE
     },
     Command {
@@ -200,6 +192,27 @@ pub const COMMANDS: &[Command] = &[
         ..BASE
     },
     Command {
+        id: Id::Check,
+        name: "check",
+        summary: "Check a config, its keys, and its policy tests",
+        options: &[
+            CONFIG,
+            Opt::flag("offline", "Leave out the keys and the network, as in CI"),
+            Opt::value(
+                "against",
+                "config",
+                "Also show what has changed since this config",
+            ),
+        ],
+        notes: "It asks each provider whether it answers, without a key, so nothing is \
+                billed. A policy test is a request with the decision it should get: \
+                <name>.json and <name>.expect.toml in policy-tests, next to the config. The \
+                exit status is 1 if a check fails. It is 3 if a change since --against \
+                lets anyone do more, or sends requests or records to an address that got \
+                none before.",
+        ..BASE
+    },
+    Command {
         id: Id::Explain,
         name: "explain",
         summary: "Show what the gateway would do with one request",
@@ -209,7 +222,6 @@ pub const COMMANDS: &[Command] = &[
         arity: (0, 1),
         options: &[
             CONFIG,
-            Opt::value("session", "id", "The client's session id"),
             Opt::value("endpoint", "path", "The endpoint (default: /v1/messages)"),
             Opt {
                 short: Some('H'),
@@ -234,32 +246,6 @@ pub const COMMANDS: &[Command] = &[
                 token in a header counts as it does at the gateway.",
         ..BASE
     },
-    Command {
-        id: Id::PolicyTest,
-        name: "policy-test",
-        summary: "Check sample requests against expected decisions",
-        args: "[<dir>]",
-        arity: (0, 1),
-        options: &[CONFIG],
-        notes: "Each <name>.json is a request and <name>.expect.toml its decision. The \
-                default directory is policy-tests, next to the config, where `wye init` \
-                writes samples. It reads the identity providers' key sets too, as the \
-                gateway does, and no secret, so CI needs no credentials.",
-        ..BASE
-    },
-    Command {
-        id: Id::PolicyDiff,
-        name: "policy-diff",
-        summary: "Show what a config change widens or narrows",
-        args: "<old> <new>",
-        arity: (2, 2),
-        missing: "the configs before and after a change, as in \
-                  `wye policy-diff ../base/wye.toml wye.toml` after \
-                  `git worktree add ../base main`",
-        notes: "It widens access when it lets anyone do more, or sends requests or \
-                records to an address that got none before. The exit status is then 3.",
-        ..BASE
-    },
 ];
 
 /// Commands with subcommands, as the command list shows them.
@@ -273,14 +259,6 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
     ),
     (
         "On a server",
-        &[
-            "serve",
-            "init",
-            "token",
-            "doctor",
-            "explain",
-            "policy-test",
-            "policy-diff",
-        ],
+        &["serve", "init", "token", "check", "explain"],
     ),
 ];

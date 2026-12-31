@@ -4,12 +4,11 @@
 
 use std::io::IsTerminal;
 
-/// How `doctor` and `policy-test` start a line; [`Paint::style`] colors the
-/// word.
+/// How `check` starts a line; [`Paint::style`] colors the word.
 const OK: &str = "ok ";
 const FAIL: &str = "FAIL ";
-/// How `explain` and `policy-diff` start the lines [`Paint::style`] colors:
-/// they write these, so a reworded verdict keeps its color.
+/// How the other lines that [`Paint::style`] colors start, in `explain` and
+/// `check --against`: they write these, so a reworded one keeps its color.
 pub(super) const FORWARD: &str = "decision: forward";
 pub(super) const REFUSE: &str = "decision: refuse";
 pub(super) const WIDENS: &str = "widens:";
@@ -79,9 +78,8 @@ impl Paint {
     }
 
     /// `text` as a terminal shows it. Headings are bold, and a command to copy
-    /// is cyan. A verdict is green or red: `ok` and `FAIL` (doctor,
-    /// policy-test), `widens` and `narrows` and the result (policy-diff), the
-    /// decision (explain).
+    /// is cyan. A verdict is green or red: `ok` and `FAIL`, `widens` and
+    /// `narrows` and the result (check), and the decision (explain).
     pub fn style(self, text: &str) -> String {
         if !self.0 {
             return text.to_owned();
@@ -134,9 +132,9 @@ mod tests {
         );
         assert_eq!(Paint::OFF.red("wye:"), "wye:");
         assert_eq!(
-            Paint(true).style("Usage: wye\nOptions:\n  -c  x: y:\nNext:\n     wye doctor\n"),
+            Paint(true).style("Usage: wye\nOptions:\n  -c  x: y:\nNext:\n     wye check\n"),
             "\x1b[1mUsage:\x1b[0m wye\n\x1b[1mOptions:\x1b[0m\n  -c  x: y:\n\
-             \x1b[1mNext:\x1b[0m\n\x1b[36m     wye doctor\x1b[0m\n"
+             \x1b[1mNext:\x1b[0m\n\x1b[36m     wye check\x1b[0m\n"
         );
     }
 }

@@ -15,13 +15,13 @@ fn options_parse_the_gnu_way() {
             "--target-model",
             "m1",
             "--target-model=m2",
-            "--session",
-            "s",
+            "--endpoint",
+            "/v1/responses",
         ])
         .unwrap();
     assert_eq!(parsed.value("config"), Some("a.toml"));
     assert_eq!(parsed.values("target-model"), ["m1", "m2"]);
-    assert_eq!(parsed.value("session"), Some("s"));
+    assert_eq!(parsed.value("endpoint"), Some("/v1/responses"));
     assert_eq!(parsed.positional, ["req.json"]);
     let short = explain.parse(&["-c", "a.toml", "-"]).unwrap();
     assert_eq!(short.value("config"), Some("a.toml"));
@@ -215,13 +215,6 @@ fn a_missing_argument_is_one_line_that_says_what_to_run() {
         Err(ArgsError::Missing(
             "missing <program>: what to start, as in `wye run claude`".into()
         ))
-    );
-    let Err(ArgsError::Missing(diff)) = command("policy-diff").parse(&["old.toml"]) else {
-        panic!("policy-diff takes two configs");
-    };
-    assert!(
-        diff.starts_with("missing <old> <new>: ") && diff.contains("`wye policy-diff "),
-        "{diff}"
     );
     // Every command that requires an argument says what it is.
     for command in COMMANDS.iter().filter(|c| c.arity.0 > 0) {

@@ -6,24 +6,19 @@ use std::path::Path;
 use paint::Paint;
 
 pub mod args;
+pub mod check;
 mod client;
-pub mod doctor;
 pub mod explain;
 pub mod files;
 pub mod init;
 pub mod paint;
-pub mod policy_diff;
-pub mod policy_test;
 pub mod report;
 pub mod run;
 pub mod service;
 mod text;
 pub mod token;
 
-pub use doctor::doctor;
 pub use explain::{CallerToken, Explanation, explain, request_headers};
-pub use policy_diff::{PolicyDiff, policy_diff};
-pub use policy_test::policy_test;
 
 /// The repository's files at this build's release tag, for every link the
 /// CLI prints or writes: a link to `main` would describe another version's
@@ -57,19 +52,6 @@ pub enum Exit {
     Failed = 1,
     /// Done, with something a script should act on.
     ActOn = 3,
-}
-
-/// Prints a check's report; [`Exit::Failed`] when it found problems.
-fn checked(report: &str, ok: bool) -> Exit {
-    emit(&Paint::stdout().style(report));
-    if ok { Exit::Done } else { Exit::Failed }
-}
-
-/// Prints a report; [`Exit::ActOn`] when it found something a script
-/// should act on (a refusal, widened access).
-fn act_on(report: &str, found: bool) -> Exit {
-    emit(&Paint::stdout().style(report));
-    if found { Exit::ActOn } else { Exit::Done }
 }
 
 /// Writes messages about running a command to standard error, styled as

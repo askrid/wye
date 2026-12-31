@@ -12,15 +12,15 @@ fn a_config_in_the_working_directory_applies_only_when_named() {
     let line = Running::spawn(setup.wye(&["serve"])).stderr_line();
     assert!(line.starts_with("wye: listening on"), "{line}");
     assert!(line.contains(", config ~/.wye/wye.toml, "), "{line}");
-    // Its policy tests are looked for next to it.
-    let tested = err(&setup.run(&["policy-test"]));
-    assert!(tested.contains("/.wye/policy-tests: "), "{tested}");
-    let doctor = out(&setup.run(&["doctor"]));
-    assert!(doctor.starts_with("config: ~/.wye/wye.toml\n"), "{doctor}");
-    assert!(!doctor.contains("WYE_TEST_UNSET"), "{doctor}");
+    let check = out(&setup.run(&["check"]));
     assert!(
-        doctor.contains("forwards the caller's own credential"),
-        "{doctor}"
+        check.starts_with("ok    config: ~/.wye/wye.toml\n"),
+        "{check}"
+    );
+    assert!(!check.contains("WYE_TEST_UNSET"), "{check}");
+    assert!(
+        check.contains("forwards the caller's own credential"),
+        "{check}"
     );
     let request = setup.repo.join("request.json");
     std::fs::write(&request, r#"{"model":"m","max_tokens":1}"#).unwrap();
@@ -38,14 +38,14 @@ fn a_config_in_the_working_directory_applies_only_when_named() {
         "wye: wye.toml: upstreams \"anthropic\": environment variable WYE_TEST_UNSET \
          is not set or not valid UTF-8"
     );
-    let doctor = setup.run(&["doctor", "-c", "wye.toml"]);
-    assert_eq!(doctor.status.code(), Some(1));
+    let check = setup.run(&["check", "-c", "wye.toml"]);
+    assert_eq!(check.status.code(), Some(1));
     assert!(
-        out(&doctor).starts_with("config: wye.toml\n"),
+        out(&check).starts_with("ok    config: wye.toml\n"),
         "{}",
-        out(&doctor)
+        out(&check)
     );
-    assert!(out(&doctor).contains("WYE_TEST_UNSET"), "{}", out(&doctor));
+    assert!(out(&check).contains("WYE_TEST_UNSET"), "{}", out(&check));
 }
 
 /// Nobody needs a config to start. Every command says that there is none, and

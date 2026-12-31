@@ -1,5 +1,6 @@
-//! `wye policy-test`: checks committed sample requests against expected
-//! decisions, so a config change that reroutes or refuses traffic fails CI.
+//! The policy tests of `wye check`: sample requests, committed next to the
+//! config with the decision each should get, so a change that reroutes or
+//! refuses traffic fails CI.
 //!
 //! Each `<name>.json` in the directory is a request body, and
 //! `<name>.expect.toml` states the decision:
@@ -21,21 +22,19 @@
 //! Tokens would expire in CI, so a case states the token's claims and
 //! only the signature check is skipped; every later check is the server's.
 
-use std::{
-    collections::BTreeSet,
-    fmt::Write as _,
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeSet, path::Path};
 
 use gateway_core::{config::Config, policy::ModelPattern, token::Identity};
+use http::{HeaderMap, HeaderValue};
 use serde::Deserialize;
 
-use super::{
-    Env, Error, Exit,
-    args::Parsed,
-    explain::{CallerToken, explain, request_headers},
-    files::{self, Found},
-    paint::verdict,
+use super::Check;
+use crate::{
+    cli::{
+        explain::{CallerToken, explain},
+        files,
+    },
+    usage_log::CLAUDE_CODE_SESSION_ID,
 };
 
 /// A case's `<name>.expect.toml`, as the module docs describe it.
@@ -69,49 +68,19 @@ struct Claims {
     max_output_tokens: Option<u64>,
 }
 
-/// `wye policy-test`: every case in the directory, checked against the
-/// config and printed under it; `Failed` when one fails.
-pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
-    let found = Found::new(parsed, env)?;
-    // Key sets are files the gateway reads at startup, so CI checks them
-    // too; secrets in the environment are `doctor`'s.
-    found.named(crate::startup::verifier(&found.config, found.dir()))?;
-    let dir = match parsed.positional.first() {
-        Some(dir) => PathBuf::from(dir),
-        None => found.dir().join(files::POLICY_TESTS_DIR),
-    };
-    let (report, passed) = policy_test(&found.config, &dir, crate::utc::now())?;
-    Ok(super::checked(&found.about(env, &report), passed))
-}
-
-/// Runs every case in `dir` at Unix time `now`; returns the report and
-/// whether all cases passed.
-pub fn policy_test(config: &Config, dir: &Path, now: u64) -> Result<(String, bool), String> {
+/// Every case in `dir` at Unix time `now`; none if there is no such
+/// directory.
+pub fn run(config: &Config, dir: &Path, now: u64) -> Result<Vec<Check>, String> {
     let cases = match case_names(dir) {
         Ok(cases) => cases,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeSet::new(),
-        Err(e) => return Err(format!("{}: {e}", dir.display())),
+        Err(e) => return Err(format!("cannot read {}: {e}", dir.display())),
     };
-    if cases.is_empty() {
-        return Err(format!(
-            "no policy tests in {}: write <name>.json and <name>.expect.toml there, as on \
-             https://askrid.github.io/wye/docs/commands/#wye-policy-test",
-            dir.display()
-        ));
-    }
-    let mut report = String::new();
-    let mut failed = 0;
-    for name in &cases {
-        match run_case(config, dir, name, now) {
-            Ok(()) => report.push_str(&verdict(true, name)),
-            Err(why) => {
-                failed += 1;
-                report.push_str(&verdict(false, &format!("{name}: {why}")));
-            }
-        }
-    }
-    let _ = writeln!(report, "{} passed, {failed} failed", cases.len() - failed);
-    Ok((report, failed == 0))
+    let check = |name: &String| match run_case(config, dir, name, now) {
+        Ok(()) => Ok(format!("policy test {name}")),
+        Err(why) => Err(format!("policy test {name}: {why}")),
+    };
+    Ok(cases.iter().map(check).collect())
 }
 
 /// The names of the cases in `dir`, in order. Either of a case's two files
@@ -128,8 +97,8 @@ fn case_names(dir: &Path) -> std::io::Result<BTreeSet<String>> {
     Ok(names)
 }
 
-/// Checks the case `name` of `dir` against `config`; the error is what
-/// follows `FAIL <name>:` in the report.
+/// Checks the case `name` of `dir` against `config`; the error says what
+/// came instead.
 fn run_case(config: &Config, dir: &Path, name: &str, now: u64) -> Result<(), String> {
     let cannot_read = |path: &Path, e| format!("cannot read {}: {e}", path.display());
     let expect_path = dir.join(format!("{name}.expect.toml"));
@@ -158,7 +127,12 @@ fn run_case(config: &Config, dir: &Path, name: &str, now: u64) -> Result<(), Str
         }),
     };
     let path = expect.endpoint.as_deref().unwrap_or("/v1/messages");
-    let headers = request_headers(expect.session.as_deref(), &[])?;
+    let mut headers = HeaderMap::new();
+    if let Some(session) = &expect.session {
+        let id = HeaderValue::from_str(session)
+            .map_err(|_| format!("session {session:?} is not a header value"))?;
+        headers.insert(CLAUDE_CODE_SESSION_ID, id);
+    }
     let result = explain(config, path, credential, &headers, &body, now, &[]);
     let got = match &result.refused {
         Some(_) => Decision::Refuse,
@@ -215,6 +189,11 @@ mod tests {
 
     use super::*;
 
+    /// The report on every case in `dir`, and whether all of them pass.
+    fn policy_tests(config: &Config, dir: &Path) -> (String, bool) {
+        super::super::report(&run(config, dir, 0).unwrap())
+    }
+
     #[test]
     fn reports_passing_and_failing_cases() {
         let dir = wye_testkit::TempDir::new("policy");
@@ -256,20 +235,24 @@ mod tests {
             r#"{"model":"gpt-5"}"#,
             "decision = \"forward\"\n[token]\nsubject = \"ci\"",
         );
-        let (report, passed) = policy_test(&config, &dir, 0).unwrap();
+        let (report, passed) = policy_tests(&config, &dir);
         assert!(!passed, "{report}");
-        assert!(report.contains("ok    a-haiku"), "{report}");
-        assert!(report.contains("ok    b-sonnet"), "{report}");
-        assert!(report.contains("ok    c-anonymous"), "{report}");
+        assert!(report.contains("ok    policy test a-haiku"), "{report}");
+        assert!(report.contains("ok    policy test b-sonnet"), "{report}");
+        assert!(report.contains("ok    policy test c-anonymous"), "{report}");
         assert!(
-            report.contains("FAIL  d-wrong: expected decision forward, got decision: refuse 403"),
+            report.contains(
+                "FAIL  policy test d-wrong: expected decision forward, got decision: refuse 403"
+            ),
             "{report}"
         );
         assert!(
-            report.contains("FAIL  e-model: expected model claude-opus-5-5, got claude-haiku-4-5"),
+            report.contains(
+                "FAIL  policy test e-model: expected model claude-opus-5-5, got claude-haiku-4-5"
+            ),
             "{report}"
         );
-        assert!(report.ends_with("3 passed, 2 failed\n"), "{report}");
+        assert!(report.ends_with("2 of 5 checks failed\n"), "{report}");
     }
 
     #[test]
@@ -296,12 +279,12 @@ mod tests {
             )
             .unwrap();
         }
-        let (report, passed) = policy_test(&config, &dir, 0).unwrap();
+        let (report, passed) = policy_tests(&config, &dir);
         assert!(!passed, "{report}");
-        assert!(report.contains("ok    a-right"), "{report}");
+        assert!(report.contains("ok    policy test a-right"), "{report}");
         assert!(
             report.contains(&format!(
-                "FAIL  b-wrong: expected upstream {wrong}, got {right}"
+                "FAIL  policy test b-wrong: expected upstream {wrong}, got {right}"
             )),
             "{report}"
         );
@@ -336,12 +319,12 @@ mod tests {
             )
             .unwrap();
         }
-        let (report, _) = policy_test(&config, &dir, 0).unwrap();
+        let (report, _) = policy_tests(&config, &dir);
         for line in [
-            "FAIL  a-status: expected status 403, got decision: refuse 401 ",
-            "FAIL  b-error: expected error permission_error, got decision: refuse 401 ",
-            "FAIL  c-goes-on: expected status 403, got decision: forward\n",
-            "FAIL  d-goes-on: expected error x, got decision: forward\n",
+            "FAIL  policy test a-status: expected status 403, got decision: refuse 401 ",
+            "FAIL  policy test b-error: expected error permission_error, got decision: refuse 401 ",
+            "FAIL  policy test c-goes-on: expected status 403, got decision: forward\n",
+            "FAIL  policy test d-goes-on: expected error x, got decision: forward\n",
         ] {
             assert!(report.contains(line), "{line}\n---\n{report}");
         }
@@ -365,9 +348,9 @@ mod tests {
         std::fs::write(dir.join("b-alone.json"), "{}").unwrap();
         std::fs::write(dir.join("c-lost.expect.toml"), forward).unwrap();
         std::fs::write(dir.join("README.md"), "").unwrap();
-        let (report, passed) = policy_test(&config, &dir, 0).unwrap();
+        let (report, passed) = policy_tests(&config, &dir);
         assert!(!passed, "{report}");
-        assert!(report.ends_with("0 passed, 3 failed\n"), "{report}");
+        assert!(report.ends_with("3 of 3 checks failed\n"), "{report}");
         for (name, file) in [
             ("a-dir", "a-dir.json"),
             ("b-alone", "b-alone.expect.toml"),
@@ -375,7 +358,7 @@ mod tests {
         ] {
             let shown = dir.join(file).display().to_string();
             assert!(
-                report.contains(&format!("FAIL  {name}: cannot read {shown}: ")),
+                report.contains(&format!("FAIL  policy test {name}: cannot read {shown}: ")),
                 "{report}"
             );
         }

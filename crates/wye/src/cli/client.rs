@@ -1,5 +1,5 @@
 //! The gateway that a command talks to: where it is, and whether it answers.
-//! `wye doctor` asks the providers with the same client.
+//! `wye check` asks the providers with the same client.
 
 use std::{
     error::Error,

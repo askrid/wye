@@ -87,15 +87,13 @@ fn run(args: Vec<OsString>) -> Result<Exit, Box<dyn Error>> {
         Id::Start => service::start(&env)?,
         Id::Stop => service::stop(&env)?,
         Id::Status => service::status(&env)?,
-        Id::Doctor => cli::doctor::run(&parsed, &env)?,
+        Id::Check => cli::check::run(&parsed, &env)?,
         Id::Run => cli::run::run(&parsed, &env)?,
         Id::Report => cli::report::run(&parsed, &env)?,
         Id::Init => cli::init::run(&parsed, &env)?,
         Id::TokenKeygen => token::run_keygen(&parsed, &env)?,
         Id::TokenIssue => token::run_issue(&parsed, &env)?,
         Id::Explain => cli::explain::run(&parsed, &env)?,
-        Id::PolicyTest => cli::policy_test::run(&parsed, &env)?,
-        Id::PolicyDiff => cli::policy_diff::run(&parsed)?,
     };
     Ok(exit)
 }

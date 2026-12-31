@@ -1,8 +1,8 @@
-//! `wye policy-diff`: what a config change does to access, for review and
-//! CI. It compares two configs offline and lists every setting that differs.
-//! One that lets anyone do more, or sends requests or records to an address
-//! that got none before, widens access and makes the command exit non-zero,
-//! so it can require a second review.
+//! What a config change does to access, for review and CI: `wye check
+//! --against` compares two configs and lists every setting that differs. A
+//! change that lets anyone do more, or sends requests or records to an
+//! address that got none before, widens access and makes the command exit
+//! with 3, so a second review can be required.
 //!
 //! Model patterns compare by coverage: `claude-*` covers `claude-opus-*`
 //! and `claude-opus-5-5`, so narrowing a list never reads as widening.
@@ -19,14 +19,15 @@ use gateway_core::{
     route::{Route, RouteId},
 };
 
-use super::{
-    Error, Exit,
-    args::Parsed,
-    files,
-    paint::{NARROWS, NOT_WIDENED, WIDENED, WIDENS},
-    text::model_list,
+use crate::{
+    StartupError,
+    cli::{
+        files::{self, Found},
+        paint::{NARROWS, NOT_WIDENED, WIDENED, WIDENS},
+        text::model_list,
+    },
+    startup::key_set,
 };
-use crate::{StartupError, startup::key_set};
 
 use Effect::{Changes, Narrows, Widens};
 
@@ -42,11 +43,11 @@ enum Effect {
 
 /// The comparison, line by line.
 #[derive(Debug, Default)]
-pub struct PolicyDiff {
+pub struct Comparison {
     lines: Vec<(Effect, String)>,
 }
 
-impl PolicyDiff {
+impl Comparison {
     /// Adds a change that widens access.
     fn widen(&mut self, line: impl Into<String>) {
         self.lines.push((Widens, line.into()));
@@ -113,7 +114,7 @@ impl PolicyDiff {
     /// Adds what the identity providers' key sets change, each read from
     /// its config's `jwks_file` relative to that config's directory: a key
     /// newly trusted widens.
-    pub fn key_sets(
+    fn key_sets(
         &mut self,
         old: &Config,
         old_dir: &Path,
@@ -145,30 +146,22 @@ impl PolicyDiff {
     }
 }
 
-/// `wye policy-diff`: the comparison of two configs, key sets included,
-/// printed; `ActOn` when a change widens access.
-pub fn run(parsed: &Parsed<'_>) -> Result<Exit, Error> {
-    let [old, new] = parsed.positional.as_slice() else {
-        return Err(Error::Usage("policy-diff takes two configs".into()));
-    };
-    let (old, new) = (Path::new(old), Path::new(new));
-    let (before, after) = (files::load(old)?, files::load(new)?);
-    let mut diff = policy_diff(&before, &after);
-    diff.key_sets(
-        &before,
-        files::config_dir(old),
-        &after,
-        files::config_dir(new),
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(super::act_on(&diff.report(), diff.widens()))
+/// What has changed since the config at `old`, the identity providers' key
+/// sets included.
+pub fn since(old: &Path, new: &Found) -> Result<Comparison, String> {
+    let before = files::load(old)?;
+    let mut changes = compare(&before, &new.config);
+    changes
+        .key_sets(&before, files::config_dir(old), &new.config, new.dir())
+        .map_err(|e| e.to_string())?;
+    Ok(changes)
 }
 
 /// Settings by their names in config, and their values as text.
 type Settings<const N: usize> = [(&'static str, String); N];
 
-/// Compares `old` with `new`; [`PolicyDiff::key_sets`] adds the key sets.
-pub fn policy_diff(old: &Config, new: &Config) -> PolicyDiff {
+/// Compares `old` with `new`; [`Comparison::key_sets`] adds the key sets.
+fn compare(old: &Config, new: &Config) -> Comparison {
     // No `..` in this pattern and those of `limits` and `settings`: a new
     // setting doesn't compile until it is compared too.
     let Config {
@@ -181,7 +174,7 @@ pub fn policy_diff(old: &Config, new: &Config) -> PolicyDiff {
         pricing,
         upgrade_check,
     } = new;
-    let mut diff = PolicyDiff::default();
+    let mut diff = Comparison::default();
     let (from, to) = (old.server.listen, server.listen);
     if from.ip().is_loopback() && !to.ip().is_loopback() {
         diff.widen(format!(
@@ -246,7 +239,7 @@ fn limits(server: &Server) -> Settings<4> {
 
 /// Who may send requests: the models, ceilings, token lifetimes, Wye's own
 /// tokens, and the identity providers of two `[auth]` tables.
-fn auth(diff: &mut PolicyDiff, old: &Auth, new: &Auth) {
+fn auth(diff: &mut Comparison, old: &Auth, new: &Auth) {
     models(
         diff,
         "[auth] models",
@@ -326,10 +319,10 @@ fn same<'a>(list: &'a [IdentityProvider], idp: &IdentityProvider) -> Option<&'a 
 }
 
 /// The same identity provider in both configs.
-fn issuer_change(diff: &mut PolicyDiff, old: &IdentityProvider, new: &IdentityProvider) {
+fn issuer_change(diff: &mut Comparison, old: &IdentityProvider, new: &IdentityProvider) {
     let name = &new.issuer;
     // Which tokens verify, and whose subject they carry: review each change.
-    // The key set's keys compare in `PolicyDiff::key_sets`.
+    // The key set's keys compare in `Comparison::key_sets`.
     if old.audience != new.audience
         || old.algorithm != new.algorithm
         || old.subject_claim != new.subject_claim
@@ -381,7 +374,7 @@ fn issuer_change(diff: &mut PolicyDiff, old: &IdentityProvider, new: &IdentityPr
 
 /// A model allowlist: `None` allows every model.
 fn models(
-    diff: &mut PolicyDiff,
+    diff: &mut Comparison,
     what: &str,
     old: Option<&[ModelPattern]>,
     new: Option<&[ModelPattern]>,
@@ -407,7 +400,7 @@ fn models(
 
 /// Which models each API's requests reach, and whose key pays for them:
 /// the gateway's, where callers brought their own, widens.
-fn served(diff: &mut PolicyDiff, old: &Routes, new: &Routes) {
+fn served(diff: &mut Comparison, old: &Routes, new: &Routes) {
     for id in RouteId::ALL {
         let routes = [old.route(id), new.route(id)];
         // The models that the configs tell apart. A pattern, read as a name,
@@ -464,7 +457,7 @@ fn key<'r>(route: &'r Route, model: &str) -> Option<&'r ProviderKey> {
 /// Where requests go: each upstream by its id, which is unique across the
 /// routes. An address that got none before widens, as whoever runs it sees
 /// the prompts and the key.
-fn upstreams(diff: &mut PolicyDiff, old: &Routes, new: &Routes) {
+fn upstreams(diff: &mut Comparison, old: &Routes, new: &Routes) {
     for u in new.upstreams() {
         let at = format!("upstreams {:?}", u.id);
         if !old.upstreams().any(|was| was.authority == u.authority) {

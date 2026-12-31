@@ -16,6 +16,6 @@ provider_key = { env = "ANTHROPIC_API_KEY" }
 - Paths start from the folder the config is in.
 - Keys and other secrets don't go into the config. You name an environment variable, as `{ env = "NAME" }`, or a file that only you can read, as `{ file = "path" }`.
 
-Wye doesn't reload the file. It reads all of it when it starts, and refuses to start on a name it doesn't know. [`wye doctor`](commands.md) checks a config, finds its keys, and tries the address of each provider.
+Wye doesn't reload the file. It reads all of it when it starts, and refuses to start on a name it doesn't know. [`wye check`](commands.md#wye-check), or `wye doctor` in Wye 0.2, finds mistakes in a config before that.
 
 {{reference examples/wye.toml}}

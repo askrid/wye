@@ -17,7 +17,7 @@ fn none() -> HeaderMap {
 
 /// A local client's headers, with the session id `id`.
 fn session(id: &str) -> HeaderMap {
-    request_headers(Some(id), &[]).unwrap()
+    request_headers(&[&format!("X-Claude-Code-Session-Id: {id}")]).unwrap()
 }
 
 fn config(key: &ring::signature::Ed25519KeyPair, extra_auth: &str) -> Config {
@@ -599,7 +599,7 @@ fn chat_completions_routes_by_the_session_an_agent_names() {
     )
     .unwrap();
     let report = |lines: &[&str]| {
-        let headers = request_headers(None, lines).unwrap();
+        let headers = request_headers(lines).unwrap();
         let body = br#"{"model":"gpt-5"}"#;
         let path = "/v1/chat/completions";
         explain(&config, path, CallerToken::None, &headers, body, NOW, &[]).report()
@@ -647,7 +647,7 @@ fn a_web_pages_request_is_refused_without_auth() {
     )
     .unwrap();
     let with = |lines: &[&str]| {
-        let headers = request_headers(None, lines).unwrap();
+        let headers = request_headers(lines).unwrap();
         explain(
             &config,
             "/v1/messages",
@@ -677,12 +677,12 @@ fn a_web_pages_request_is_refused_without_auth() {
 }
 
 #[test]
-fn request_headers_take_curls_form_and_place_the_session() {
-    let lines = ["Origin: http://evil.example", "x-a:b", "x-session-id: s-2"];
-    let headers = request_headers(Some("s-1"), &lines).unwrap();
+fn request_headers_take_curls_form() {
+    let lines = ["Origin: http://evil.example", "x-a:b", "x-session-id: s-1"];
+    let headers = request_headers(&lines).unwrap();
     assert_eq!(headers["origin"], "http://evil.example");
     assert_eq!(headers["x-a"], "b");
     assert_eq!(session_id(&headers).unwrap(), "s-1");
-    assert!(request_headers(None, &["no colon"]).is_err());
-    assert!(request_headers(None, &["bad name: x"]).is_err());
+    assert!(request_headers(&["no colon"]).is_err());
+    assert!(request_headers(&["bad name: x"]).is_err());
 }

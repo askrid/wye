@@ -45,7 +45,7 @@ fn narrowing_a_model_list_is_not_widening_and_a_new_model_is() {
         )),
         "",
     );
-    let diff = policy_diff(&old, &narrower);
+    let diff = compare(&old, &narrower);
     assert!(!diff.widens(), "{}", diff.report());
     assert!(
         diff.report()
@@ -54,7 +54,7 @@ fn narrowing_a_model_list_is_not_widening_and_a_new_model_is() {
         diff.report()
     );
 
-    let diff = policy_diff(&narrower, &old);
+    let diff = compare(&narrower, &old);
     assert!(diff.widens());
     assert!(
         diff.report()
@@ -64,13 +64,13 @@ fn narrowing_a_model_list_is_not_widening_and_a_new_model_is() {
     );
 
     let unlimited = config("127.0.0.1:8080", Some(&own("", "")), "");
-    let report = policy_diff(&old, &unlimited).report();
+    let report = compare(&old, &unlimited).report();
     assert!(
         report.contains("widens: [auth] models: every model allowed"),
         "{report}"
     );
 
-    let diff = policy_diff(&old, &old);
+    let diff = compare(&old, &old);
     assert!(!diff.widens());
     assert_eq!(diff.report(), "result: no access widened\n");
 }
@@ -94,7 +94,7 @@ fn ceilings_signers_and_exposure_widen() {
         )),
         "",
     );
-    let report = policy_diff(&old, &new).report();
+    let report = compare(&old, &new).report();
     let added = token::thumbprint(&[8; 32]);
     for line in [
         "widens: server.listen: 127.0.0.1:8080 -> 0.0.0.0:8080, reachable beyond this machine",
@@ -105,7 +105,7 @@ fn ceilings_signers_and_exposure_widen() {
     ] {
         assert!(report.contains(line), "{line}\n{report}");
     }
-    let report = policy_diff(&new, &old).report();
+    let report = compare(&new, &old).report();
     assert!(
         report.contains(&format!(
             "narrows: [auth] signing_keys {added}: no longer trusted"
@@ -122,12 +122,12 @@ fn ceilings_signers_and_exposure_widen() {
         )),
         "",
     );
-    let diff = policy_diff(&new, &reordered);
+    let diff = compare(&new, &reordered);
     assert_eq!(diff.report(), "result: no access widened\n");
     assert!(report.contains("result: no access widened"), "{report}");
 
     let open = config("127.0.0.1:8080", None, "");
-    let report = policy_diff(&old, &open).report();
+    let report = compare(&old, &open).report();
     assert!(
         report.contains("widens: [auth] removed: no gateway token is required"),
         "{report}"
@@ -161,7 +161,7 @@ fn identity_provider_grants_compare_per_claim_value() {
         ))),
         "",
     );
-    let report = policy_diff(&old, &new).report();
+    let report = compare(&old, &new).report();
     for line in [
         "widens: [[auth.identity_providers]] https://idp.example grant groups=eng: claude-opus-* newly allowed",
         "widens: [[auth.identity_providers]] https://idp.example grant groups=ops: claude-haiku-* newly allowed",
@@ -169,7 +169,7 @@ fn identity_provider_grants_compare_per_claim_value() {
         assert!(report.contains(line), "{line}\n{report}");
     }
     let ungranted = config("127.0.0.1:8080", Some(&issuer("")), "");
-    let report = policy_diff(&old, &ungranted).report();
+    let report = compare(&old, &ungranted).report();
     assert!(
         report.contains(
             "widens: [[auth.identity_providers]] https://idp.example: grants removed, every \
@@ -182,7 +182,7 @@ fn identity_provider_grants_compare_per_claim_value() {
         Some(&issuer("").replace("idp.example", "other.example")),
         "",
     );
-    let report = policy_diff(&old, &other).report();
+    let report = compare(&old, &other).report();
     assert!(
         report.contains("widens: [[auth.identity_providers]] https://other.example: tokens from this identity provider accepted"),
         "{report}"
@@ -201,7 +201,7 @@ fn upstream_entries(entries: &[&str]) -> Config {
 /// The lines about a change from `old`'s entries to `new`'s, without the
 /// result.
 fn between(old: &[&str], new: &[&str]) -> Vec<String> {
-    let diff = policy_diff(&upstream_entries(old), &upstream_entries(new));
+    let diff = compare(&upstream_entries(old), &upstream_entries(new));
     let report = diff.report();
     let mut lines: Vec<String> = report.lines().map(str::to_owned).collect();
     let result = lines.pop().unwrap();
@@ -343,7 +343,7 @@ fn every_setting_that_differs_is_listed() {
             "changes: [upgrade_check]",
         ),
     ] {
-        let diff = policy_diff(&plain, &with(section));
+        let diff = compare(&plain, &with(section));
         assert_eq!(
             diff.report(),
             format!("{line}\nresult: no access widened\n")
@@ -359,16 +359,16 @@ fn every_setting_that_differs_is_listed() {
     let old = collector("otel.example", "");
     let new_address = "widens: [telemetry]: records go to a new address, otel.example\n\
                        changes: [telemetry]\nresult: access widened (1)\n";
-    assert_eq!(policy_diff(&plain, &old).report(), new_address);
+    assert_eq!(compare(&plain, &old).report(), new_address);
     assert_eq!(
-        policy_diff(&collector("other.example", ""), &old).report(),
+        compare(&collector("other.example", ""), &old).report(),
         new_address
     );
     assert_eq!(
-        policy_diff(&old, &collector("otel.example", "service_name = \"x\"")).report(),
+        compare(&old, &collector("otel.example", "service_name = \"x\"")).report(),
         "changes: [telemetry]\nresult: no access widened\n"
     );
-    assert!(!policy_diff(&old, &plain).widens());
+    assert!(!compare(&old, &plain).widens());
 }
 
 /// Which upstream serves a model only changes; a model that none served
@@ -426,13 +426,13 @@ fn exposure_and_new_routes_widen() {
     let inside = config("10.0.0.5:8080", Some(&auth), "");
     let everywhere = config("0.0.0.0:8080", Some(&auth), "");
     assert!(
-        policy_diff(&inside, &everywhere)
+        compare(&inside, &everywhere)
             .report()
             .contains("widens: server.listen: 10.0.0.5:8080 -> 0.0.0.0:8080, on every interface")
     );
     let local = config("127.0.0.1:8080", Some(&auth), "");
     assert!(
-        policy_diff(&everywhere, &local).report().contains(
+        compare(&everywhere, &local).report().contains(
             "narrows: server.listen: 0.0.0.0:8080 -> 127.0.0.1:8080, on this machine only"
         )
     );
@@ -512,7 +512,7 @@ fn a_key_set_compares_by_its_keys() {
     let added = side("added", &[(&a, "a"), (&b, "b")]);
     let replaced = side("replaced", &[(&c, "a")]);
 
-    let mut diff = policy_diff(&config, &config);
+    let mut diff = compare(&config, &config);
     diff.key_sets(&config, &old, &config, &added).unwrap();
     assert!(
         diff.report().contains(
@@ -521,7 +521,7 @@ fn a_key_set_compares_by_its_keys() {
         "{}",
         diff.report()
     );
-    let mut diff = policy_diff(&config, &config);
+    let mut diff = compare(&config, &config);
     diff.key_sets(&config, &old, &config, &replaced).unwrap();
     let report = diff.report();
     assert!(report.contains("key a newly trusted"), "{report}");
@@ -531,7 +531,7 @@ fn a_key_set_compares_by_its_keys() {
         ),
         "{report}"
     );
-    let mut diff = policy_diff(&config, &config);
+    let mut diff = compare(&config, &config);
     diff.key_sets(&config, &old, &config, &old).unwrap();
     assert!(!diff.widens());
 }

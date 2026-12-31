@@ -23,7 +23,7 @@ jq -r 'select(.outcome != "completed")
 | `unknown field` | A name in the config is misspelt. The message has the line, and the names that exist |
 | `… is not a loopback address` | Only a gateway with [tokens](tokens.md) may listen beyond its own machine |
 
-`wye doctor` finds a misspelt name, a missing key, a provider that doesn't answer, and most wrong addresses before you start anything.
+`wye check`, or `wye doctor` in Wye 0.2, finds a misspelt name, a missing key, a provider that doesn't answer, and most wrong addresses before you start anything.
 
 ## Answers from Wye
 

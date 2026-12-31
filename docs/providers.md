@@ -23,7 +23,7 @@ A provider on the gateway's own machine needs no key. For any other, `provider_k
 
 Wye doesn't translate one API into the other, so an agent needs a provider with an API it speaks. It also has to ask for a model by the name the service has for it, or by [one of yours](models.md) that stands for it. If the service only puts something in front of the usual name, `model_prefix` does the same. With `model_prefix = "openai/"`, a request for `gpt-6.3-astra` asks OpenRouter for `openai/gpt-6.3-astra`.
 
-`wye doctor` finds a wrong address if the service answers 404 there. Most do, but DeepSeek, for one, answers 401 to everything.
+`wye check`, or `wye doctor` in Wye 0.2, finds a wrong address if the service answers 404 there. Most do, but DeepSeek, for one, answers 401 to everything.
 
 Wye 0.2 has no `model_prefix`, and wants an address for OpenAI's API without the `/v1`. It can't use one with another version, such as Z.ai's `/v4`, or a provider without a key.
 
@@ -96,10 +96,10 @@ I have tested such moves only against servers of my own, and never with two real
 
 Without `standby`, the providers of a model share its sessions, and `weight = 3` gives one of them three times as many. A session stays with its provider, which keeps its prompt cache in use. Wye goes by the session id that [the agent sends](coding-agents.md#what-the-log-says), or else by the name in the token. Requests with neither all go to the same provider.
 
-This shows which one a session gets:
+This shows which one a session gets. In Wye 0.2, it's `--session <id>` instead of the header:
 
 ```bash
-wye explain --session <id> request.json
+wye explain -H 'x-session-id: <id>' request.json
 ```
 
 When you add or remove a provider, or change its `id`, `models` or `weight`, some sessions move to another one, and each pays for its whole context again. For 400,000 tokens of Opus 5.6 that's $2.00 to $3.20, where reading them from the cache costs $0.08.
@@ -111,6 +111,6 @@ When you add or remove a provider, or change its `id`, `models` or `weight`, som
 - `claude-platform-aws` needs the address with your region, a workspace id, and an API key from the AWS Console. AWS also has short-term keys, but they end after 12 hours at most, and Wye reads a key only when it starts.
 - `bedrock` takes a Bedrock API key and one of two addresses. AWS [recommends](https://docs.aws.amazon.com/bedrock/latest/userguide/endpoints.html) `https://bedrock-runtime.<region>.amazonaws.com/anthropic`. A model's name says there where it may run, so set `model_prefix = "us.anthropic."` for the US, or `"global.anthropic."` for anywhere. `https://bedrock-mantle.<region>.api.aws/anthropic` needs no `model_prefix`, but [doesn't have](https://docs.aws.amazon.com/bedrock/latest/userguide/models-endpoint-availability.html) Opus 5.6, Sonnet 5.6 and Fable 5.2. Wye 0.2 can use only this address. [Neither has](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-5.html) web search, web fetch or code execution.
 
-I haven't yet run Claude Platform on AWS or Bedrock against the real services, and I haven't tried Microsoft Foundry on Azure at all. With Ollama, I've had answers from a small model in Claude Code, Codex, Goose and Aider. At OpenRouter, Groq, Google's Gemini API and ten more I've only run `wye doctor`, which found the address right. Google's Vertex AI is [planned](roadmap.md#next).
+I haven't yet run Claude Platform on AWS or Bedrock against the real services, and I haven't tried Microsoft Foundry on Azure at all. With Ollama, I've had answers from a small model in Claude Code, Codex, Goose and Aider. At OpenRouter, Groq, Google's Gemini API and ten more I've only run `wye check`, which found the address right. Google's Vertex AI is [planned](roadmap.md#next).
 
 A provider that gets your own login can't share a model with another. If `wye init` set you up that way, a second provider for the same models means giving Wye an API key for the first as well. When Wye runs as a service, put the keys in files, as in `provider_key = { file = "anthropic.key" }`, since a service doesn't see the variables in your shell.

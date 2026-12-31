@@ -1,5 +1,5 @@
-//! `wye init`: writes a minimal working config and sample policy tests, so a
-//! first run needs no example files and no reading.
+//! `wye init`: writes a minimal working config, so a first change to the
+//! defaults needs no example files and no reading.
 //!
 //! The config is validated before it is written, an existing file is never
 //! overwritten, and the next commands are printed.
@@ -11,8 +11,7 @@ use gateway_core::config::Config;
 use super::{
     AGENTS_PAGE, Env, Error, Exit, REPO_AT_RELEASE,
     args::Parsed,
-    files::{self, CONFIG_FILE, POLICY_TESTS_DIR, SIGNING_KEY_FILE},
-    text::plural,
+    files::{self, CONFIG_FILE, SIGNING_KEY_FILE},
     token, write_new,
 };
 
@@ -30,19 +29,6 @@ pub struct Provider {
     key_file: &'static str,
     /// An agent that calls it, for the next steps.
     agent: &'static str,
-    /// A request for each of its APIs.
-    requests: &'static [Request],
-}
-
-/// A request one of the policy tests sends.
-#[derive(Debug, PartialEq, Eq)]
-struct Request {
-    /// The policy test's name.
-    name: &'static str,
-    /// The API it is for.
-    api: &'static str,
-    endpoint: &'static str,
-    body: &'static str,
 }
 
 static PROVIDERS: [Provider; 2] = [
@@ -52,13 +38,6 @@ static PROVIDERS: [Provider; 2] = [
         key_variable: "ANTHROPIC_API_KEY",
         key_file: "anthropic.key",
         agent: "claude",
-        requests: &[Request {
-            name: "messages",
-            api: "Anthropic Messages",
-            endpoint: "/v1/messages",
-            body: "{\"model\":\"claude-sonnet-5-6\",\"max_tokens\":1024,\
-                   \"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}\n",
-        }],
     },
     Provider {
         name: "openai",
@@ -66,22 +45,6 @@ static PROVIDERS: [Provider; 2] = [
         key_variable: "OPENAI_API_KEY",
         key_file: "openai.key",
         agent: "codex",
-        requests: &[
-            Request {
-                name: "responses",
-                api: "OpenAI Responses",
-                endpoint: "/v1/responses",
-                body: "{\"model\":\"gpt-5.5\",\"max_output_tokens\":1024,\
-                       \"input\":\"Hello\"}\n",
-            },
-            Request {
-                name: "chat-completions",
-                api: "OpenAI Chat Completions",
-                endpoint: "/v1/chat/completions",
-                body: "{\"model\":\"gpt-5.5\",\"max_completion_tokens\":1024,\
-                       \"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}\n",
-            },
-        ],
     },
 ];
 
@@ -101,18 +64,6 @@ pub struct InitOptions {
     /// Wye's home directory, where commands find a config without `-c`, and
     /// where `--shared` keeps the signing key.
     pub home: Option<PathBuf>,
-}
-
-/// A policy test `init` writes: a request body, and the decision it expects
-/// from the config `init` writes beside it.
-#[derive(Debug)]
-pub struct Sample {
-    /// The case's name: `<name>.json` and `<name>.expect.toml`.
-    pub name: &'static str,
-    /// The request body: `<name>.json`.
-    pub request: &'static str,
-    /// The decision it expects: `<name>.expect.toml`.
-    pub expect: String,
 }
 
 impl InitOptions {
@@ -164,45 +115,6 @@ impl InitOptions {
         Ok(text)
     }
 
-    /// The policy tests written next to the config: each passes against
-    /// [`config`](Self::config), and a config change that alters its
-    /// decision fails `wye policy-test`.
-    pub fn samples(&self) -> Vec<Sample> {
-        let token = if self.shared {
-            "\n# The claims of the caller's gateway token. A token itself would expire.\n\
-             [token]\nsubject = \"alice\"\n"
-        } else {
-            ""
-        };
-        let requests: Vec<_> = self.providers().flat_map(|p| p.requests).collect();
-        let mut samples: Vec<_> = requests
-            .iter()
-            .map(|request| Sample {
-                name: request.name,
-                request: request.body,
-                expect: format!(
-                    "# What the gateway should do with the {} request in\n\
-                     # {}.json. `wye policy-test` checks it.\n\
-                     decision = \"forward\"\nendpoint = \"{}\"\n{token}",
-                    request.api, request.name, request.endpoint
-                ),
-            })
-            .collect();
-        if let Some(request) = requests.first().filter(|_| self.shared) {
-            samples.push(Sample {
-                name: "no-token",
-                request: request.body,
-                expect: format!(
-                    "# Without a gateway token, nothing gets through.\n\
-                     decision = \"refuse\"\nstatus = 401\nerror = \"authentication_error\"\n\
-                     endpoint = \"{}\"\n",
-                    request.endpoint
-                ),
-            });
-        }
-        samples
-    }
-
     /// Where `--shared` keeps the signing key.
     fn key_path(&self) -> Result<PathBuf, String> {
         self.home
@@ -221,12 +133,6 @@ impl InitOptions {
         }
     }
 
-    /// Where the sample policy tests go: next to the config, where
-    /// `wye policy-test` looks.
-    fn tests_dir(&self) -> PathBuf {
-        files::config_dir(&self.config).join(POLICY_TESTS_DIR)
-    }
-
     /// What to run next: each step's words, and its command, if any.
     pub fn next_steps(&self, show: impl Fn(&Path) -> String) -> String {
         let c = self.config_flag();
@@ -242,7 +148,7 @@ impl InitOptions {
             steps.push((format!("Set {keys} where the gateway runs."), None));
             steps.push((
                 "Check the config's secrets, files, and upstreams:".to_owned(),
-                Some(format!("wye doctor{c}")),
+                Some(format!("wye check{c}")),
             ));
             steps.push((
                 "Issue a gateway token for each person or service:".to_owned(),
@@ -374,7 +280,7 @@ fn provider(name: &str) -> Result<&'static Provider, String> {
 
 /// Writes the starter config to `options.config`, never over an existing file
 /// (or through a symlink); with `--shared`, also the signing key, unless one is
-/// there to reuse; then the sample policy tests, keeping any that exist.
+/// there to reuse.
 pub fn init(options: &InitOptions, env: &impl Env) -> Result<String, String> {
     let show = |path: &Path| files::tilde(path, env);
     let path = &options.config;
@@ -406,48 +312,7 @@ pub fn init(options: &InitOptions, env: &impl Env) -> Result<String, String> {
             show(&key)
         ));
     }
-    let dir = options.tests_dir();
-    let (wrote, kept) = write_samples(&dir, &options.samples(), &show)?;
-    if !wrote.is_empty() {
-        done.push_str(&format!(
-            "\nWrote {} in {}, for `wye policy-test{}`",
-            plural(wrote.len() as u64, "policy test", "policy tests"),
-            show(&dir),
-            options.config_flag()
-        ));
-    }
-    if !kept.is_empty() {
-        done.push_str(&format!(
-            "\nKept the policy tests in {} that exist: {}",
-            show(&dir),
-            kept.join(", ")
-        ));
-    }
     Ok(format!("{done}\n{}", options.next_steps(show)))
-}
-
-/// Writes the samples to `dir`, keeping every case of which a file exists;
-/// the names written, and those kept.
-fn write_samples(
-    dir: &Path,
-    samples: &[Sample],
-    show: &impl Fn(&Path) -> String,
-) -> Result<(Vec<&'static str>, Vec<&'static str>), String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", show(dir)))?;
-    let (mut wrote, mut kept) = (Vec::new(), Vec::new());
-    for sample in samples {
-        let request = dir.join(format!("{}.json", sample.name));
-        let expect = dir.join(format!("{}.expect.toml", sample.name));
-        // A request beside another's expectation would test something else.
-        if request.symlink_metadata().is_ok() || expect.symlink_metadata().is_ok() {
-            kept.push(sample.name);
-            continue;
-        }
-        write_new(&request, sample.request, false, "-c", show)?;
-        write_new(&expect, &sample.expect, false, "-c", show)?;
-        wrote.push(sample.name);
-    }
-    Ok((wrote, kept))
 }
 
 #[cfg(test)]
@@ -549,7 +414,7 @@ mod tests {
     }
 
     #[test]
-    fn a_second_shared_config_reuses_the_key_and_keeps_the_policy_tests() {
+    fn a_second_shared_config_reuses_the_key() {
         let dir = wye_testkit::TempDir::new("init");
         let env = |_: &str| None;
         let shared = options(true, &["anthropic"], &dir.join("home/wye.toml"));
@@ -564,74 +429,7 @@ mod tests {
         let again = options(true, &["anthropic"], &dir.join("home/other.toml"));
         let printed = init(&again, &env).unwrap();
         assert!(!printed.contains(", and the signing key"), "{printed}");
-        assert!(printed.contains("\n     wye doctor -c "), "{printed}");
-        assert!(
-            printed.contains("Kept the policy tests in ")
-                && printed.contains(" that exist: messages, no-token\n"),
-            "{printed}"
-        );
-    }
-
-    #[test]
-    fn the_sample_policy_tests_pass_against_the_config() {
-        for (shared, keys) in CHOICES {
-            let dir = wye_testkit::TempDir::new("init-tests");
-            let options = options(shared, keys, &dir.join("wye.toml"));
-            let printed = init(&options, &|_: &str| None).unwrap();
-            let config = std::fs::read_to_string(dir.join("wye.toml")).unwrap();
-            let config = Config::from_toml_str(&config).unwrap();
-            let (report, passed) =
-                super::super::policy_test(&config, &dir.join("policy-tests"), 0).unwrap();
-            assert!(passed, "{shared} {keys:?}: {report}");
-            let mut cases = Vec::new();
-            if keys.is_empty() || keys.contains(&"anthropic") {
-                cases.push("messages");
-            }
-            if keys.is_empty() || keys.contains(&"openai") {
-                cases.extend(["responses", "chat-completions"]);
-            }
-            if shared {
-                cases.push("no-token");
-            }
-            let samples = options.samples();
-            assert_eq!(samples.iter().map(|s| s.name).collect::<Vec<_>>(), cases);
-            assert!(
-                report.ends_with(&format!("{} passed, 0 failed\n", cases.len())),
-                "{report}"
-            );
-            // The config is where the lookup finds it: no -c.
-            assert!(
-                printed.contains(&format!(
-                    "\nWrote {} in {}, for `wye policy-test`\n",
-                    plural(cases.len() as u64, "policy test", "policy tests"),
-                    dir.join("policy-tests").display(),
-                )),
-                "{printed}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_policy_test_that_exists_is_kept() {
-        let dir = wye_testkit::TempDir::new("init-kept");
-        let cases = dir.join("policy-tests");
-        std::fs::create_dir_all(&cases).unwrap();
-        // Half a case: its other half is not written beside it either.
-        std::fs::write(
-            cases.join("messages.expect.toml"),
-            "decision = \"refuse\"\n",
-        )
-        .unwrap();
-        let options = options(false, &[], &dir.join("wye.toml"));
-        let printed = init(&options, &|_: &str| None).unwrap();
-        assert!(printed.contains(" that exist: messages\n"), "{printed}");
-        assert!(printed.contains("\nWrote 2 policy tests in "), "{printed}");
-        assert!(!cases.join("messages.json").exists());
-        assert_eq!(
-            std::fs::read_to_string(cases.join("messages.expect.toml")).unwrap(),
-            "decision = \"refuse\"\n"
-        );
-        assert!(cases.join("responses.json").exists());
+        assert!(printed.contains("\n     wye check -c "), "{printed}");
     }
 
     #[test]
@@ -643,9 +441,9 @@ mod tests {
             }
             .next_steps(|p| p.display().to_string())
         };
-        assert!(steps("/h/wye.toml").contains("\n     wye doctor\n"));
+        assert!(steps("/h/wye.toml").contains("\n     wye check\n"));
         let repo = steps("wye.toml");
-        assert!(repo.contains("\n     wye doctor -c wye.toml\n"), "{repo}");
+        assert!(repo.contains("\n     wye check -c wye.toml\n"), "{repo}");
         assert!(
             repo.contains("\n     wye token issue alice -c wye.toml --out alice.token\n"),
             "{repo}"
@@ -665,12 +463,12 @@ mod tests {
         let config = Path::new("/h/wye.toml");
         let own = steps(&options(false, &[], config));
         assert!(!own.contains(".key"), "{own}");
-        // `wye start` checks the config itself: no `doctor` first.
+        // `wye start` checks the config itself: no `wye check` first.
         assert!(
             own.contains("1. Run the gateway in the background"),
             "{own}"
         );
-        assert!(!own.contains("wye doctor"), "{own}");
+        assert!(!own.contains("wye check"), "{own}");
         assert!(
             own.contains("an exported ANTHROPIC_API_KEY takes over"),
             "{own}"
@@ -687,7 +485,7 @@ mod tests {
             "{both}"
         );
         assert!(
-            !both.contains("wye doctor") && !both.contains(" -c "),
+            !both.contains("wye check") && !both.contains(" -c "),
             "{both}"
         );
         // An agent that has a provider in this config.

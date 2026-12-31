@@ -2,6 +2,11 @@ use bytes::Bytes;
 
 use super::*;
 
+/// The report on what `config` needs, and whether all of it is there.
+async fn services(config: &Config, dir: &Path) -> (String, bool) {
+    report(&super::services(config, dir).await)
+}
+
 #[tokio::test]
 async fn reports_each_problem_and_what_works() {
     let upstream = wye_testkit::spawn_upstream(
@@ -18,10 +23,10 @@ async fn reports_each_problem_and_what_works() {
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
          [[upstreams]]\nprovider = \"anthropic\"\nid = \"up\"\nbase_url = \"http://{upstream}\"\nprovider_key = {{ env = \"PATH\" }}\n\
          [[upstreams]]\nprovider = \"anthropic\"\nid = \"down\"\nbase_url = \"http://127.0.0.1:1\"\n\
-         provider_key = {{ env = \"WYE_DOCTOR_SURELY_UNSET\" }}\n"
+         provider_key = {{ env = \"WYE_CHECK_SURELY_UNSET\" }}\n"
     ))
     .unwrap();
-    let (report, ok) = doctor(&config, Path::new("."), None).await;
+    let (report, ok) = services(&config, Path::new(".")).await;
     assert!(!ok, "{report}");
     assert!(
         report.contains("ok    upstream up: provider key $PATH set (sent as x-api-key)"),
@@ -35,7 +40,7 @@ async fn reports_each_problem_and_what_works() {
     );
     assert!(
         report.contains(
-            "FAIL  upstream down: environment variable WYE_DOCTOR_SURELY_UNSET is not set"
+            "FAIL  upstream down: environment variable WYE_CHECK_SURELY_UNSET is not set"
         ),
         "{report}"
     );
@@ -43,7 +48,7 @@ async fn reports_each_problem_and_what_works() {
         report.contains("FAIL  upstream down: http://127.0.0.1:1/v1/messages unreachable"),
         "{report}"
     );
-    assert!(report.ends_with("2 problems\n"), "{report}");
+    assert!(report.ends_with("2 of 4 checks failed\n"), "{report}");
 }
 
 /// The gateway trusts what any upstream's `ca_file` holds when it exports to
@@ -51,7 +56,7 @@ async fn reports_each_problem_and_what_works() {
 #[tokio::test]
 async fn a_collector_may_have_a_certificate_from_an_upstreams_ca_file() {
     let ca = wye_testkit::TestCa::generate();
-    let dir = wye_testkit::TempDir::new("doctor-ca");
+    let dir = wye_testkit::TempDir::new("check-ca");
     std::fs::write(dir.join("ca.pem"), ca.ca_pem()).unwrap();
     let server = wye_testkit::spawn_upstream(
         |_req: http::Request<hyper::body::Incoming>| async {
@@ -69,9 +74,9 @@ async fn a_collector_may_have_a_certificate_from_an_upstreams_ca_file() {
         ))
         .unwrap()
     };
-    let (report, ok) = doctor(&config("ca_file = \"ca.pem\"\n"), &dir, None).await;
+    let (report, ok) = services(&config("ca_file = \"ca.pem\"\n"), &dir).await;
     assert!(ok, "{report}");
-    let (report, _) = doctor(&config(""), &dir, None).await;
+    let (report, _) = services(&config(""), &dir).await;
     assert!(report.contains("FAIL  telemetry: "), "{report}");
 }
 
@@ -105,7 +110,7 @@ async fn an_address_that_is_not_the_apis_is_a_problem() {
              provider_key = {{ env = \"PATH\" }}\n"
         ))
         .unwrap();
-        async move { doctor(&config, Path::new("."), None).await }
+        async move { services(&config, Path::new(".")).await }
     };
     for (provider, path, asked) in [
         ("bedrock", "/anthropic", "/anthropic/v1/messages"),
@@ -149,26 +154,24 @@ async fn no_key_is_no_problem_on_this_machine() {
         "[[upstreams]]\nprovider = \"openai\"\nbase_url = \"http://127.0.0.1:1/v1\"\n",
     )
     .unwrap();
-    let (report, _) = doctor(&config, Path::new("."), None).await;
+    let (report, _) = services(&config, Path::new(".")).await;
     assert!(
         report.contains("ok    upstream openai: no key, for a provider on this machine"),
         "{report}"
     );
 }
 
-/// A key file other users can read lends them the key; `serve` warns of
-/// it, doctor fails.
+/// A key file that other users can read lends them the key: `wye serve`
+/// warns of it, and this check fails.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_key_file_open_to_others_is_a_problem() {
     use std::os::unix::fs::PermissionsExt;
-    let dir = wye_testkit::TempDir::new("doctor-modes");
+    let dir = wye_testkit::TempDir::new("check-modes");
     let key = dir.join("key");
     std::fs::write(&key, "sk-test\n").unwrap();
     let headers = dir.join("otlp.headers");
     std::fs::write(&headers, "api-key=secret\n").unwrap();
-    let signing = dir.join("signing.key");
-    std::fs::write(&signing, "not checked for its contents\n").unwrap();
     let config = Config::from_toml_str(
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
          [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"http://127.0.0.1:1\"\nprovider_key = { file = \"key\" }\n\
@@ -181,8 +184,7 @@ async fn a_key_file_open_to_others_is_a_problem() {
     for mode in [0o644, 0o640, 0o604, 0o620] {
         chmod(&key, mode);
         chmod(&headers, mode);
-        chmod(&signing, mode);
-        let (report, ok) = doctor(&config, &dir, Some(&signing)).await;
+        let (report, ok) = services(&config, &dir).await;
         assert!(!ok, "{report}");
         let key = key.display();
         let headers = headers.display();
@@ -197,14 +199,6 @@ async fn a_key_file_open_to_others_is_a_problem() {
             report.contains(&format!(
                 "FAIL  telemetry: otlp_headers {headers} is open to group or others \
                  (mode {mode:o}): chmod 600 {headers}"
-            )),
-            "{report}"
-        );
-        let signing = signing.display();
-        assert!(
-            report.contains(&format!(
-                "FAIL  signing key {signing} is open to group or others (mode {mode:o}): \
-                 chmod 600 {signing}"
             )),
             "{report}"
         );
@@ -225,8 +219,7 @@ async fn a_key_file_open_to_others_is_a_problem() {
     for mode in [0o600, 0o400] {
         chmod(&key, mode);
         chmod(&headers, mode);
-        chmod(&signing, mode);
-        let (report, _) = doctor(&config, &dir, Some(&signing)).await;
+        let (report, _) = services(&config, &dir).await;
         assert!(
             report.contains("ok    upstream anthropic: provider key key read (sent as x-api-key)"),
             "{report}"
@@ -235,23 +228,22 @@ async fn a_key_file_open_to_others_is_a_problem() {
             report.contains("ok    telemetry: OTLP headers otlp.headers read"),
             "{report}"
         );
-        assert!(!report.contains("signing key"), "{report}");
         assert!(crate::key_file_warnings(&config, &dir).is_empty());
     }
 }
 
-/// doctor resolves a key as `serve` does: a key file whose contents cannot
-/// be an HTTP header fails here, not first at startup.
+/// A key is read as `wye serve` reads it: a file whose contents cannot be an
+/// HTTP header fails here, and not first at the start.
 #[tokio::test]
 async fn a_key_serve_would_refuse_fails_the_check() {
-    let dir = wye_testkit::TempDir::new("doctor");
+    let dir = wye_testkit::TempDir::new("check");
     std::fs::write(dir.join("key"), "sk-\u{1}broken\n").unwrap();
     let config = Config::from_toml_str(
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
          [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"http://127.0.0.1:1\"\nprovider_key = { file = \"key\" }\n",
     )
     .unwrap();
-    let (report, ok) = doctor(&config, &dir, None).await;
+    let (report, ok) = services(&config, &dir).await;
     assert!(!ok, "{report}");
     assert!(
         report.contains(
@@ -273,7 +265,7 @@ async fn an_endpoint_that_never_answers_is_unreachable() {
          [[upstreams]]\nprovider = \"anthropic\"\nid = \"silent\"\nbase_url = \"http://{addr}\"\nprovider_key = {{ env = \"PATH\" }}\n"
     ))
     .unwrap();
-    let (report, ok) = doctor(&config, Path::new("."), None).await;
+    let (report, ok) = services(&config, Path::new(".")).await;
     assert!(!ok, "{report}");
     assert!(
         report.contains(&format!(

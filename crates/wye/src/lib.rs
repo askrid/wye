@@ -55,7 +55,7 @@ pub(crate) fn error_chain(error: &dyn std::error::Error) -> String {
     text
 }
 
-pub use cli::{CallerToken, doctor, explain, policy_diff, policy_test, request_headers};
+pub use cli::{CallerToken, explain, request_headers};
 pub use gateway::Gateway;
 pub use server::serve;
 pub(crate) use startup::StartupError;
