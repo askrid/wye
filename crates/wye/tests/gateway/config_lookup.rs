@@ -40,7 +40,8 @@ fn a_config_in_the_working_directory_applies_only_when_named() {
         let line = Running::spawn(named).stderr_line();
         assert_eq!(
             line,
-            "wye: wye.toml: environment variable WYE_TEST_UNSET is not set or not valid UTF-8"
+            "wye: wye.toml: upstreams \"anthropic\": environment variable WYE_TEST_UNSET \
+             is not set or not valid UTF-8"
         );
     }
     let doctor = setup.run(&["doctor", "-c", "wye.toml"]);

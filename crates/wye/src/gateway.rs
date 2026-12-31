@@ -121,7 +121,10 @@ impl Gateway {
                 .upstreams()
                 .iter()
                 .zip(resolved.by_ref())
-                .map(|(upstream, r)| Upstream::new(upstream, r.auth, &r.extra_roots, &pool_clock))
+                .map(|(upstream, r)| {
+                    Upstream::new(upstream, r.auth, &r.extra_roots, &pool_clock)
+                        .map_err(|e| e.in_upstream(upstream))
+                })
                 .collect::<Result<_, _>>()?;
             Ok(ApiRoute {
                 route: route.clone(),

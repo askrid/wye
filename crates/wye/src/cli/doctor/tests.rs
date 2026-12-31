@@ -255,7 +255,7 @@ async fn a_key_serve_would_refuse_fails_the_check() {
     assert!(!ok, "{report}");
     assert!(
         report.contains(
-            "FAIL  upstream anthropic: upstream API key contains characters not allowed in an HTTP header"
+            "FAIL  upstream anthropic: provider_key contains characters not allowed in an HTTP header"
         ),
         "{report}"
     );

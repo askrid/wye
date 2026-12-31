@@ -29,7 +29,7 @@ pub enum StartupError {
     HashKeyTooShort(Secret),
     /// A file the configuration names, by the setting that names it.
     File {
-        what: String,
+        what: &'static str,
         path: PathBuf,
         reason: String,
     },
@@ -43,9 +43,9 @@ pub enum StartupError {
     BodyLimitTooLarge,
     /// The resources were not resolved from this configuration.
     UpstreamCount,
-    /// A problem with a secret of a config section, under its name.
-    InSection {
-        section: &'static str,
+    /// One of these, in this section or upstream of the config.
+    In {
+        place: String,
         error: Box<StartupError>,
     },
 }
@@ -84,7 +84,7 @@ impl fmt::Display for StartupError {
             Self::UpstreamCount => {
                 f.write_str("one set of upstream resources is needed per configured upstream")
             }
-            Self::InSection { section, error } => write!(f, "{section}: {error}"),
+            Self::In { place, error } => write!(f, "{place}: {error}"),
         }
     }
 }
@@ -92,17 +92,17 @@ impl fmt::Display for StartupError {
 impl std::error::Error for StartupError {}
 
 impl StartupError {
-    /// A file error of `upstream` with its setting named by its place in
-    /// the config, as validation errors name it.
-    fn in_upstream(self, upstream: &Upstream) -> Self {
-        match self {
-            Self::File { what, path, reason } => Self::File {
-                what: format!("upstreams {:?}: {what}", upstream.id),
-                path,
-                reason,
-            },
-            other => other,
+    /// With the place in the config that it is about.
+    fn within(self, place: impl Into<String>) -> Self {
+        Self::In {
+            place: place.into(),
+            error: Box::new(self),
         }
+    }
+
+    /// With the upstream it is about, as validation errors name it.
+    pub(crate) fn in_upstream(self, upstream: &Upstream) -> Self {
+        self.within(format!("upstreams {:?}", upstream.id))
     }
 }
 
@@ -154,21 +154,13 @@ impl Resources {
             .as_ref()
             .map(|diagnostics| prompt_key(&diagnostics.hash_key, config_dir))
             .transpose()
-            .map_err(|error| StartupError::InSection {
-                section: "cache_diagnostics",
-                error: Box::new(error),
-            })?;
+            .map_err(|e| e.within("cache_diagnostics"))?;
         let otlp_headers = match config
             .telemetry
             .as_ref()
             .and_then(|t| t.otlp_headers.as_ref())
         {
-            Some(source) => {
-                otlp_headers(source, config_dir).map_err(|error| StartupError::InSection {
-                    section: "telemetry",
-                    error: Box::new(error),
-                })?
-            }
+            Some(source) => otlp_headers(source, config_dir).map_err(|e| e.within("telemetry"))?,
             None => HeaderMap::new(),
         };
         Ok(Self {
@@ -402,7 +394,7 @@ fn load_certificates(path: &Path) -> Result<Vec<CertificateDer<'static>>, Startu
 
 fn file_error(what: &'static str, path: &Path) -> impl Fn(String) -> StartupError {
     move |reason| StartupError::File {
-        what: what.to_owned(),
+        what,
         path: path.to_owned(),
         reason,
     }
@@ -435,8 +427,8 @@ impl UpstreamAuth {
 }
 
 fn secret(value: &str) -> Result<HeaderValue, StartupError> {
-    let mut value = HeaderValue::from_str(value)
-        .map_err(|_| StartupError::InvalidHeader("upstream API key"))?;
+    let mut value =
+        HeaderValue::from_str(value).map_err(|_| StartupError::InvalidHeader("provider_key"))?;
     value.set_sensitive(true);
     Ok(value)
 }
@@ -508,32 +500,34 @@ mod tests {
     }
 
     #[test]
-    fn a_file_error_names_the_setting_where_config_has_it() {
-        let error = |upstream: &str| {
-            let config = Config::from_toml_str(&format!(
-                "[server]\nlisten = \"127.0.0.1:8080\"\n{upstream}\
-                 base_url = \"https://api.anthropic.com\"\nprovider_key = {{ file = \"missing.key\" }}\n"
+    fn an_error_names_the_upstream_it_is_about() {
+        let config = |upstream: &str| {
+            Config::from_toml_str(&format!(
+                "[[upstreams]]\nprovider = \"anthropic\"\n{upstream}"
             ))
-            .unwrap();
-            Resources::resolve(&config, Path::new("/nonexistent-wye-dir"))
+            .unwrap()
+        };
+        let error = |upstream: &str| {
+            Resources::resolve(&config(upstream), Path::new("/nonexistent-wye-dir"))
                 .unwrap_err()
                 .to_string()
         };
-        let unnamed = error("[[upstreams]]\nprovider = \"anthropic\"\n");
-        assert!(
-            unnamed.starts_with(
-                "upstreams \"anthropic\": provider_key \
-                 /nonexistent-wye-dir/missing.key: "
-            ),
-            "{unnamed}"
+        let file = error("provider_key = { file = \"missing.key\" }");
+        let missing = "upstreams \"anthropic\": provider_key /nonexistent-wye-dir/missing.key: ";
+        assert!(file.starts_with(missing), "{file}");
+        assert_eq!(
+            error("id = \"b\"\nprovider_key = { env = \"WYE_SURELY_UNSET\" }"),
+            "upstreams \"b\": environment variable WYE_SURELY_UNSET is not set or not valid UTF-8"
         );
-        let entry = error("[[upstreams]]\nprovider = \"anthropic\"\nid = \"a\"\n");
+        // Its certificates are read here and used only by the connections.
+        let config = config("id = \"b\"\nforward_caller_credential = true");
+        let mut resources = Resources::resolve(&config, Path::new("")).unwrap();
+        resources.upstreams[0].extra_roots = vec![vec![0].into()];
+        let ca = crate::Gateway::new(&config, resources).err().unwrap();
         assert!(
-            entry.starts_with(
-                "upstreams \"a\": provider_key \
-                 /nonexistent-wye-dir/missing.key: "
-            ),
-            "{entry}"
+            ca.to_string()
+                .starts_with("upstreams \"b\": TLS setup failed: invalid CA certificate: "),
+            "{ca}"
         );
     }
 
