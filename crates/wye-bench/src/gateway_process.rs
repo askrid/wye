@@ -39,11 +39,11 @@ pub enum Variant {
     /// An OpenAI upstream: OpenAI Responses requests, framed as Responses
     /// streams by the mock, through the Responses usage scanner.
     Openai,
-    /// A Claude route to a Bedrock upstream: every request is held until its
-    /// `model` is read, and the model id rewritten for Bedrock.
+    /// A Bedrock upstream: every request is held until its `model` is read,
+    /// and the model id rewritten for Bedrock.
     Bedrock,
-    /// A Claude route of two upstreams and failover: every request body is
-    /// kept for resending until the response arrives.
+    /// Two Anthropic upstreams, which fail over: every request body is kept
+    /// for resending until the response arrives.
     Failover,
     /// [`Self::Failover`] whose first upstream (tried first) rejects every
     /// fourth request with `429` before reading it: each rejected request

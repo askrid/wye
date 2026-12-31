@@ -129,29 +129,20 @@ pub fn sampled(key: Option<&[u8]>, percent: u8) -> bool {
 pub enum RouteId {
     /// Anthropic Messages: providers `anthropic`, `claude-platform-aws`, and
     /// `bedrock`.
-    Claude,
+    Anthropic,
     /// OpenAI Responses and Chat Completions: provider `openai`.
     OpenAi,
 }
 
 impl RouteId {
-    /// Every route, Claude's first.
-    pub const ALL: [Self; 2] = [Self::Claude, Self::OpenAi];
+    /// Every route, Anthropic's first.
+    pub const ALL: [Self; 2] = [Self::Anthropic, Self::OpenAi];
 
-    /// Its name in messages: `the Claude route`.
+    /// Its API in messages: `the Anthropic API`.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Claude => "Claude",
-            Self::OpenAi => "OpenAI",
-        }
-    }
-
-    /// The config entry that gives it an upstream, for messages that say
-    /// what to add: an entry without a provider serves Claude.
-    pub fn entry(self) -> &'static str {
-        match self {
-            Self::Claude => "an [[upstreams]] entry",
-            Self::OpenAi => "an [[upstreams]] entry with provider = \"openai\"",
+            Self::Anthropic => "the Anthropic API",
+            Self::OpenAi => "the OpenAI API",
         }
     }
 }

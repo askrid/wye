@@ -16,8 +16,8 @@ async fn reports_each_problem_and_what_works() {
     // key, a surely unset name for a missing one.
     let config = Config::from_toml_str(&format!(
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
-         [[upstreams]]\nid = \"up\"\nbase_url = \"http://{upstream}\"\nprovider_key = {{ env = \"PATH\" }}\n\
-         [[upstreams]]\nid = \"down\"\nbase_url = \"http://127.0.0.1:1\"\n\
+         [[upstreams]]\nprovider = \"anthropic\"\nid = \"up\"\nbase_url = \"http://{upstream}\"\nprovider_key = {{ env = \"PATH\" }}\n\
+         [[upstreams]]\nprovider = \"anthropic\"\nid = \"down\"\nbase_url = \"http://127.0.0.1:1\"\n\
          provider_key = {{ env = \"WYE_DOCTOR_SURELY_UNSET\" }}\n"
     ))
     .unwrap();
@@ -28,7 +28,9 @@ async fn reports_each_problem_and_what_works() {
         "{report}"
     );
     assert!(
-        report.contains(&format!("ok    upstream up: http://{upstream}/ reachable")),
+        report.contains(&format!(
+            "ok    upstream up: http://{upstream}/v1/messages reachable"
+        )),
         "{report}"
     );
     assert!(
@@ -38,33 +40,89 @@ async fn reports_each_problem_and_what_works() {
         "{report}"
     );
     assert!(
-        report.contains("FAIL  upstream down: http://127.0.0.1:1/ unreachable"),
+        report.contains("FAIL  upstream down: http://127.0.0.1:1/v1/messages unreachable"),
         "{report}"
     );
     assert!(report.ends_with("2 problems\n"), "{report}");
 }
 
+/// A `base_url` that is not the API's answers 404, which is found here and
+/// not by the first request. The check costs nothing: it is empty and has no
+/// key.
 #[tokio::test]
-async fn a_bedrock_upstream_needs_the_anthropic_path() {
-    // Nothing listens on port 1: only the path check is asserted.
+async fn an_address_that_is_not_the_apis_is_a_problem() {
+    let upstream = wye_testkit::spawn_upstream(
+        |req: http::Request<hyper::body::Incoming>| async move {
+            assert_eq!(req.method(), Method::POST);
+            assert_eq!(req.headers()["content-length"], "0");
+            assert!(req.headers().get("x-api-key").is_none());
+            assert!(req.headers().get("authorization").is_none());
+            let mut res = http::Response::new(http_body_util::Full::new(Bytes::new()));
+            *res.status_mut() = match req.uri().path() {
+                "/anthropic/v1/messages" | "/v1/chat/completions" | "/new/responses" => {
+                    StatusCode::UNAUTHORIZED
+                }
+                _ => StatusCode::NOT_FOUND,
+            };
+            res
+        },
+        None,
+        None,
+    )
+    .await;
+    let check = |provider: &str, path: &str| {
+        let config = Config::from_toml_str(&format!(
+            "[[upstreams]]\nprovider = \"{provider}\"\nbase_url = \"http://{upstream}{path}\"\n\
+             provider_key = {{ env = \"PATH\" }}\n"
+        ))
+        .unwrap();
+        async move { doctor(&config, Path::new("."), None).await }
+    };
+    for (provider, path, asked) in [
+        ("bedrock", "/anthropic", "/anthropic/v1/messages"),
+        ("openai", "/v1", "/v1/chat/completions"),
+        // A service with the Responses API alone.
+        ("openai", "/new", "/new/responses"),
+    ] {
+        let (report, ok) = check(provider, path).await;
+        assert!(ok, "{report}");
+        assert!(
+            report.contains(&format!(
+                "ok    upstream {provider}: http://{upstream}{asked} reachable"
+            )),
+            "{report}"
+        );
+        assert!(
+            report.contains("(answered 401; any status but 404 will do)"),
+            "{report}"
+        );
+    }
+    for (provider, path, asked) in [
+        ("bedrock", "", "/v1/messages"),
+        ("openai", "", "/responses"),
+    ] {
+        let (report, ok) = check(provider, path).await;
+        assert!(!ok, "{report}");
+        assert!(
+            report.contains(&format!(
+                "FAIL  upstream {provider}: http://{upstream}{asked} answered 404: base_url must \
+                 be the address the provider gives for its SDK, see {PROVIDERS_PAGE}"
+            )),
+            "{report}"
+        );
+    }
+}
+
+/// A provider on this machine without a key: nothing is missing.
+#[tokio::test]
+async fn no_key_is_no_problem_on_this_machine() {
     let config = Config::from_toml_str(
-        "[server]\nlisten = \"127.0.0.1:8080\"\n\
-         [[upstreams]]\nid = \"right\"\nprovider = \"bedrock\"\n\
-         base_url = \"http://127.0.0.1:1/anthropic\"\nprovider_key = { env = \"PATH\" }\n\
-         [[upstreams]]\nid = \"wrong\"\nprovider = \"bedrock\"\n\
-         base_url = \"http://127.0.0.1:1\"\nprovider_key = { env = \"PATH\" }\n",
+        "[[upstreams]]\nprovider = \"openai\"\nbase_url = \"http://127.0.0.1:1/v1\"\n",
     )
     .unwrap();
     let (report, _) = doctor(&config, Path::new("."), None).await;
     assert!(
-        report.contains("ok    upstream right: Bedrock Messages endpoint path"),
-        "{report}"
-    );
-    assert!(
-        report.contains(
-            "FAIL  upstream wrong: Bedrock's Messages endpoint is under /anthropic: \
-             base_url = \"http://127.0.0.1:1/anthropic\""
-        ),
+        report.contains("ok    upstream openai: no key, for a provider on this machine"),
         "{report}"
     );
 }
@@ -84,7 +142,7 @@ async fn a_key_file_open_to_others_is_a_problem() {
     std::fs::write(&signing, "not checked for its contents\n").unwrap();
     let config = Config::from_toml_str(
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
-         [[upstreams]]\nbase_url = \"http://127.0.0.1:1\"\nprovider_key = { file = \"key\" }\n\
+         [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"http://127.0.0.1:1\"\nprovider_key = { file = \"key\" }\n\
          [cache_diagnostics]\nhash_key = { file = \"hash.key\" }\n",
     )
     .unwrap();
@@ -161,7 +219,7 @@ async fn a_key_serve_would_refuse_fails_the_check() {
     std::fs::write(dir.join("key"), "sk-\u{1}broken\n").unwrap();
     let config = Config::from_toml_str(
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
-         [[upstreams]]\nbase_url = \"http://127.0.0.1:1\"\nprovider_key = { file = \"key\" }\n",
+         [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"http://127.0.0.1:1\"\nprovider_key = { file = \"key\" }\n",
     )
     .unwrap();
     let (report, ok) = doctor(&config, &dir, None).await;
@@ -183,14 +241,14 @@ async fn an_endpoint_that_never_answers_is_unreachable() {
     let addr = silent.local_addr().unwrap();
     let config = Config::from_toml_str(&format!(
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
-         [[upstreams]]\nid = \"silent\"\nbase_url = \"http://{addr}\"\nprovider_key = {{ env = \"PATH\" }}\n"
+         [[upstreams]]\nprovider = \"anthropic\"\nid = \"silent\"\nbase_url = \"http://{addr}\"\nprovider_key = {{ env = \"PATH\" }}\n"
     ))
     .unwrap();
     let (report, ok) = doctor(&config, Path::new("."), None).await;
     assert!(!ok, "{report}");
     assert!(
         report.contains(&format!(
-            "FAIL  upstream silent: http://{addr}/ unreachable: no response within 5s\n"
+            "FAIL  upstream silent: http://{addr}/v1/messages unreachable: no response within 5s\n"
         )),
         "{report}"
     );

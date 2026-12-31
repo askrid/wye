@@ -6,7 +6,7 @@ use std::{path::Path, time::Duration};
 
 use bytes::Bytes;
 use gateway_core::config::is_loopback_host;
-use http::{Method, Request, StatusCode, Uri};
+use http::{Method, Request, StatusCode, Uri, header::CONTENT_LENGTH};
 use http_body_util::{BodyExt, Empty};
 use hyper_rustls::HttpsConnector;
 use hyper_util::{
@@ -109,9 +109,13 @@ impl Checker {
     /// The status `method uri` answers with, its body read to the end,
     /// within [`TIMEOUT`]; else why there is none.
     pub(super) async fn status(&self, method: Method, uri: Uri) -> Result<StatusCode, String> {
-        let request = Request::builder()
+        let mut request = Request::builder().uri(uri);
+        if method == Method::POST {
+            // Without it some servers answer 411, whatever the path.
+            request = request.header(CONTENT_LENGTH, 0);
+        }
+        let request = request
             .method(method)
-            .uri(uri)
             .body(Empty::new())
             .map_err(|e| e.to_string())?;
         tokio::time::timeout(TIMEOUT, async {

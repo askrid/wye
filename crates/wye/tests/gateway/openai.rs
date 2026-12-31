@@ -75,11 +75,15 @@ async fn responses_reach_openai_with_the_provider_key() {
     assert_eq!(record["agent_id"], "thread-2");
     assert_eq!(record["parent_agent_id"], "thread-1");
 
-    // No Claude route configured: Messages is not proxied, and the 404 says why.
+    // No upstream of the Anthropic API: Messages is not proxied, and the 404
+    // says why.
     let res = h.send(messages(), "{}").await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
     let body = String::from_utf8(read_body(res).await.to_vec()).unwrap();
-    assert!(body.contains("add an [[upstreams]] entry"), "{body}");
+    assert!(
+        body.contains("add an [[upstreams]] entry with provider = \\\"anthropic\\\""),
+        "{body}"
+    );
 }
 
 /// Passthrough: the caller's own OpenAI key, and its choice of organization
@@ -88,7 +92,7 @@ async fn responses_reach_openai_with_the_provider_key() {
 async fn a_passthrough_upstream_forwards_the_callers_key() {
     let (handler, mut seen) = recording_reply(|seen| seen, || sse(full(StatusCode::OK, EVENTS)));
     let write = |addr: SocketAddr| {
-        let entry = format!("[[upstreams]]\n{UPSTREAM}\nbase_url = \"http://{addr}\"\n");
+        let entry = format!("[[upstreams]]\n{UPSTREAM}\nbase_url = \"http://{addr}/v1\"\n");
         config("", &(entry + "forward_caller_credential = true\n"))
     };
     let resources = with_upstreams(vec![UpstreamResources::new(UpstreamAuth::ForwardCaller)]);

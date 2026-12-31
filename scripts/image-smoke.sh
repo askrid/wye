@@ -44,7 +44,7 @@ cat > "$work/wye.toml" <<TOML
 listen = "0.0.0.0:8080"
 
 [[upstreams]]
-base_url = "https://api.anthropic.com"
+provider = "anthropic"
 provider_key = { env = "ANTHROPIC_API_KEY" }
 
 [auth]

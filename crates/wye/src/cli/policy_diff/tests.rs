@@ -8,7 +8,7 @@ fn config(listen: &str, auth: Option<&str>, rest: &str) -> Config {
     let auth = auth.map_or(String::new(), |auth| format!("[auth]\n{auth}\n"));
     Config::from_toml_str(&format!(
         "[server]\nlisten = \"{listen}\"\n\
-         [[upstreams]]\nbase_url = \"https://api.anthropic.com\"\nprovider_key = {{ env = \"K\" }}\n\
+         [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nprovider_key = {{ env = \"K\" }}\n\
          {auth}{rest}"
     ))
     .unwrap()
@@ -194,7 +194,7 @@ fn routes_are_reported_without_widening() {
     let route = |extra: &str| {
         Config::from_toml_str(&format!(
             "[server]\nlisten = \"127.0.0.1:8080\"\n\
-             [[upstreams]]\nid = \"a\"\nbase_url = \"https://api.anthropic.com\"\nprovider_key = {{ env = \"A\" }}\n{extra}"
+             [[upstreams]]\nprovider = \"anthropic\"\nid = \"a\"\nprovider_key = {{ env = \"A\" }}\n{extra}"
         ))
         .unwrap()
     };
@@ -207,7 +207,7 @@ fn routes_are_reported_without_widening() {
     assert!(!diff.widens());
     assert!(
         diff.report().contains(
-            "changes: upstreams \"bedrock\" added (https://bedrock-mantle.us-east-1.api.aws/anthropic)"
+            "changes: upstreams \"bedrock\" added (https://bedrock-mantle.us-east-1.api.aws/anthropic/v1)"
         ),
         "{}",
         diff.report()
@@ -221,13 +221,21 @@ fn routes_are_reported_without_widening() {
     // listed: neither changes who may send requests.
     let moved = route(
         "[[upstreams]]\nid = \"bedrock\"\nprovider = \"openai\"\nstandby = false\n\
-         base_url = \"https://bedrock-mantle.us-east-1.api.aws/anthropic\"\nprovider_key = { env = \"B\" }\n",
+         base_url = \"https://bedrock-mantle.us-east-1.api.aws/v1\"\nprovider_key = { env = \"B\" }\n",
     );
     let report = policy_diff(&new, &moved).report();
     assert!(
         report.contains(
-            "changes: upstreams \"bedrock\": provider bedrock -> openai, from the Claude \
-             route to the OpenAI route"
+            "changes: upstreams \"bedrock\": provider bedrock -> openai, from the Anthropic \
+             API to the OpenAI API"
+        ),
+        "{report}"
+    );
+    assert!(
+        report.contains(
+            "changes: upstreams \"bedrock\": \
+             https://bedrock-mantle.us-east-1.api.aws/anthropic/v1 -> \
+             https://bedrock-mantle.us-east-1.api.aws/v1"
         ),
         "{report}"
     );
@@ -261,28 +269,27 @@ fn exposure_new_routes_and_the_operators_key_widen() {
             .contains("widens: server.listen: 10.0.0.5:8080 -> 0.0.0.0:8080, on every interface")
     );
 
-    let claude = config("127.0.0.1:8080", None, "");
+    let anthropic = config("127.0.0.1:8080", None, "");
     let both = config(
         "127.0.0.1:8080",
         None,
-        "[[upstreams]]\nprovider = \"openai\"\n\
-         base_url = \"https://api.openai.com\"\nprovider_key = { env = \"O\" }\n",
+        "[[upstreams]]\nprovider = \"openai\"\nprovider_key = { env = \"O\" }\n",
     );
-    let report = policy_diff(&claude, &both).report();
+    let report = policy_diff(&anthropic, &both).report();
     assert!(
-        report.contains("widens: the OpenAI route added: its requests now reach a provider"),
+        report.contains("widens: requests of the OpenAI API now reach a provider"),
         "{report}"
     );
-    let report = policy_diff(&both, &claude).report();
+    let report = policy_diff(&both, &anthropic).report();
     assert!(
-        report.contains("narrows: the OpenAI route removed: its requests are no longer served"),
+        report.contains("narrows: requests of the OpenAI API are no longer served"),
         "{report}"
     );
 
     let upstream = |credential: &str| {
         Config::from_toml_str(&format!(
             "[server]\nlisten = \"127.0.0.1:8080\"\n\
-             [[upstreams]]\nbase_url = \"https://api.anthropic.com\"\n{credential}\n"
+             [[upstreams]]\nprovider = \"anthropic\"\n{credential}\n"
         ))
         .unwrap()
     };

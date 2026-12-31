@@ -1,6 +1,8 @@
 //! `GET /v1/models`: the configured model catalog, filtered by the caller's
-//! model permissions, in the Anthropic list shape Claude Code's model picker
-//! reads.
+//! model permissions.
+//!
+//! The answer has the fields of both APIs' lists, so Claude Code's model
+//! picker, the SDKs, and OpenAI-compatible agents all read it.
 //!
 //! Each entry is serialized once at startup and entries the configured
 //! ceiling excludes are dropped then, so a request only narrows by the
@@ -12,7 +14,7 @@
 use bytes::{BufMut, Bytes, BytesMut};
 use gateway_core::{
     alias::{Alias, Aliases},
-    config::Discovery,
+    config::{DiscoveredModel, Discovery},
     policy::{self, ModelPattern},
 };
 
@@ -24,6 +26,34 @@ struct Entry {
     json: Box<[u8]>,
     /// The id as a JSON string, for `first_id` and `last_id`.
     id_json: Box<[u8]>,
+}
+
+impl Entry {
+    /// The entry of `model`, whose permission is checked as `alias` when
+    /// its id is one.
+    fn new(model: &DiscoveredModel, alias: Option<Alias>) -> Self {
+        let id = &*model.id;
+        let mut object = serde_json::json!({
+            "id": id,
+            // Anthropic's list. A release date that isn't known is the epoch.
+            "type": "model",
+            "display_name": model.display_name.as_deref().unwrap_or(id),
+            "created_at": "1970-01-01T00:00:00Z",
+            // OpenAI's.
+            "object": "model",
+            "created": 0,
+            "owned_by": "wye",
+        });
+        if let (Some(object), Some(text)) = (object.as_object_mut(), &model.description) {
+            object.insert("description".into(), text.as_str().into());
+        }
+        Self {
+            id: id.into(),
+            alias,
+            json: object.to_string().into_bytes().into(),
+            id_json: serde_json::Value::from(id).to_string().into_bytes().into(),
+        }
+    }
 }
 
 /// The catalog after the configured ceiling, ready to serve.
@@ -48,41 +78,23 @@ impl ModelCatalog {
             .models
             .iter()
             .filter(|m| alias_named(&m.id).is_some() || policy::permitted(ceiling, None, &m.id))
-            .map(|m| {
-                let mut object = serde_json::Map::new();
-                object.insert("type".into(), "model".into());
-                object.insert("id".into(), m.id.as_str().into());
-                if let Some(name) = &m.display_name {
-                    object.insert("display_name".into(), name.as_str().into());
-                }
-                if let Some(description) = &m.description {
-                    object.insert("description".into(), description.as_str().into());
-                }
-                Entry {
-                    id: m.id.as_str().into(),
-                    alias: alias_named(&m.id),
-                    json: serde_json::to_vec(&object).unwrap_or_default().into(),
-                    id_json: serde_json::to_vec(&m.id).unwrap_or_default().into(),
-                }
-            })
+            .map(|m| Entry::new(m, alias_named(&m.id)))
             .collect();
         let listed = |name: &str| discovery.models.iter().any(|m| m.id == name);
-        for alias in aliases
-            .into_iter()
-            .flat_map(Aliases::iter)
-            .filter(|a| !listed(a.name()))
-        {
-            let id = serde_json::to_vec(&**alias.name()).unwrap_or_default();
-            let mut json = br#"{"type":"model","id":"#.to_vec();
-            json.extend_from_slice(&id);
-            json.push(b'}');
-            entries.push(Entry {
-                id: (**alias.name()).into(),
-                alias: Some(alias.clone()),
-                json: json.into(),
-                id_json: id.into(),
-            });
-        }
+        entries.extend(
+            aliases
+                .into_iter()
+                .flat_map(Aliases::iter)
+                .filter(|a| !listed(a.name()))
+                .map(|alias| {
+                    let model = DiscoveredModel {
+                        id: alias.name().to_string(),
+                        display_name: None,
+                        description: None,
+                    };
+                    Entry::new(&model, Some(alias.clone()))
+                }),
+        );
         Self {
             entries,
             ceiling: ceiling.map(Into::into),
@@ -104,7 +116,7 @@ impl ModelCatalog {
             })
             .peekable();
         let mut buf = BytesMut::with_capacity(256);
-        buf.put_slice(br#"{"data":["#);
+        buf.put_slice(br#"{"object":"list","data":["#);
         let first = visible.peek().map(|e| &*e.id_json);
         let mut last = None;
         for (i, entry) in visible.enumerate() {
@@ -125,8 +137,6 @@ impl ModelCatalog {
 
 #[cfg(test)]
 mod tests {
-    use gateway_core::config::DiscoveredModel;
-
     use super::*;
 
     fn discovery(ids: &[&str]) -> Discovery {
@@ -169,9 +179,21 @@ mod tests {
             .map(|m| m["id"].as_str().unwrap())
             .collect();
         assert_eq!(ids, ["claude-sonnet-4-6", "claude-haiku-4-5"]);
-        assert_eq!(all["data"][0]["type"], "model");
-        assert_eq!(all["data"][0]["display_name"], "Sonnet \"4.6\"");
-        assert!(all["data"][1].get("display_name").is_none());
+        // Each entry has what Anthropic's SDKs require of one, and OpenAI's.
+        assert_eq!(
+            all["data"][0],
+            serde_json::json!({
+                "id": "claude-sonnet-4-6",
+                "type": "model",
+                "display_name": "Sonnet \"4.6\"",
+                "created_at": "1970-01-01T00:00:00Z",
+                "object": "model",
+                "created": 0,
+                "owned_by": "wye",
+            })
+        );
+        assert_eq!(all["data"][1]["display_name"], "claude-haiku-4-5");
+        assert_eq!(all["object"], "list");
         assert_eq!(all["has_more"], false);
         assert_eq!(all["first_id"], "claude-sonnet-4-6");
         assert_eq!(all["last_id"], "claude-haiku-4-5");

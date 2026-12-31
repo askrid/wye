@@ -14,6 +14,7 @@ listen = "0.0.0.0:8080"
 drain_delay = "10s"
 
 [[upstreams]]
+provider = "anthropic"
 provider_key = { env = "ANTHROPIC_API_KEY" }
 
 # Takes a request when Anthropic answers 429 or 529, or can't be reached.

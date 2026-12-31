@@ -7,7 +7,7 @@ use super::*;
 fn auth_allows_network_listen_and_validates_keys() {
     let with_auth = |listen: &str, upstream: &str, auth: &str| {
         Config::from_toml_str(&format!(
-            "[server]\nlisten = \"{listen}\"\n[[upstreams]]\nbase_url = \"https://api.anthropic.com\"\n\
+            "[server]\nlisten = \"{listen}\"\n[[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\n\
              {upstream}\n[auth]\naudience = \"wye-prod\"\n{auth}"
         ))
     };
@@ -132,7 +132,7 @@ fn auth_models_are_validated_patterns() {
 fn identity_provider_issuers_are_validated() {
     let parse_auth = |auth: &str| {
         Config::from_toml_str(&format!(
-            "[server]\nlisten = \"0.0.0.0:8080\"\n[[upstreams]]\nbase_url = \"https://api.anthropic.com\"\n\
+            "[server]\nlisten = \"0.0.0.0:8080\"\n[[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\n\
              provider_key = {{ env = \"K\" }}\n[auth]\n{auth}"
         ))
     };

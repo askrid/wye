@@ -4,15 +4,19 @@
 //! Each referenced secret is checked to be present (never printed), each
 //! secret file, and the signing key if this machine has one, to be closed
 //! to other users, each file to parse, and each upstream and the OTLP
-//! endpoint to answer over the network: one unauthenticated `HEAD` to the
-//! base URL, so DNS, TCP, TLS (with the configured extra roots), and HTTP
-//! are proven while no model request is made and nothing is billed. Every
-//! check runs, so one pass lists every problem.
+//! endpoint to answer over the network. An upstream gets one empty `POST`
+//! without a key at the address of its API, so DNS, TCP, TLS (with the
+//! configured extra roots), HTTP, and the path are proven while no model
+//! runs and nothing is billed. Every check runs, so one pass lists every
+//! problem.
 
 use std::{path::Path, time::Instant};
 
-use gateway_core::config::{Config, Provider, ProviderKey, Secret, Upstream};
-use http::{Method, Uri};
+use gateway_core::{
+    config::{Config, ProviderKey, Secret, Upstream},
+    route::RouteId,
+};
+use http::{Method, StatusCode, Uri};
 
 use super::{
     Env, Error, Exit,
@@ -24,6 +28,9 @@ use super::{
 use crate::startup::{
     open_to_others, otlp_headers, prompt_key, upstream_auth, upstream_roots, verifier,
 };
+
+/// Which address a provider has.
+const PROVIDERS_PAGE: &str = "https://askrid.github.io/wye/docs/providers/";
 
 /// One finding: a line of the report, for a check that passed or failed.
 type Check = Result<String, String>;
@@ -59,7 +66,6 @@ pub async fn doctor(
     for upstream in config.routes.upstreams() {
         let name = format!("upstream {}", upstream.id);
         checks.push(provider_key(&name, upstream, config_dir));
-        checks.extend(endpoint_path(&name, upstream));
         checks.push(reachable(&name, upstream, config_dir).await);
     }
     if config.auth.is_some() {
@@ -96,7 +102,7 @@ pub async fn doctor(
                     .map_err(|e| format!("telemetry: {e}")),
             );
         }
-        checks.push(head("telemetry", &telemetry.otlp_logs_uri, &[]).await);
+        checks.push(collector(&telemetry.otlp_logs_uri).await);
     }
     let problems = checks.iter().filter(|c| c.is_err()).count();
     let mut report = String::new();
@@ -113,22 +119,6 @@ pub async fn doctor(
     (report, problems == 0)
 }
 
-/// A Bedrock upstream's base URL ends in `/anthropic`, where its Messages
-/// endpoint is (VPC endpoints too); `None` for other providers.
-fn endpoint_path(name: &str, upstream: &Upstream) -> Option<Check> {
-    (upstream.provider == Provider::Bedrock).then(|| {
-        if upstream.path_prefix.ends_with("/anthropic") {
-            Ok(format!("{name}: Bedrock Messages endpoint path"))
-        } else {
-            Err(format!(
-                "{name}: Bedrock's Messages endpoint is under /anthropic: \
-                 base_url = \"{}://{}/anthropic\"",
-                upstream.scheme, upstream.authority
-            ))
-        }
-    })
-}
-
 /// The provider key is present, without printing it, and its file, if
 /// any, closed to other users.
 fn provider_key(name: &str, upstream: &Upstream, config_dir: &Path) -> Check {
@@ -141,6 +131,7 @@ fn provider_key(name: &str, upstream: &Upstream, config_dir: &Path) -> Check {
         ProviderKey::ForwardCaller => Ok(format!(
             "{name}: forwards the caller's own credential (loopback only)"
         )),
+        ProviderKey::None => Ok(format!("{name}: no key, for a provider on this machine")),
     }
 }
 
@@ -156,33 +147,56 @@ fn found(secret: &Secret, config_dir: &Path) -> Result<String, String> {
     }
 }
 
-/// The upstream answers HTTP at its base URL, trusting its extra roots.
+/// The upstream answers where requests go, trusting its extra roots: at a
+/// path it doesn't have it answers 404, and otherwise with whatever it says
+/// to an empty request without a key.
 async fn reachable(name: &str, upstream: &Upstream, config_dir: &Path) -> Check {
-    let roots = upstream_roots(upstream, config_dir).map_err(|e| format!("{name}: {e}"))?;
-    let uri: Uri = upstream
-        .base_url()
-        .parse()
-        .map_err(|e| format!("{name}: {e}"))?;
-    head(name, &uri, &roots).await
+    let named = |e: String| format!("{name}: {e}");
+    let roots = upstream_roots(upstream, config_dir).map_err(|e| named(e.to_string()))?;
+    let checker = Checker::new(&roots).map_err(named)?;
+    // Some services have only one of the OpenAI API's endpoints.
+    let paths: &[&str] = match upstream.provider.route() {
+        RouteId::Anthropic => &["/messages"],
+        RouteId::OpenAi => &["/chat/completions", "/responses"],
+    };
+    let mut url = String::new();
+    for path in paths {
+        url = format!("{}{path}", upstream.api_url());
+        let uri = url.parse().map_err(|e| format!("{name}: {url}: {e}"))?;
+        let (status, ms) = answer(&checker, Method::POST, uri).await.map_err(named)?;
+        if status != StatusCode::NOT_FOUND {
+            return Ok(format!(
+                "{name}: {url} reachable in {ms} ms (answered {}; any status but 404 will do)",
+                status.as_u16()
+            ));
+        }
+    }
+    Err(format!(
+        "{name}: {url} answered 404: base_url must be the address the provider gives for \
+         its SDK, see {PROVIDERS_PAGE}"
+    ))
 }
 
-/// `HEAD uri`: any HTTP status means the endpoint is reachable.
-async fn head(
-    name: &str,
-    uri: &Uri,
-    roots: &[rustls::pki_types::CertificateDer<'static>],
-) -> Check {
-    let checker = Checker::new(roots).map_err(|e| format!("{name}: {e}"))?;
-    let started = Instant::now();
-    let status = checker
-        .status(Method::HEAD, uri.clone())
+/// The OTLP endpoint answers HTTP; any status will do.
+async fn collector(uri: &Uri) -> Check {
+    let named = |e: String| format!("telemetry: {e}");
+    let checker = Checker::new(&[]).map_err(named)?;
+    let (status, ms) = answer(&checker, Method::HEAD, uri.clone())
         .await
-        .map_err(|why| format!("{name}: {uri} unreachable: {why}"))?;
+        .map_err(named)?;
     Ok(format!(
-        "{name}: {uri} reachable in {} ms (HEAD answered {}; any status will do)",
-        started.elapsed().as_millis(),
+        "telemetry: {uri} reachable in {ms} ms (HEAD answered {}; any status will do)",
         status.as_u16()
     ))
+}
+
+/// The status of `method uri`, and after how many milliseconds it came.
+async fn answer(checker: &Checker, method: Method, uri: Uri) -> Result<(StatusCode, u128), String> {
+    let started = Instant::now();
+    match checker.status(method, uri.clone()).await {
+        Ok(status) => Ok((status, started.elapsed().as_millis())),
+        Err(why) => Err(format!("{uri} unreachable: {why}")),
+    }
 }
 
 #[cfg(test)]

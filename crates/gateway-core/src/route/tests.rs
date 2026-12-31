@@ -6,11 +6,15 @@ fn route_with(upstreams: &[(&str, &str)]) -> Route {
     let mut toml = String::new();
     for (id, extra) in upstreams {
         toml.push_str(&format!(
-            "[[upstreams]]\nid = \"{id}\"\n{extra}\n\
+            "[[upstreams]]\nprovider = \"anthropic\"\nid = \"{id}\"\n{extra}\n\
              base_url = \"https://api.anthropic.com\"\nprovider_key = {{ env = \"K\" }}\n"
         ));
     }
-    Config::from_toml_str(&toml).unwrap().routes.claude.unwrap()
+    Config::from_toml_str(&toml)
+        .unwrap()
+        .routes
+        .anthropic
+        .unwrap()
 }
 
 /// A route with one upstream per `(id, weight)`.
@@ -181,8 +185,8 @@ fn several_upstreams_fail_over_and_one_cannot() {
     assert_eq!(FailoverReason::of_status(500), None);
     let parse = |extra: &str| {
         let toml = format!(
-            "[[upstreams]]\nid = \"a\"\n{extra}\nprovider_key = {{ env = \"K\" }}\n\
-             [[upstreams]]\nid = \"b\"\nprovider_key = {{ env = \"K\" }}\n"
+            "[[upstreams]]\nprovider = \"anthropic\"\nid = \"a\"\n{extra}\nprovider_key = {{ env = \"K\" }}\n\
+             [[upstreams]]\nprovider = \"anthropic\"\nid = \"b\"\nprovider_key = {{ env = \"K\" }}\n"
         );
         Config::from_toml_str(&toml)
             .map(|_| ())

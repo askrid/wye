@@ -11,13 +11,13 @@
 //! - the URI and `host`, for the upstream's;
 //! - hop-by-hop headers, removed;
 //! - `accept-encoding`, always `identity`;
-//! - the credential headers, when Wye sends its provider key, with
-//!   `openai-organization` and `openai-project`;
+//! - the credential headers, with `openai-organization` and
+//!   `openai-project`, unless the caller's own credential goes on;
 //! - `anthropic-workspace-id`, for Claude Platform on AWS;
 //! - `content-length`, after a `model` rewrite.
 //!
-//! On the response: hop-by-hop headers, and, with the provider key, the
-//! ones naming the account it belongs to ([`ACCOUNT_HEADERS`]).
+//! On the response: hop-by-hop headers, and, with a provider key, the ones
+//! naming the account it belongs to ([`ACCOUNT_HEADERS`]).
 
 mod body;
 mod clock;
@@ -28,7 +28,7 @@ mod refusal;
 
 use std::{sync::Arc, time::Duration};
 
-use gateway_core::config;
+use gateway_core::{api, config};
 use http::{
     HeaderMap, HeaderName, HeaderValue, Request, Response, Uri, Version,
     header::{
@@ -226,17 +226,25 @@ impl Upstream {
         // The caller's headers carried the gateway token, in either
         // header: neither may reach the provider. With the operator's key,
         // the caller does not choose what it bills either.
-        let credential = match &self.auth {
-            UpstreamAuth::ApiKey(key) => Some((X_API_KEY, AUTHORIZATION, key)),
-            UpstreamAuth::Bearer(value) => Some((AUTHORIZATION, X_API_KEY, value)),
-            UpstreamAuth::ForwardCaller => None,
-        };
-        let provider_key = credential.is_some();
-        if let Some((name, other, value)) = credential {
-            parts.headers.remove(other);
-            parts.headers.remove(OPENAI_ORGANIZATION);
-            parts.headers.remove(OPENAI_PROJECT);
-            parts.headers.insert(name, value.clone());
+        let forwards_caller = matches!(self.auth, UpstreamAuth::ForwardCaller);
+        if !forwards_caller {
+            for name in [
+                AUTHORIZATION,
+                X_API_KEY,
+                OPENAI_ORGANIZATION,
+                OPENAI_PROJECT,
+            ] {
+                parts.headers.remove(name);
+            }
+        }
+        match &self.auth {
+            UpstreamAuth::ApiKey(key) => {
+                parts.headers.insert(X_API_KEY, key.clone());
+            }
+            UpstreamAuth::Bearer(value) => {
+                parts.headers.insert(AUTHORIZATION, value.clone());
+            }
+            UpstreamAuth::ForwardCaller | UpstreamAuth::None => {}
         }
         mark_credentials_sensitive(&mut parts.headers);
         if let Some(workspace) = &self.workspace {
@@ -263,7 +271,7 @@ impl Upstream {
 
         let (mut parts, body) = res.into_parts();
         strip_hop_by_hop(&mut parts.headers);
-        if provider_key {
+        if !forwards_caller {
             for name in &ACCOUNT_HEADERS {
                 parts.headers.remove(name);
             }
@@ -281,9 +289,11 @@ impl Upstream {
         path: &'static str,
         sent: Option<&PathAndQuery>,
     ) -> Result<Uri, ForwardError> {
+        // The upstream's prefix has its version.
+        let path = api::unversioned(path);
         let path_and_query = match sent {
             // Cheap clone: `PathAndQuery` is backed by shared `Bytes`.
-            Some(pq) if self.path_prefix.is_empty() && pq.path() == path => pq.clone(),
+            Some(pq) if pq.path().strip_prefix(&*self.path_prefix) == Some(path) => pq.clone(),
             sent => {
                 let (mark, query) = match sent.and_then(PathAndQuery::query) {
                     Some(query) => ("?", query),

@@ -108,7 +108,7 @@ pub async fn spawn_refusing(every: u64) -> SocketAddr {
 /// The mock's answer to `req`, as its headers ask.
 async fn handle(req: Request<Incoming>) -> Response<Either<Full<Bytes>, SseBody>> {
     let headers = req.headers().clone();
-    let responses = req.uri().path() == "/v1/responses";
+    let responses = req.uri().path().ends_with("/responses");
     // Drain the request body like a real upstream would.
     let _ = req.into_body().collect().await;
     if let Some(size) = header_u64(&headers, "x-bench-unary") {

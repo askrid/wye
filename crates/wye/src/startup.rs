@@ -109,8 +109,8 @@ impl StartupError {
 /// Secrets and files the configuration references, loaded at startup.
 #[derive(Debug)]
 pub struct Resources {
-    /// One per upstream, in `Routes::upstreams` order: the Claude route's,
-    /// then the OpenAI route's.
+    /// One per upstream, in `Routes::upstreams` order: the Anthropic
+    /// route's, then the OpenAI route's.
     pub upstreams: Vec<UpstreamResources>,
     /// Gateway credential checks, when `[auth]` is configured.
     pub verifier: Option<Verifier>,
@@ -229,7 +229,7 @@ pub(crate) fn secrets(config: &Config) -> Vec<(&'static str, &Secret)> {
         .upstreams()
         .filter_map(|u| match &u.provider_key {
             ProviderKey::Secret(secret) => Some(("provider_key", secret)),
-            ProviderKey::ForwardCaller => None,
+            ProviderKey::ForwardCaller | ProviderKey::None => None,
         })
         .collect();
     secrets.extend(
@@ -284,6 +284,7 @@ pub(crate) fn upstream_auth(
             }
         }
         ProviderKey::ForwardCaller => Ok(UpstreamAuth::ForwardCaller),
+        ProviderKey::None => Ok(UpstreamAuth::None),
     }
 }
 
@@ -408,6 +409,8 @@ pub enum UpstreamAuth {
     Bearer(HeaderValue),
     /// Forward the caller's credential headers unchanged.
     ForwardCaller,
+    /// Remove the caller's credential headers and send none.
+    None,
 }
 
 impl UpstreamAuth {
@@ -435,6 +438,7 @@ impl fmt::Debug for UpstreamAuth {
             Self::ApiKey(_) => f.write_str("ApiKey(<redacted>)"),
             Self::Bearer(_) => f.write_str("Bearer(<redacted>)"),
             Self::ForwardCaller => f.write_str("ForwardCaller"),
+            Self::None => f.write_str("None"),
         }
     }
 }
@@ -479,7 +483,7 @@ mod tests {
                 .unwrap_err()
                 .to_string()
         };
-        let unnamed = error("[[upstreams]]\n");
+        let unnamed = error("[[upstreams]]\nprovider = \"anthropic\"\n");
         assert!(
             unnamed.starts_with(
                 "upstreams \"anthropic\": provider_key \
@@ -487,7 +491,7 @@ mod tests {
             ),
             "{unnamed}"
         );
-        let entry = error("[[upstreams]]\nid = \"a\"\n");
+        let entry = error("[[upstreams]]\nprovider = \"anthropic\"\nid = \"a\"\n");
         assert!(
             entry.starts_with(
                 "upstreams \"a\": provider_key \
@@ -503,7 +507,7 @@ mod tests {
     fn the_hash_key_and_otlp_headers_come_from_files_too() {
         let dir = wye_testkit::TempDir::new("secret-files");
         let config = Config::from_toml_str(
-            "[[upstreams]]\nforward_caller_credential = true\n\
+            "[[upstreams]]\nprovider = \"anthropic\"\nforward_caller_credential = true\n\
              [cache_diagnostics]\nhash_key = { file = \"hash.key\" }\n\
              [telemetry]\notlp_endpoint = \"http://127.0.0.1:4318\"\n\
              otlp_headers = { file = \"otlp.headers\" }\n",

@@ -8,8 +8,7 @@ use crate::{
 };
 
 /// The smallest valid `[[upstreams]]` entry, with its own provider key.
-pub(crate) const KEYED: &str =
-    "[[upstreams]]\nbase_url = \"https://api.anthropic.com\"\nprovider_key = { env = \"K\" }\n";
+pub(crate) const KEYED: &str = "[[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nprovider_key = { env = \"K\" }\n";
 
 /// A config of a [`KEYED`] upstream and `extra`, the sections after it.
 pub(crate) fn config(extra: &str) -> Result<Config, ConfigError> {

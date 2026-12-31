@@ -495,7 +495,7 @@ mod tests {
                 .unwrap();
             let config = Config::from_toml_str(&text).unwrap();
             for (name, route) in [
-                ("anthropic", &config.routes.claude),
+                ("anthropic", &config.routes.anthropic),
                 ("openai", &config.routes.openai),
             ] {
                 let key = route

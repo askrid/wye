@@ -15,6 +15,7 @@ listen = "0.0.0.0:8080"
 drain_delay = "10s"
 
 [[upstreams]]
+provider = "anthropic"
 provider_key = { env = "ANTHROPIC_API_KEY" }
 
 [auth]

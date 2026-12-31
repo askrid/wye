@@ -15,7 +15,7 @@ The code and the documentation use one name for each thing.
 | Term | Meaning |
 |---|---|
 | Upstream | One account at a provider, an `[[upstreams]]` entry in the config |
-| Route | The upstreams that speak one API. The Claude route has `anthropic`, `bedrock` and `claude-platform-aws`, the OpenAI route `openai` |
+| Route | The upstreams that speak one API. The Anthropic route has `anthropic`, `bedrock` and `claude-platform-aws`, the OpenAI route `openai` |
 | Standby | An upstream that's used only for failover |
 | Provider key | What Wye shows a provider |
 | Gateway token | What a caller shows Wye. Its subject is the name in it |
@@ -70,7 +70,7 @@ Everything else is passed on byte for byte. Adding to this list is a design deci
 - **`model`**, for an alias, or for Bedrock, which wants `anthropic.` in front. The new name replaces the old one in place, and `content-length` follows.
 - **The address**, `host`, and headers that concern only one connection.
 - **`accept-encoding`** becomes `identity`. Anthropic would otherwise answer with Brotli, which hides the token counts. An answer gets 10 to 30 KB larger that way. Unpacking a copy would cost about as much CPU per event as everything else together.
-- **The credential.** With a provider key, Wye puts it in place of the caller's. It also drops `openai-organization` and `openai-project`, which would choose who pays, and from the answer the headers that name your account.
+- **The credential.** With a provider key, Wye puts it in place of the caller's, and a provider without a key gets no credential. It also drops `openai-organization` and `openai-project`, which would choose who pays, and from the answer the headers that name your account.
 - **`anthropic-workspace-id`**, for Claude Platform on AWS.
 
 Other headers go on to the provider, including what a proxy in front of Wye has added.

@@ -23,9 +23,10 @@ pub struct Upstream {
     pub workspace_id: Option<Box<str>>,
     /// `https`, or `http` to a loopback host.
     pub scheme: Scheme,
-    /// The base URL's host and port.
+    /// The API's host and port.
     pub authority: Authority,
-    /// Base path without a trailing slash; empty for a bare origin.
+    /// What every path of the API begins with, its version included and
+    /// without a trailing slash: `/v1`, `/api/v1`, `/v1beta/openai`.
     pub path_prefix: String,
     /// What authenticates requests to the provider.
     pub provider_key: ProviderKey,
@@ -62,9 +63,6 @@ pub enum Provider {
 }
 
 impl Provider {
-    /// The provider an upstream has unless it names one.
-    pub(crate) const DEFAULT: Self = Self::Anthropic;
-
     pub(crate) const ALL: [Self; 4] = [
         Self::Anthropic,
         Self::ClaudePlatformAws,
@@ -80,7 +78,7 @@ impl Provider {
     /// The route whose API the provider speaks.
     pub fn route(self) -> RouteId {
         match self {
-            Self::Anthropic | Self::ClaudePlatformAws | Self::Bedrock => RouteId::Claude,
+            Self::Anthropic | Self::ClaudePlatformAws | Self::Bedrock => RouteId::Anthropic,
             Self::OpenAi => RouteId::OpenAi,
         }
     }
@@ -89,7 +87,7 @@ impl Provider {
     /// recorded under: the first that speaks `route`'s API.
     pub fn of_route(route: RouteId) -> Self {
         match route {
-            RouteId::Claude => Self::Anthropic,
+            RouteId::Anthropic => Self::Anthropic,
             RouteId::OpenAi => Self::OpenAi,
         }
     }
@@ -104,12 +102,12 @@ impl Provider {
         }
     }
 
-    /// The base URL of an upstream written without one; `None` where the
-    /// URL names a region, so config must.
+    /// The `base_url` of an upstream written without one, as the provider's
+    /// SDK has it; `None` where the URL names a region, so config must.
     pub(crate) fn default_base_url(self) -> Option<&'static str> {
         match self {
             Self::Anthropic => Some("https://api.anthropic.com"),
-            Self::OpenAi => Some("https://api.openai.com"),
+            Self::OpenAi => Some("https://api.openai.com/v1"),
             Self::Bedrock | Self::ClaudePlatformAws => None,
         }
     }
@@ -174,6 +172,9 @@ pub enum ProviderKey {
     Secret(Secret),
     /// Forward the caller's own credential (loopback only).
     ForwardCaller,
+    /// No key, for a provider on this machine; the caller's credential does
+    /// not go there either.
+    None,
 }
 
 /// Where the key comes from: `$NAME`, a file, or the caller.
@@ -182,13 +183,15 @@ impl fmt::Display for ProviderKey {
         match self {
             Self::Secret(secret) => secret.fmt(f),
             Self::ForwardCaller => f.write_str("the caller's own"),
+            Self::None => f.write_str("none"),
         }
     }
 }
 
 impl Upstream {
-    /// The base URL, without a trailing slash, as reports show it.
-    pub fn base_url(&self) -> String {
+    /// Where the API's paths begin, its version included, as reports show
+    /// it: `https://api.anthropic.com/v1`.
+    pub fn api_url(&self) -> String {
         format!("{}://{}{}", self.scheme, self.authority, self.path_prefix)
     }
 }

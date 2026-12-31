@@ -58,11 +58,13 @@ Claude Code knows what a model can do from Anthropic's name for it. To send a na
 
 Whoever picks Opus 5.5 then asks the gateway for `claude-coding`.
 
-The gateway can also add models to Claude Code's `/model` list. Put them in the config, and set `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1` for Claude Code:
+## A list of models
+
+The gateway answers `/v1/models` with the models you put in the config, and with your own names:
 
 ```toml wye.toml
 [discovery]
 models = [{ id = "claude-opus-5-6", display_name = "Opus 5.6" }]
 ```
 
-Your own names are added to the list too. Claude Code shows only those with `claude` or `anthropic` in them.
+Claude Code adds them to its `/model` list if you set `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1` for it. It shows only those with `claude` or `anthropic` in their names. OpenAI's SDKs can read the list from Wye 0.3 on.

@@ -10,7 +10,7 @@
 | `wye run` | [Starts a program](#wye-run) with the gateway's address |
 | `wye report` | Sums up the [usage log](usage.md) |
 | `wye token` | Makes signing keys and [tokens](tokens.md): `keygen`, `issue` |
-| `wye doctor` | Checks a config, finds its keys, and tries to reach its providers. It doesn't try the keys |
+| `wye doctor` | Checks a config, finds its keys, and tries the address of each provider. It doesn't try the keys, and no model runs |
 | `wye explain` | [Shows what the gateway would do](#wye-explain) with a request |
 | `wye policy-test` | [Checks sample requests](#wye-policy-test) against the answers you expect |
 | `wye policy-diff` | Shows what [a change to the config](teams.md#changing-the-config) allows or forbids |

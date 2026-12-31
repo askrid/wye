@@ -1,4 +1,4 @@
-//! `[[upstreams]]` and the routes they make: each entry serves the route its
+//! `[[upstreams]]` and the routes they make: each entry serves the API its
 //! provider speaks, Anthropic Messages or OpenAI Responses and Chat
 //! Completions.
 
@@ -33,30 +33,33 @@ pub(super) struct RawUpstream {
 pub(super) fn validate_routes(raw: Vec<RawUpstream>) -> Result<Routes, ConfigError> {
     if raw.is_empty() {
         return Err(ConfigError::Invalid(
-            "add an [[upstreams]] entry: its provider (by default \"anthropic\") decides \
-             which API it serves",
+            "add an [[upstreams]] entry with its provider, which decides the API it serves",
         ));
     }
-    // An entry's id is its provider's name unless it names one, so a label
-    // for each entry's errors is known before its provider is.
-    let label = |entry: &RawUpstream| {
-        entry
-            .id
-            .clone()
-            .or_else(|| entry.provider.clone())
-            .unwrap_or_else(|| Provider::DEFAULT.as_str().to_owned())
-    };
     let providers = raw
         .iter()
-        .map(|entry| match entry.provider.as_deref() {
-            None => Ok(Provider::DEFAULT),
-            Some(name) => Provider::parse(name).ok_or_else(|| ConfigError::Upstream {
-                id: label(entry),
-                error: Box::new(ConfigError::Invalid(
-                    "provider must be \"anthropic\", \"claude-platform-aws\", \"bedrock\", \
-                     or \"openai\" (Vertex is planned)",
-                )),
-            }),
+        .enumerate()
+        .map(|(i, entry)| {
+            let error = match entry.provider.as_deref().map(Provider::parse) {
+                Some(Some(provider)) => return Ok(provider),
+                Some(None) => {
+                    "provider must be \"anthropic\", \"claude-platform-aws\", \"bedrock\" or \
+                     \"openai\"; another service that speaks the API of Anthropic or OpenAI \
+                     is \"anthropic\" or \"openai\" with a base_url"
+                }
+                // The entries `wye init` of 0.2 wrote have none.
+                None => {
+                    "set provider to \"anthropic\", \"claude-platform-aws\", \"bedrock\" or \
+                     \"openai\" (an entry without one was \"anthropic\" until Wye 0.2)"
+                }
+            };
+            // Named by its id, which without one is its provider's name, or
+            // by its place.
+            let id = entry.id.as_ref().or(entry.provider.as_ref());
+            Err(ConfigError::Upstream {
+                id: id.cloned().unwrap_or_else(|| format!("#{}", i + 1)),
+                error: Box::new(ConfigError::Invalid(error)),
+            })
         })
         .collect::<Result<Vec<_>, _>>()?;
     for route in RouteId::ALL {
@@ -103,8 +106,8 @@ pub(super) fn validate_routes(raw: Vec<RawUpstream>) -> Result<Routes, ConfigErr
             == 1;
         if entry.forward_caller_credential && !alone {
             return Err(in_entry(ConfigError::Invalid(
-                "forward_caller_credential needs a route with one upstream: several \
-                 upstreams use their own provider keys",
+                "forward_caller_credential needs its entry to be the only one for its API: \
+                 several need a provider_key each",
             )));
         }
         if !is_upstream_id(&id) {
@@ -119,12 +122,12 @@ pub(super) fn validate_routes(raw: Vec<RawUpstream>) -> Result<Routes, ConfigErr
         }
         upstreams.push(validate_upstream(entry, provider, &id, alone).map_err(in_entry)?);
     }
-    let (claude, openai): (Vec<_>, Vec<_>) = upstreams
+    let (anthropic, openai): (Vec<_>, Vec<_>) = upstreams
         .into_iter()
-        .partition(|u| u.provider.route() == RouteId::Claude);
+        .partition(|u| u.provider.route() == RouteId::Anthropic);
     let route = |upstreams: Vec<Upstream>| (!upstreams.is_empty()).then(|| Route::new(upstreams));
     Ok(Routes {
-        claude: route(claude),
+        anthropic: route(anthropic),
         openai: route(openai),
     })
 }
@@ -185,23 +188,6 @@ fn validate_upstream(
             return Err(ConfigError::Invalid("weight must be between 1 and 1000"));
         }
     };
-    let provider_key = match (raw.provider_key, raw.forward_caller_credential) {
-        (Some(secret), false) => ProviderKey::Secret(validate_secret(secret, "provider_key")?),
-        (None, true) => ProviderKey::ForwardCaller,
-        (None, false) => {
-            return Err(ConfigError::Invalid(if can_forward {
-                "set provider_key = { env = \"NAME\" } or { file = \"path\" }, or \
-                 forward_caller_credential = true"
-            } else {
-                "set provider_key = { env = \"NAME\" } or { file = \"path\" }"
-            }));
-        }
-        (Some(_), true) => {
-            return Err(ConfigError::Invalid(
-                "set provider_key or forward_caller_credential, not both",
-            ));
-        }
-    };
     let base_url = match (raw.base_url, provider.default_base_url()) {
         (Some(url), _) => url,
         (None, Some(url)) => url.to_owned(),
@@ -218,14 +204,32 @@ fn validate_upstream(
             }));
         }
     };
-    let (scheme, authority, path_prefix) = parse_url("base_url", &base_url)?;
-    if path_prefix.ends_with("/v1") {
-        return Err(ConfigError::InvalidUrl {
-            field: "base_url",
-            url: base_url,
-            reason: "drop the trailing /v1: Wye forwards the client's /v1/... path after it",
-        });
-    }
+    let (scheme, authority, path) = parse_url("base_url", &base_url)?;
+    // As each API's SDK reads it: Anthropic's adds the version to the address
+    // it is given (one that has it already is fine), OpenAI's adds nothing.
+    let path_prefix = match provider.route() {
+        RouteId::Anthropic => format!("{}/v1", path.strip_suffix("/v1").unwrap_or(&path)),
+        RouteId::OpenAi => path,
+    };
+    let provider_key = match (raw.provider_key, raw.forward_caller_credential) {
+        (Some(secret), false) => ProviderKey::Secret(validate_secret(secret, "provider_key")?),
+        (None, true) => ProviderKey::ForwardCaller,
+        // Ollama and the like take requests without one.
+        (None, false) if is_loopback_host(authority.host()) => ProviderKey::None,
+        (None, false) => {
+            return Err(ConfigError::Invalid(if can_forward {
+                "set provider_key = { env = \"NAME\" } or { file = \"path\" }, or \
+                 forward_caller_credential = true"
+            } else {
+                "set provider_key = { env = \"NAME\" } or { file = \"path\" }"
+            }));
+        }
+        (Some(_), true) => {
+            return Err(ConfigError::Invalid(
+                "set provider_key or forward_caller_credential, not both",
+            ));
+        }
+    };
     Ok(Upstream {
         id: id.into(),
         weight,

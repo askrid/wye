@@ -10,7 +10,7 @@ These files are the pages of <https://askrid.github.io/wye/docs/>, where they ar
 
 - [Teams](teams.md)
 - [Apps](apps.md)
-- [Several providers](providers.md)
+- [Providers](providers.md)
 - [Changing models](models.md)
 - [On a server](server.md)
 - [OpenTelemetry](opentelemetry.md)

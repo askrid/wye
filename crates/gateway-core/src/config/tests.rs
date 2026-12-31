@@ -1,13 +1,12 @@
 use super::*;
 use crate::test_support::config;
 
-fn claude(config: &Config) -> &Route {
-    config.routes.claude.as_ref().unwrap()
+fn anthropic(config: &Config) -> &Route {
+    config.routes.anthropic.as_ref().unwrap()
 }
 
 /// An upstream that needs no key of its own.
-const FORWARDING: &str =
-    "base_url = \"https://api.anthropic.com\"\nforward_caller_credential = true\n";
+const FORWARDING: &str = "provider = \"anthropic\"\nforward_caller_credential = true\n";
 /// A valid 32-byte key, base64url without padding.
 const PUBLIC_KEY: &str = "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo";
 
@@ -32,18 +31,16 @@ fn server(lines: &str) -> Result<Config, ConfigError> {
 
 #[test]
 fn minimal_config_gets_defaults() {
-    let config = parse(
-        "base_url = \"https://api.anthropic.com\"\nprovider_key = { env = \"ANTHROPIC_API_KEY\" }",
-    )
-    .unwrap();
+    let config =
+        parse("provider = \"anthropic\"\nprovider_key = { env = \"ANTHROPIC_API_KEY\" }").unwrap();
     assert_eq!(
         config.server.max_request_body_bytes,
         DEFAULT_MAX_REQUEST_BODY_BYTES
     );
-    let upstream = &claude(&config).upstreams()[0];
+    let upstream = &anthropic(&config).upstreams()[0];
     assert_eq!(upstream.scheme, Scheme::HTTPS);
     assert_eq!(upstream.authority.as_str(), "api.anthropic.com");
-    assert_eq!(upstream.path_prefix, "");
+    assert_eq!(upstream.path_prefix, "/v1");
     assert_eq!(
         upstream.provider_key,
         ProviderKey::Secret(Secret::Env("ANTHROPIC_API_KEY".into()))
@@ -66,16 +63,6 @@ fn server_is_optional_and_listens_on_loopback_port_8080() {
 }
 
 #[test]
-fn base_path_keeps_prefix_without_trailing_slash() {
-    let config =
-        parse("base_url = \"https://gw.example.com/anthropic/\"\nforward_caller_credential = true")
-            .unwrap();
-    let upstream = &claude(&config).upstreams()[0];
-    assert_eq!(upstream.path_prefix, "/anthropic");
-    assert_eq!(upstream.provider_key, ProviderKey::ForwardCaller);
-}
-
-#[test]
 fn rejects_non_loopback_listen() {
     let err = Config::from_toml_str(&format!(
         "[server]\nlisten = \"0.0.0.0:8080\"\n[[upstreams]]\n{FORWARDING}"
@@ -86,21 +73,16 @@ fn rejects_non_loopback_listen() {
 
 #[test]
 fn rejects_unknown_fields() {
-    let err = parse(
-        "base_url = \"https://api.anthropic.com\"\nprovider_key = { env = \"K\" }\napi_key = \"sk-secret\"",
-    )
-    .unwrap_err();
+    let err = parse(&format!("{FORWARDING}api_key = \"sk-secret\"")).unwrap_err();
     assert!(matches!(err, ConfigError::Parse(_)));
 }
 
 #[test]
 fn a_provider_key_or_forwarding_exactly() {
     let error = |lines: &str| {
-        parse(&format!(
-            "base_url = \"https://api.anthropic.com\"\n{lines}"
-        ))
-        .unwrap_err()
-        .to_string()
+        parse(&format!("provider = \"anthropic\"\n{lines}"))
+            .unwrap_err()
+            .to_string()
     };
     assert_eq!(
         error(""),
@@ -113,8 +95,7 @@ fn a_provider_key_or_forwarding_exactly() {
          forward_caller_credential, not both"
     );
     assert_eq!(
-        parse("base_url = \"https://api.anthropic.com\"\nprovider_key = { env = \"1BAD\" }")
-            .unwrap_err(),
+        parse("provider = \"anthropic\"\nprovider_key = { env = \"1BAD\" }").unwrap_err(),
         in_upstream(ConfigError::InvalidEnvName {
             field: "provider_key",
             name: "1BAD".into()
@@ -142,9 +123,7 @@ fn base_url_rules() {
         ("https://user:pw@api.anthropic.com", false),
         ("/relative", false),
     ] {
-        let result = parse(&format!(
-            "base_url = \"{url}\"\nforward_caller_credential = true"
-        ));
+        let result = parse(&format!("{FORWARDING}base_url = \"{url}\""));
         assert_eq!(result.is_ok(), ok, "{url}: {result:?}");
     }
 }
@@ -153,11 +132,11 @@ fn base_url_rules() {
 fn ca_file_is_kept_as_written() {
     let config = parse(&format!("{FORWARDING}ca_file = \"certs/ca.pem\"")).unwrap();
     assert_eq!(
-        claude(&config).upstreams()[0].ca_file,
+        anthropic(&config).upstreams()[0].ca_file,
         Some(PathBuf::from("certs/ca.pem"))
     );
     assert_eq!(
-        claude(&parse(FORWARDING).unwrap()).upstreams()[0].ca_file,
+        anthropic(&parse(FORWARDING).unwrap()).upstreams()[0].ca_file,
         None
     );
     assert_eq!(
@@ -300,7 +279,7 @@ fn rejects_zero_timeouts_and_timers_past_a_day() {
         "connect_timeout = \"3s\"\nresponse_header_timeout = \"10m\"\nstream_idle_timeout = \"1h\"",
     )
     .unwrap();
-    let timers = &claude(&config).upstreams()[0];
+    let timers = &anthropic(&config).upstreams()[0];
     assert_eq!(timers.connect_timeout, Duration::from_secs(3));
     assert_eq!(timers.response_header_timeout, Duration::from_secs(600));
     assert_eq!(timers.stream_idle_timeout, Duration::from_secs(3600));
@@ -408,20 +387,18 @@ fn telemetry_endpoint_gets_the_logs_path() {
 
 #[test]
 fn a_provider_key_comes_from_the_environment_or_a_file() {
-    let config = parse(
-        "base_url = \"https://api.anthropic.com\"\nprovider_key = { file = \"secrets/key\" }",
-    )
-    .unwrap();
+    let config =
+        parse("provider = \"anthropic\"\nprovider_key = { file = \"secrets/key\" }").unwrap();
     assert_eq!(
-        claude(&config).upstreams()[0].provider_key,
+        anthropic(&config).upstreams()[0].provider_key,
         ProviderKey::Secret(Secret::File(PathBuf::from("secrets/key")))
     );
     assert_eq!(
-        claude(&config).upstreams()[0].provider_key.to_string(),
+        anthropic(&config).upstreams()[0].provider_key.to_string(),
         "secrets/key"
     );
     let error = |key: &str| {
-        parse(&format!("base_url = \"https://api.anthropic.com\"\n{key}"))
+        parse(&format!("provider = \"anthropic\"\n{key}"))
             .unwrap_err()
             .to_string()
     };
@@ -431,8 +408,7 @@ fn a_provider_key_comes_from_the_environment_or_a_file() {
          { env = \"NAME\" } or { file = \"path\" }"
     );
     assert_eq!(
-        parse("base_url = \"https://api.anthropic.com\"\nprovider_key = { file = \"\" }")
-            .unwrap_err(),
+        parse("provider = \"anthropic\"\nprovider_key = { file = \"\" }").unwrap_err(),
         in_upstream(ConfigError::Empty("provider_key"))
     );
 }
@@ -440,11 +416,11 @@ fn a_provider_key_comes_from_the_environment_or_a_file() {
 #[test]
 fn http_version_is_auto_unless_pinned_to_1_1() {
     assert_eq!(
-        claude(&parse(FORWARDING).unwrap()).upstreams()[0].http_version,
+        anthropic(&parse(FORWARDING).unwrap()).upstreams()[0].http_version,
         UpstreamHttpVersion::Auto
     );
     assert_eq!(
-        claude(&parse(&format!("{FORWARDING}http_version = \"1.1\"")).unwrap()).upstreams()[0]
+        anthropic(&parse(&format!("{FORWARDING}http_version = \"1.1\"")).unwrap()).upstreams()[0]
             .http_version,
         UpstreamHttpVersion::Http1
     );

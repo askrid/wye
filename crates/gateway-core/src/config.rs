@@ -102,7 +102,7 @@ pub struct Config {
 pub struct Routes<T = Route> {
     /// Anthropic Messages: the upstreams of providers `anthropic`,
     /// `claude-platform-aws`, and `bedrock`.
-    pub claude: Option<T>,
+    pub anthropic: Option<T>,
     /// OpenAI Responses and Chat Completions: the upstreams of provider
     /// `openai`.
     pub openai: Option<T>,
@@ -117,22 +117,22 @@ impl<T> Routes<T> {
     /// The route `id`, if configured.
     pub fn route(&self, id: RouteId) -> Option<&T> {
         match id {
-            RouteId::Claude => self.claude.as_ref(),
+            RouteId::Anthropic => self.anthropic.as_ref(),
             RouteId::OpenAi => self.openai.as_ref(),
         }
     }
 
-    /// Every configured route with its id, Claude's first.
+    /// Every configured route with its id, Anthropic's first.
     pub fn iter(&self) -> impl Iterator<Item = (RouteId, &T)> {
         RouteId::ALL
             .into_iter()
             .filter_map(|id| self.route(id).map(|route| (id, route)))
     }
 
-    /// Each route through `build`, Claude's first; the first error ends it.
+    /// Each route through `build`, Anthropic's first; the first error ends it.
     pub fn try_map<U, E>(&self, mut build: impl FnMut(&T) -> Result<U, E>) -> Result<Routes<U>, E> {
         Ok(Routes {
-            claude: self.claude.as_ref().map(&mut build).transpose()?,
+            anthropic: self.anthropic.as_ref().map(&mut build).transpose()?,
             openai: self.openai.as_ref().map(&mut build).transpose()?,
         })
     }
@@ -306,10 +306,9 @@ pub enum ConfigError {
         /// What is wrong, as a predicate: "takes at most 16 upstreams".
         problem: &'static str,
     },
-    /// A problem in one `[[upstreams]]` entry, named by its id, written or
-    /// by default.
+    /// A problem in one `[[upstreams]]` entry.
     Upstream {
-        /// The entry's id.
+        /// The entry's id, written or by default, or its place: `#1`.
         id: String,
         /// The problem.
         error: Box<ConfigError>,
@@ -352,7 +351,7 @@ impl fmt::Display for ConfigError {
             Self::Percent(field) => write!(f, "{field} must be between 1 and 100"),
             Self::Invalid(message) => f.write_str(message),
             Self::Route { route, problem } => {
-                write!(f, "upstreams: the {} route {problem}", route.label())
+                write!(f, "upstreams: {} {problem}", route.label())
             }
             Self::Upstream { id, error } => write!(f, "upstreams {id:?}: {error}"),
         }

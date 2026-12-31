@@ -210,7 +210,7 @@ mod tests {
     fn reports_passing_and_failing_cases() {
         let dir = wye_testkit::TempDir::new("policy");
         let config = Config::from_toml_str(
-            "[server]\nlisten = \"127.0.0.1:8080\"\n[[upstreams]]\nbase_url = \"https://api.anthropic.com\"\n\
+            "[server]\nlisten = \"127.0.0.1:8080\"\n[[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\n\
              provider_key = { env = \"K\" }\n[auth]\naudience = \"wye\"\nmodels = [\"claude-*\"]\n\
              signing_keys = [\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"]",
         )
@@ -268,11 +268,11 @@ mod tests {
         let dir = wye_testkit::TempDir::new("policy-route");
         let config = Config::from_toml_str(
             "[server]\nlisten = \"127.0.0.1:8080\"\n\
-             [[upstreams]]\nid = \"team-a\"\nbase_url = \"https://api.anthropic.com\"\nprovider_key = { env = \"A\" }\n\
-             [[upstreams]]\nid = \"team-b\"\nbase_url = \"https://api.anthropic.com\"\nprovider_key = { env = \"B\" }\n",
+             [[upstreams]]\nprovider = \"anthropic\"\nid = \"team-a\"\nbase_url = \"https://api.anthropic.com\"\nprovider_key = { env = \"A\" }\n\
+             [[upstreams]]\nprovider = \"anthropic\"\nid = \"team-b\"\nbase_url = \"https://api.anthropic.com\"\nprovider_key = { env = \"B\" }\n",
         )
         .unwrap();
-        let route = config.routes.claude.as_ref().unwrap();
+        let route = config.routes.anthropic.as_ref().unwrap();
         let id = |session: &str| route.upstreams()[route.pick(session.as_bytes())].id.clone();
         let (right, wrong) = if &*id("s-1") == "team-a" {
             ("team-a", "team-b")
@@ -304,7 +304,7 @@ mod tests {
     fn a_wrong_refusal_names_the_status_and_error_expected() {
         let dir = wye_testkit::TempDir::new("policy-refusal");
         let config = Config::from_toml_str(
-            "[server]\nlisten = \"127.0.0.1:8080\"\n[[upstreams]]\nbase_url = \"https://api.anthropic.com\"\n\
+            "[server]\nlisten = \"127.0.0.1:8080\"\n[[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\n\
              provider_key = { env = \"K\" }\n[auth]\naudience = \"wye\"\n\
              signing_keys = [\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"]",
         )
@@ -336,7 +336,7 @@ mod tests {
         let dir = wye_testkit::TempDir::new("policy-unreadable");
         let config = Config::from_toml_str(
             "[server]\nlisten = \"127.0.0.1:8080\"\n\
-             [[upstreams]]\nbase_url = \"https://api.anthropic.com\"\nprovider_key = { env = \"K\" }\n",
+             [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nprovider_key = { env = \"K\" }\n",
         )
         .unwrap();
         // A request that is a directory, and one without its expectation.

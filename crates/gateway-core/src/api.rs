@@ -6,8 +6,8 @@ use crate::route::RouteId;
 /// A native API, served by its own route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Api {
-    /// Anthropic Messages (the Claude route): Claude Code and the Anthropic
-    /// SDKs.
+    /// Anthropic Messages (the Anthropic route): Claude Code, the Anthropic
+    /// SDKs, and agents that use them.
     Messages,
     /// OpenAI Responses (the OpenAI route): Codex and the OpenAI SDKs.
     Responses,
@@ -84,7 +84,7 @@ impl Api {
     /// The route that serves this API.
     pub fn route(self) -> RouteId {
         match self {
-            Self::Messages => RouteId::Claude,
+            Self::Messages => RouteId::Anthropic,
             Self::Responses | Self::ChatCompletions => RouteId::OpenAi,
         }
     }

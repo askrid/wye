@@ -164,14 +164,12 @@ pub fn policy_diff(old: &Config, new: &Config) -> PolicyDiff {
     }
     for id in RouteId::ALL {
         match (old.routes.route(id), new.routes.route(id)) {
-            (None, Some(_)) => diff.widen(format!(
-                "the {} route added: its requests now reach a provider",
-                id.label()
-            )),
-            (Some(_), None) => diff.narrow(format!(
-                "the {} route removed: its requests are no longer served",
-                id.label()
-            )),
+            (None, Some(_)) => {
+                diff.widen(format!("requests of {} now reach a provider", id.label()))
+            }
+            (Some(_), None) => {
+                diff.narrow(format!("requests of {} are no longer served", id.label()))
+            }
             _ => {}
         }
     }
@@ -340,8 +338,8 @@ fn models(
     }
 }
 
-/// Where requests go. A route for an API that had none widens (above), and
-/// so does an upstream that starts sending a provider key where callers
+/// Where requests go. An upstream for an API that had none widens (above),
+/// and so does an upstream that starts sending a provider key where callers
 /// brought their own; other changes are listed for review, since where
 /// requests go is not who may send them. Ids are unique across all
 /// upstreams, so an upstream keeps its id when its provider moves it to
@@ -350,7 +348,7 @@ fn upstreams(diff: &mut PolicyDiff, old: &Config, new: &Config) {
     let before: Vec<&Upstream> = old.routes.upstreams().collect();
     for u in new.routes.upstreams() {
         let at = format!("upstreams {:?}", u.id);
-        let (url, credential) = (u.base_url(), &u.provider_key);
+        let (url, credential) = (u.api_url(), &u.provider_key);
         let Some(was) = before.iter().find(|w| w.id == u.id) else {
             diff.change(format!("{at} added ({url})"));
             continue;
@@ -360,11 +358,7 @@ fn upstreams(diff: &mut PolicyDiff, old: &Config, new: &Config) {
             let moved = if from == to {
                 String::new()
             } else {
-                format!(
-                    ", from the {} route to the {} route",
-                    from.label(),
-                    to.label()
-                )
+                format!(", from {} to {}", from.label(), to.label())
             };
             diff.change(format!(
                 "{at}: provider {} -> {}{moved}",
@@ -372,8 +366,8 @@ fn upstreams(diff: &mut PolicyDiff, old: &Config, new: &Config) {
                 u.provider.as_str()
             ));
         }
-        if was.base_url() != url {
-            diff.change(format!("{at}: {} -> {url}", was.base_url()));
+        if was.api_url() != url {
+            diff.change(format!("{at}: {} -> {url}", was.api_url()));
         }
         match (was.standby, u.standby) {
             (false, true) => diff.change(format!("{at}: now standby")),
@@ -381,11 +375,10 @@ fn upstreams(diff: &mut PolicyDiff, old: &Config, new: &Config) {
             _ => {}
         }
         match (&was.provider_key, credential) {
-            (ProviderKey::ForwardCaller, ProviderKey::ForwardCaller) => {}
-            (ProviderKey::ForwardCaller, _) => diff.widen(format!(
+            (ProviderKey::ForwardCaller, ProviderKey::Secret(_)) => diff.widen(format!(
                 "{at} sends a provider key, where callers brought their own"
             )),
-            (_, ProviderKey::ForwardCaller) => {
+            (ProviderKey::Secret(_), ProviderKey::ForwardCaller) => {
                 diff.narrow(format!("{at} forwards each caller's own credential"))
             }
             (a, b) if a != b => diff.change(format!("{at} provider key: {a} -> {b}")),

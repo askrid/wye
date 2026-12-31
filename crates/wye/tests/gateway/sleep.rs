@@ -39,7 +39,7 @@ async fn after_a_sleep_the_next_request_opens_a_new_connection_once() {
         extra_roots: vec![ca.ca_cert()],
     }]);
     let entry = format!(
-        "[[upstreams]]\nbase_url = \"https://{upstream}\"\nprovider_key = {{ env = \"UNUSED\" }}\n"
+        "[[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://{upstream}\"\nprovider_key = {{ env = \"UNUSED\" }}\n"
     );
     let h = Harness::launch_config(&config("", &entry), resources, Arc::default()).await;
     let opened = || connections.load(Ordering::Relaxed);

@@ -87,7 +87,9 @@ impl Harness {
             let entry = "forward_caller_credential = true";
             config(
                 "",
-                &format!("[[upstreams]]\nbase_url = \"http://{addr}\"\n{entry}\n"),
+                &format!(
+                    "[[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"http://{addr}\"\n{entry}\n"
+                ),
             )
         };
         Self::configured(handler, write, resources).await
@@ -173,7 +175,7 @@ impl Harness {
         }]);
         // The entry `upstream` writes, over TLS.
         let entry = format!(
-            "[[upstreams]]\nbase_url = \"https://{upstream}\"\n\
+            "[[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://{upstream}\"\n\
              provider_key = {{ env = \"UNUSED\" }}\n{upstream_extra}\n"
         );
         Self::launch_config(&config("", &entry), resources, hits).await
@@ -399,10 +401,23 @@ pub(crate) fn config(server_extra: &str, rest: &str) -> String {
 }
 
 /// An `[[upstreams]]` entry for the plain mock at `addr`, with `lines`, its
-/// provider key from an unset variable.
+/// provider key from an unset variable; Anthropic's unless `lines` name
+/// another provider.
 pub(crate) fn upstream(addr: SocketAddr, lines: &str) -> String {
+    let provider = if lines.contains("provider = ") {
+        ""
+    } else {
+        "provider = \"anthropic\"\n"
+    };
+    // As the providers write their addresses.
+    let version = if lines.contains("provider = \"openai\"") {
+        "/v1"
+    } else {
+        ""
+    };
     format!(
-        "[[upstreams]]\nbase_url = \"http://{addr}\"\nprovider_key = {{ env = \"UNUSED\" }}\n{lines}\n"
+        "[[upstreams]]\n{provider}base_url = \"http://{addr}{version}\"\n\
+         provider_key = {{ env = \"UNUSED\" }}\n{lines}\n"
     )
 }
 

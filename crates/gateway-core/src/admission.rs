@@ -17,7 +17,7 @@ use http::{
 use crate::{
     alias::Aliases,
     api::{Api, Endpoint},
-    config::is_loopback_host,
+    config::{Provider, is_loopback_host},
     policy::{self, ModelPattern, PolicyError, PolicyScanner},
     token::Identity,
 };
@@ -279,9 +279,11 @@ impl fmt::Display for Refusal {
             Self::Invalid(e) => f.write_str(e.as_str()),
             Self::Model(model) => write!(f, "this gateway token may not use the model {model:?}"),
             Self::OutputCeiling(e) => e.fmt(f),
-            Self::NoRoute(Endpoint { api, path, .. }) => {
-                write!(f, "no route serves {path}: add {}", api.route().entry())
-            }
+            Self::NoRoute(Endpoint { api, path, .. }) => write!(
+                f,
+                "no upstream serves {path}: add an [[upstreams]] entry with provider = {:?}",
+                Provider::of_route(api.route()).as_str()
+            ),
             Self::NotProxied | Self::Unauthenticated | Self::TooLarge | Self::WebPage => {
                 f.write_str(self.fixed_message().unwrap_or_default())
             }

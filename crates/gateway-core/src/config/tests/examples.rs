@@ -33,10 +33,11 @@ fn the_examples_parse_as_they_stand() {
 }
 
 /// The reference's live options are set to their defaults, so that every key
-/// shows: it must run exactly as its required line alone.
+/// shows: it must run exactly as its required lines alone.
 #[test]
 fn the_reference_sets_only_defaults() {
-    const REQUIRED: &str = "[[upstreams]]\nprovider_key = { env = \"ANTHROPIC_API_KEY\" }\n";
+    const REQUIRED: &str = "[[upstreams]]\nprovider = \"anthropic\"\n\
+                            provider_key = { env = \"ANTHROPIC_API_KEY\" }\n";
     let reference = Config::from_toml_str(REFERENCE).unwrap();
     let required = Config::from_toml_str(REQUIRED).unwrap();
     assert_eq!(
@@ -109,7 +110,9 @@ fn the_documented_configs_parse() {
             }
             let mut config = sample.split("```").next().unwrap().to_owned();
             if !config.contains("[[upstreams]]") {
-                config.push_str("[[upstreams]]\nprovider_key = { env = \"KEY\" }\n");
+                config.push_str(
+                    "[[upstreams]]\nprovider = \"anthropic\"\nprovider_key = { env = \"KEY\" }\n",
+                );
             }
             if config.contains("listen = \"0.0.0.0:") && !config.contains("[auth]") {
                 config.push_str(&format!(

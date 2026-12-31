@@ -36,8 +36,19 @@ async fn rejecting(tls: Option<&TestCa>) -> SocketAddr {
     wye_testkit::spawn_upstream(reject, tls, None).await
 }
 
-fn base_url(addr: SocketAddr) -> String {
-    format!("base_url = \"http://{addr}\"")
+/// The lines of an upstream of `provider`, whose API is at `addr`.
+fn lines(provider: &str, addr: SocketAddr) -> String {
+    format!("provider = \"{provider}\"\nbase_url = \"http://{addr}\"")
+}
+
+/// [`lines`] of Anthropic's.
+fn anthropic(addr: SocketAddr) -> String {
+    lines("anthropic", addr)
+}
+
+/// [`anthropic`], over TLS.
+fn over_tls(addr: SocketAddr) -> String {
+    anthropic(addr).replace("http:", "https:")
 }
 
 /// The config of two upstreams tried in order, each given as its own
@@ -61,14 +72,14 @@ async fn launch(config: &str, a: UpstreamResources) -> Harness {
 
 /// Two plain upstreams.
 async fn gateway(a: SocketAddr, b: SocketAddr) -> Harness {
-    let config = two_upstreams(1024, &base_url(a), &base_url(b));
+    let config = two_upstreams(1024, &anthropic(a), &anthropic(b));
     launch(&config, key("key-a")).await
 }
 
 /// Two plain upstreams, for bodies larger than failover keeps.
 async fn large_bodies(a: SocketAddr, b: SocketAddr) -> Harness {
     let max_body = usize::try_from(FAILOVER_MAX_BODY_BYTES).unwrap() * 2;
-    let config = two_upstreams(max_body, &base_url(a), &base_url(b));
+    let config = two_upstreams(max_body, &anthropic(a), &anthropic(b));
     launch(&config, key("key-a")).await
 }
 
@@ -139,8 +150,8 @@ async fn a_stalled_tls_handshake_moves_the_request_on() {
     let (b, mut seen_b) = upstream(StatusCode::OK).await;
     let config = two_upstreams(
         1024,
-        &format!("base_url = \"https://{a}\"\nconnect_timeout = \"1s\""),
-        &base_url(b),
+        &(over_tls(a) + "\nconnect_timeout = \"1s\""),
+        &anthropic(b),
     );
     let h = launch(&config, key("key-a")).await;
     let res = tokio::time::timeout(WAIT, h.send(messages(), BODY))
@@ -191,7 +202,6 @@ async fn failover_sends_each_provider_its_own_model_id() {
     ] {
         let (a, mut seen_a) = upstream(StatusCode::TOO_MANY_REQUESTS).await;
         let (b, mut seen_b) = upstream(StatusCode::OK).await;
-        let lines = |provider: &str, addr| format!("provider = \"{provider}\"\n{}", base_url(addr));
         let config = two_upstreams(1024, &lines(providers.0, a), &lines(providers.1, b));
         let h = launch(&config, key("key-a")).await;
         let res = h.send(messages(), BODY).await;
@@ -288,7 +298,7 @@ async fn an_upload_cut_off_by_the_upstream_moves_on() {
         }
     });
     let (b, mut seen_b) = upstream(StatusCode::OK).await;
-    let config = two_upstreams(8 << 20, &base_url(cut_addr), &base_url(b));
+    let config = two_upstreams(8 << 20, &anthropic(cut_addr), &anthropic(b));
     let h = launch(&config, key("key-a")).await;
     let body = format!(
         r#"{{"model":"claude-opus-5-5","pad":"{}"}}"#,
@@ -311,11 +321,7 @@ async fn early_rejections_over_http2_move_concurrent_uploads_on() {
     let ca = TestCa::generate();
     let a = rejecting(Some(&ca)).await;
     let (b, mut seen_b) = upstream(StatusCode::OK).await;
-    let config = two_upstreams(
-        4 << 20,
-        &format!("base_url = \"https://{a}\""),
-        &base_url(b),
-    );
+    let config = two_upstreams(4 << 20, &over_tls(a), &anthropic(b));
     let trusting = UpstreamResources {
         auth: UpstreamAuth::api_key("key-a").unwrap(),
         extra_roots: vec![ca.ca_cert()],
@@ -394,7 +400,7 @@ async fn a_connection_lost_after_the_whole_body_is_not_failed_over() {
 
 /// The upstream `a` over TLS and HTTP/2, the plain upstream `b` second.
 async fn over_http2(a: SocketAddr, ca: &TestCa, b: SocketAddr) -> Harness {
-    let config = two_upstreams(1024, &format!("base_url = \"https://{a}\""), &base_url(b));
+    let config = two_upstreams(1024, &over_tls(a), &anthropic(b));
     let trusting = UpstreamResources {
         auth: UpstreamAuth::api_key("key-a").unwrap(),
         extra_roots: vec![ca.ca_cert()],

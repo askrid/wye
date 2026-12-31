@@ -395,7 +395,11 @@ impl Explanation {
 
     /// Where the request goes and the credential it carries.
     fn upstream(&mut self, upstream: &Upstream, path: &str) {
-        self.step(format!("upstream: POST {}{path}", upstream.base_url()));
+        self.step(format!(
+            "upstream: POST {}{}",
+            upstream.api_url(),
+            api::unversioned(path)
+        ));
         if let Some(workspace) = &upstream.workspace_id {
             self.step(format!(
                 "workspace: anthropic-workspace-id {workspace} (Claude Platform on AWS)"
@@ -404,7 +408,8 @@ impl Explanation {
         let header = upstream.provider.key_header();
         self.step(match &upstream.provider_key {
             ProviderKey::ForwardCaller => "credential: the caller's own (passthrough)".into(),
-            source => format!("provider key: {header} from {source}"),
+            ProviderKey::None => "credential: none, for a provider on this machine".into(),
+            ProviderKey::Secret(source) => format!("provider key: {header} from {source}"),
         });
     }
 

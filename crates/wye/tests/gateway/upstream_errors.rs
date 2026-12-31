@@ -17,7 +17,7 @@ async fn gateway(base_url: &str, ca: Option<&TestCa>, lines: &str) -> Harness {
         extra_roots: ca.map(TestCa::ca_cert).into_iter().collect(),
     }]);
     let entry = format!(
-        "[[upstreams]]\nbase_url = \"{base_url}\"\nprovider_key = {{ env = \"UNUSED\" }}\n{lines}\n"
+        "[[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"{base_url}\"\nprovider_key = {{ env = \"UNUSED\" }}\n{lines}\n"
     );
     Harness::launch_config(&config("", &entry), resources, Arc::default()).await
 }

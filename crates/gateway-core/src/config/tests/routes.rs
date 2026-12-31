@@ -6,7 +6,7 @@ fn parse_upstreams(upstreams: &str) -> Result<Config, ConfigError> {
     Config::from_toml_str(upstreams)
 }
 
-const ACCOUNT: &str = "base_url = \"https://api.anthropic.com\"\nprovider_key = { env = \"K\" }\n";
+const ACCOUNT: &str = "provider = \"anthropic\"\nprovider_key = { env = \"K\" }\n";
 const OPENAI: &str = "provider = \"openai\"\nprovider_key = { env = \"O\" }\n";
 
 #[test]
@@ -14,10 +14,10 @@ fn upstreams_parse_with_ids_and_weights() {
     let config = parse_upstreams(&format!(
         "[[upstreams]]\nid = \"team-a\"\nweight = 3\n{ACCOUNT}\
          [[upstreams]]\nid = \"team-b\"\nprovider = \"anthropic\"\n\
-         base_url = \"https://api.anthropic.com\"\nprovider_key = {{ file = \"b.key\" }}\n"
+         provider_key = {{ file = \"b.key\" }}\n"
     ))
     .unwrap();
-    let upstreams = claude(&config).upstreams();
+    let upstreams = anthropic(&config).upstreams();
     assert_eq!(upstreams.len(), 2);
     assert_eq!(&*upstreams[0].id, "team-a");
     assert_eq!(upstreams[0].weight, 3);
@@ -31,9 +31,9 @@ fn upstreams_parse_with_ids_and_weights() {
     // Without an id, an upstream is named by its provider; it may still
     // have one.
     let alone = parse(ACCOUNT).unwrap();
-    assert_eq!(&*claude(&alone).upstreams()[0].id, "anthropic");
+    assert_eq!(&*anthropic(&alone).upstreams()[0].id, "anthropic");
     let named = parse(&format!("id = \"a\"\n{ACCOUNT}")).unwrap();
-    assert_eq!(&*claude(&named).upstreams()[0].id, "a");
+    assert_eq!(&*anthropic(&named).upstreams()[0].id, "a");
 }
 
 #[test]
@@ -50,15 +50,15 @@ fn the_provider_decides_the_route() {
     fn ids(route: &Route) -> Vec<&str> {
         route.upstreams().iter().map(|u| &*u.id).collect()
     }
-    assert_eq!(ids(claude(&config)), ["anthropic", "bedrock"]);
+    assert_eq!(ids(anthropic(&config)), ["anthropic", "bedrock"]);
     assert_eq!(
         ids(config.routes.openai.as_ref().unwrap()),
         ["oa-1", "oa-2"]
     );
     for (provider, route) in [
-        (Provider::Anthropic, RouteId::Claude),
-        (Provider::ClaudePlatformAws, RouteId::Claude),
-        (Provider::Bedrock, RouteId::Claude),
+        (Provider::Anthropic, RouteId::Anthropic),
+        (Provider::ClaudePlatformAws, RouteId::Anthropic),
+        (Provider::Bedrock, RouteId::Anthropic),
         (Provider::OpenAi, RouteId::OpenAi),
     ] {
         assert_eq!(provider.route(), route);
@@ -101,26 +101,47 @@ fn an_upstream_is_named_by_its_provider_unless_another_shares_it() {
             format!("upstreams \"{id}\": id is used twice")
         );
     }
+}
+
+/// It decides the API an entry serves, so none is assumed.
+#[test]
+fn every_entry_names_its_provider() {
     // An entry whose provider is wrong is named by what it wrote.
-    let wrong = parse_upstreams("[[upstreams]]\nprovider = \"vertex\"\n").unwrap_err();
+    let wrong = parse_upstreams("[[upstreams]]\nprovider = \"groq\"\n").unwrap_err();
     assert_eq!(
         wrong.to_string(),
-        "upstreams \"vertex\": provider must be \"anthropic\", \"claude-platform-aws\", \
-         \"bedrock\", or \"openai\" (Vertex is planned)"
+        "upstreams \"groq\": provider must be \"anthropic\", \"claude-platform-aws\", \
+         \"bedrock\" or \"openai\"; another service that speaks the API of Anthropic or \
+         OpenAI is \"anthropic\" or \"openai\" with a base_url"
+    );
+    // Without a provider, by its id or its place.
+    let missing = |entry: &str| {
+        parse_upstreams(&format!("[[upstreams]]\n{OPENAI}{entry}"))
+            .unwrap_err()
+            .to_string()
+    };
+    let add = "set provider to \"anthropic\", \"claude-platform-aws\", \"bedrock\" or \
+               \"openai\" (an entry without one was \"anthropic\" until Wye 0.2)";
+    assert_eq!(
+        missing("[[upstreams]]\nforward_caller_credential = true\n"),
+        format!("upstreams \"#2\": {add}")
+    );
+    assert_eq!(
+        missing("[[upstreams]]\nid = \"mine\"\n"),
+        format!("upstreams \"mine\": {add}")
     );
 }
 
 #[test]
 fn anthropic_and_openai_need_no_base_url_and_regional_providers_do() {
-    let config = Config::from_toml_str(
-        "[[upstreams]]\nforward_caller_credential = true\n\
-         [[upstreams]]\nprovider = \"openai\"\nprovider_key = { file = \"openai.key\" }\n",
-    )
+    let config = parse_upstreams(&format!(
+        "[[upstreams]]\n{FORWARDING}[[upstreams]]\n{OPENAI}"
+    ))
     .unwrap();
-    let base: Vec<String> = config.routes.upstreams().map(|u| u.base_url()).collect();
+    let urls: Vec<String> = config.routes.upstreams().map(|u| u.api_url()).collect();
     assert_eq!(
-        base,
-        ["https://api.anthropic.com", "https://api.openai.com"]
+        urls,
+        ["https://api.anthropic.com/v1", "https://api.openai.com/v1"]
     );
     // Bedrock and Claude Platform on AWS URLs name a region.
     for (provider, extra, region) in [
@@ -152,8 +173,7 @@ fn upstreams_are_validated() {
     let rejected = [
         (
             String::new(),
-            "add an [[upstreams]] entry: its provider (by default \"anthropic\") decides \
-             which API it serves",
+            "add an [[upstreams]] entry with its provider, which decides the API it serves",
         ),
         (
             entry("") + &entry("id = \"a\""),
@@ -168,18 +188,14 @@ fn upstreams_are_validated() {
         ),
         (entry("id = \"a\"\nweight = 0"), "between 1 and 1000"),
         (entry("id = \"a\"\nweight = 1001"), "between 1 and 1000"),
-        (entry("id = \"a\"\nprovider = \"vertex\""), "provider"),
         (
             entry("id = \"a\"\nselect = \"ordered\""),
             "unknown field `select`",
         ),
         (
-            "[[upstreams]]\nid = \"a\"\nbase_url = \"https://api.anthropic.com\"\n\
-             forward_caller_credential = true\n"
-                .to_owned()
-                + &entry("id = \"b\""),
-            "upstreams \"a\": forward_caller_credential needs a route with one upstream: \
-             several upstreams use their own provider keys",
+            format!("[[upstreams]]\nid = \"a\"\n{FORWARDING}") + &entry("id = \"b\""),
+            "upstreams \"a\": forward_caller_credential needs its entry to be the only one \
+             for its API: several need a provider_key each",
         ),
         (
             entry("id = \"a\"\nweight = 0").replace("id = \"a\"\n", ""),
@@ -193,7 +209,7 @@ fn upstreams_are_validated() {
             "upstreams \"a\": provider_key: \"1K\" is not a valid",
         ),
         (
-            entry("id = \"a\"").replace("https://api.anthropic.com", "http://x.example"),
+            entry("id = \"a\"\nbase_url = \"http://x.example\""),
             "upstreams \"a\": base_url \"http://x.example\": plain http",
         ),
         (
@@ -202,13 +218,13 @@ fn upstreams_are_validated() {
             "duplicate key",
         ),
         (
-            "[[upstreams]]\nid = \"a\"\nbase_url = \"https://x.example\"\n".to_owned()
+            "[[upstreams]]\nid = \"a\"\nprovider = \"anthropic\"\n".to_owned()
                 + &entry("id = \"b\""),
             "upstreams \"a\": set provider_key = { env = \"NAME\" } or \
              { file = \"path\" }",
         ),
         (
-            "[[upstreams]]\nbase_url = \"https://x.example\"\n".into(),
+            "[[upstreams]]\nprovider = \"anthropic\"\n".into(),
             "upstreams \"anthropic\": set provider_key = { env = \"NAME\" } or \
              { file = \"path\" }, or forward_caller_credential = true",
         ),
@@ -231,18 +247,18 @@ fn upstreams_are_validated() {
     );
 }
 
-/// The limit is per route: 16 Claude upstreams beside an OpenAI one are
+/// The limit is per route: 16 Anthropic upstreams beside an OpenAI one are
 /// fine, 17 are not.
 #[test]
 fn a_route_takes_at_most_16_upstreams() {
     let entry = |i: usize| format!("[[upstreams]]\nid = \"a{i}\"\n{ACCOUNT}");
     let sixteen: String = (0..16).map(entry).collect();
     let config = parse_upstreams(&format!("{sixteen}[[upstreams]]\n{OPENAI}")).unwrap();
-    assert_eq!(claude(&config).upstreams().len(), 16);
+    assert_eq!(anthropic(&config).upstreams().len(), 16);
     let err = parse_upstreams(&format!("{sixteen}{}", entry(16))).unwrap_err();
     assert_eq!(
         err.to_string(),
-        "upstreams: the Claude route takes at most 16 upstreams"
+        "upstreams: the Anthropic API takes at most 16 upstreams"
     );
 }
 
@@ -252,7 +268,7 @@ fn a_standby_takes_no_weight_and_a_route_needs_one_that_is_not() {
         "[[upstreams]]\nid = \"a\"\n{ACCOUNT}[[upstreams]]\nid = \"b\"\nstandby = true\n{ACCOUNT}"
     ))
     .unwrap();
-    let route = claude(&config);
+    let route = anthropic(&config);
     assert!(!route.upstreams()[0].standby && route.upstreams()[1].standby);
     assert_eq!(route.sharing(), 1);
     let weighted = parse_upstreams(&format!(
@@ -265,14 +281,14 @@ fn a_standby_takes_no_weight_and_a_route_needs_one_that_is_not() {
         "upstreams \"b\": weight does not apply to a standby: standbys take failover in \
          config order"
     );
-    // Every route is checked on its own: the OpenAI one is all standby.
+    // Every route is checked on its own: OpenAI's is all standby.
     let all_standby = parse_upstreams(&format!(
         "[[upstreams]]\n{ACCOUNT}[[upstreams]]\nstandby = true\n{OPENAI}"
     ))
     .unwrap_err();
     assert_eq!(
         all_standby.to_string(),
-        "upstreams: the OpenAI route needs an upstream that is not standby: standbys take \
+        "upstreams: the OpenAI API needs an upstream that is not standby: standbys take \
          only failover"
     );
 }
@@ -288,7 +304,7 @@ fn a_route_is_required_and_the_old_sections_are_gone() {
     );
     for old in [
         format!("[upstream]\n{ACCOUNT}"),
-        format!("[[routes.claude.upstreams]]\n{ACCOUNT}"),
+        format!("[[routes.anthropic.upstreams]]\n{ACCOUNT}"),
     ] {
         let err = parse_upstreams(&old).unwrap_err().to_string();
         assert!(err.contains("unknown field"), "{err}");
@@ -300,18 +316,18 @@ fn a_route_is_required_and_the_old_sections_are_gone() {
 fn only_a_routes_only_upstream_forwards_the_caller_credential() {
     let forwarding = parse(FORWARDING).unwrap();
     assert_eq!(
-        claude(&forwarding).upstreams()[0].provider_key,
+        anthropic(&forwarding).upstreams()[0].provider_key,
         ProviderKey::ForwardCaller
     );
     let openai = "[[upstreams]]\nprovider = \"openai\"\nforward_caller_credential = true\n";
     let both = parse_upstreams(&format!("[[upstreams]]\n{FORWARDING}{openai}")).unwrap();
-    for route in [claude(&both), both.routes.openai.as_ref().unwrap()] {
+    for route in [anthropic(&both), both.routes.openai.as_ref().unwrap()] {
         assert_eq!(
             route.upstreams()[0].provider_key,
             ProviderKey::ForwardCaller
         );
     }
-    // A Claude upstream beside it does not make it share its route.
+    // Anthropic's upstreams beside it do not make it share its route.
     let beside = parse_upstreams(&format!(
         "[[upstreams]]\nid = \"a\"\n{ACCOUNT}[[upstreams]]\nid = \"b\"\n{ACCOUNT}{openai}"
     ));
@@ -323,7 +339,7 @@ fn only_a_routes_only_upstream_forwards_the_caller_credential() {
     .unwrap_err();
     assert!(
         two.to_string().starts_with(
-            "upstreams \"mine\": forward_caller_credential needs a route with one upstream"
+            "upstreams \"mine\": forward_caller_credential needs its entry to be the only one"
         ),
         "{two}"
     );
@@ -341,12 +357,11 @@ fn only_a_routes_only_upstream_forwards_the_caller_credential() {
 }
 
 #[test]
-fn openai_route_alone_or_beside_claude() {
-    let openai = "[[upstreams]]\nprovider = \"openai\"\nid = \"oa\"\n\
-                  base_url = \"https://api.openai.com\"\nprovider_key = { env = \"OPENAI_API_KEY\" }\n";
+fn openai_route_alone_or_beside_anthropic() {
+    let openai = format!("[[upstreams]]\nid = \"oa\"\n{OPENAI}");
     let alone =
         Config::from_toml_str(&format!("[server]\nlisten = \"127.0.0.1:8080\"\n{openai}")).unwrap();
-    assert!(alone.routes.claude.is_none());
+    assert!(alone.routes.anthropic.is_none());
     let route = alone.routes.openai.as_ref().unwrap();
     assert_eq!(route.upstreams()[0].provider, Provider::OpenAi);
     assert_eq!(
@@ -359,31 +374,87 @@ fn openai_route_alone_or_beside_claude() {
         "[server]\nlisten = \"127.0.0.1:8080\"\n[[upstreams]]\n{ACCOUNT}{openai}"
     ))
     .unwrap();
-    assert_eq!(claude(&both).upstreams()[0].provider, Provider::Anthropic);
+    assert_eq!(
+        anthropic(&both).upstreams()[0].provider,
+        Provider::Anthropic
+    );
     let ids: Vec<_> = both.routes.upstreams().map(|u| &*u.id).collect();
     assert_eq!(ids, ["anthropic", "oa"]);
 }
 
+/// `base_url` is what the provider's page gives for its SDK: Anthropic's
+/// adds the version to it, OpenAI's adds nothing.
 #[test]
-fn base_url_ending_in_v1_is_refused() {
-    for url in [
-        "https://api.openai.com/v1",
-        "https://gw.example.com/anthropic/v1/",
+fn base_url_is_the_address_an_sdk_takes() {
+    let at = |entry: &str, url: &str| {
+        let config = parse(&format!("{entry}base_url = \"{url}\"\n")).unwrap();
+        let upstream = config.routes.upstreams().next().unwrap();
+        (upstream.api_url(), upstream.path_prefix.clone())
+    };
+    for (base_url, prefix) in [
+        ("https://api.anthropic.com", "/v1"),
+        ("https://api.anthropic.com/", "/v1"),
+        ("https://openrouter.ai/api", "/api/v1"),
+        ("https://api.deepseek.com/anthropic", "/anthropic/v1"),
+        // One that has the version already is fine.
+        ("https://gw.example.com/anthropic/v1/", "/anthropic/v1"),
+        ("https://gw.example.com/v1beta", "/v1beta/v1"),
     ] {
-        let err = parse(&format!(
-            "base_url = \"{url}\"\nprovider_key = {{ env = \"K\" }}"
-        ))
-        .unwrap_err();
-        assert!(
-            err.to_string().starts_with(&format!(
-                "upstreams \"anthropic\": base_url \"{url}\": drop the trailing /v1"
-            )),
-            "{err}"
-        );
+        assert_eq!(at(ACCOUNT, base_url).1, prefix, "{base_url}");
     }
+    for (base_url, prefix) in [
+        ("https://api.openai.com/v1", "/v1"),
+        ("https://api.openai.com/v1/", "/v1"),
+        ("https://openrouter.ai/api/v1", "/api/v1"),
+        ("https://api.z.ai/api/paas/v4", "/api/paas/v4"),
+        (
+            "https://generativelanguage.googleapis.com/v1beta/openai/",
+            "/v1beta/openai",
+        ),
+        ("https://api.perplexity.ai", ""),
+    ] {
+        assert_eq!(at(OPENAI, base_url).1, prefix, "{base_url}");
+    }
+    assert_eq!(
+        at(OPENAI, "https://openrouter.ai/api/v1/").0,
+        "https://openrouter.ai/api/v1"
+    );
+}
+
+/// A server on this machine, such as Ollama, may take requests without a
+/// key; any other needs one, or the caller's.
+#[test]
+fn a_provider_on_this_machine_needs_no_key() {
+    for host in ["localhost", "127.0.0.1", "[::1]"] {
+        for provider in ["anthropic", "openai"] {
+            let config = parse(&format!(
+                "provider = \"{provider}\"\nbase_url = \"http://{host}:11434/v1\"\n"
+            ))
+            .unwrap();
+            let upstream = config.routes.upstreams().next().unwrap();
+            assert_eq!(upstream.provider_key, ProviderKey::None, "{host}");
+            assert_eq!(upstream.provider_key.to_string(), "none");
+        }
+    }
+    let keyed = parse(&format!("{OPENAI}base_url = \"http://localhost:11434/v1\"")).unwrap();
+    assert_eq!(
+        keyed.routes.upstreams().next().unwrap().provider_key,
+        ProviderKey::Secret(Secret::Env("O".into()))
+    );
+    // Beside another, and with gateway tokens, unlike the caller's own.
+    let shared = Config::from_toml_str(&format!(
+        "[server]\nlisten = \"0.0.0.0:8080\"\n[auth]\naudience = \"wye\"\n\
+         signing_keys = [\"{PUBLIC_KEY}\"]\n[[upstreams]]\nid = \"openai\"\n{OPENAI}\
+         [[upstreams]]\nid = \"ollama\"\nprovider = \"openai\"\nstandby = true\n\
+         base_url = \"http://localhost:11434/v1\"\n"
+    ));
+    assert!(shared.is_ok(), "{shared:?}");
+    let elsewhere = parse("provider = \"openai\"\nbase_url = \"https://llm.example/v1\"\n");
     assert!(
-        parse("base_url = \"https://gw.example.com/v1beta\"\nprovider_key = { env = \"K\" }")
-            .is_ok()
+        elsewhere
+            .unwrap_err()
+            .to_string()
+            .starts_with("upstreams \"openai\": set provider_key")
     );
 }
 
@@ -399,7 +470,7 @@ fn claude_platform_on_aws_needs_a_workspace() {
         "provider = \"claude-platform-aws\"\nworkspace_id = \"wrkspc_01AbCdEf23GhIj\"",
     ))
     .unwrap();
-    let upstream = &claude(&ok).upstreams()[0];
+    let upstream = &anthropic(&ok).upstreams()[0];
     assert_eq!(upstream.provider, Provider::ClaudePlatformAws);
     assert_eq!(
         upstream.workspace_id.as_deref(),
@@ -411,8 +482,10 @@ fn claude_platform_on_aws_needs_a_workspace() {
             "provider = \"claude-platform-aws\"\nworkspace_id = \"ws-1\"",
             "wrkspc_ followed by",
         ),
-        ("workspace_id = \"wrkspc_1\"", "claude-platform-aws\" only"),
-        ("provider = \"vertex\"", "Vertex is planned"),
+        (
+            "provider = \"anthropic\"\nworkspace_id = \"wrkspc_1\"",
+            "claude-platform-aws\" only",
+        ),
         (
             "provider = \"bedrock\"\nworkspace_id = \"wrkspc_1\"",
             "claude-platform-aws\" only",
@@ -434,9 +507,9 @@ fn bedrock_takes_an_api_key_and_prefixes_model_ids() {
          base_url = \"https://bedrock-mantle.us-east-1.api.aws/anthropic\"\nprovider_key = { env = \"K\" }\n",
     )
     .unwrap();
-    let upstream = &claude(&config).upstreams()[0];
+    let upstream = &anthropic(&config).upstreams()[0];
     assert_eq!(upstream.provider, Provider::Bedrock);
-    assert_eq!(upstream.path_prefix, "/anthropic");
+    assert_eq!(upstream.path_prefix, "/anthropic/v1");
     assert!(!upstream.provider.bearer_key());
     assert_eq!(upstream.provider.model_prefix(), Some("anthropic."));
 }

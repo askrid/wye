@@ -23,7 +23,7 @@ jq -r 'select(.outcome != "completed")
 | `unknown field` | A name in the config is misspelt. The message has the line, and the names that exist |
 | `… is not a loopback address` | Only a gateway with [tokens](tokens.md) may listen beyond its own machine |
 
-`wye doctor` finds a misspelt name, a missing key or a provider it can't reach before you start anything.
+`wye doctor` finds a misspelt name, a missing key, a provider that doesn't answer, and most wrong addresses before you start anything.
 
 ## Answers from Wye
 
@@ -34,7 +34,7 @@ jq -r 'select(.outcome != "completed")
 | 403 | `… may not use the model …` | [The token or the config](tokens.md#models) doesn't allow it |
 | 403 | `… exceeds the output-token ceiling …` or `… is required: the output-token ceiling is …` | The request asks for more output than allowed, or doesn't say how much. [Claude Code and Codex](tokens.md#output-tokens) both run into this |
 | 403 | `a gateway without [auth] serves programs on this machine …` | The request came from a web page, or used a name other than `localhost` ([more](tokens.md#without-tokens)) |
-| 404 | `no route serves …` | The config has no provider for this API. The message says what to add |
+| 404 | `no upstream serves …` | The config has no provider for this API. The message says what to add |
 | 404 | `unsupported endpoint` | Wye passes on only [these](apps.md#what-goes-through). Up to 0.2 it's often the address, with [a `/v1` too many or too few](coding-agents.md#address-and-key) |
 | 408 | `request body stalled …` | Wye was waiting for the model's name in the request, and nothing came for a minute or it took over five |
 | 413 | `request body exceeds the gateway limit` | It's over 32 MiB, or the `max_request_body_bytes` you set |
@@ -43,7 +43,7 @@ jq -r 'select(.outcome != "completed")
 | 504 | `upstream did not respond in time` | The same, after waiting 10 minutes |
 | 529 | `gateway is …` | More requests at once than `max_concurrent_requests`, or too many bytes in them. The OpenAI endpoints get a 503. Clients try again by themselves |
 
-A 529 with any other message is the provider's.
+A 529 with any other message is the provider's, and so is any other 404. If every model gets such a 404, the provider's [`base_url`](providers.md#other-services) is wrong.
 
 ## When a provider fails
 

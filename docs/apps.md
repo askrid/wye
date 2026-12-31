@@ -61,7 +61,7 @@ client.messages.create(
 | `/v1/responses` | OpenAI's SDKs, and agents with OpenAI's models |
 | `/v1/chat/completions` | OpenAI's SDKs, and everything that copies its older API |
 
-Everything else gets a 404, including embeddings, batches and file uploads. Send those to the provider directly.
+Everything else gets a 404, including embeddings, batches and file uploads. Send those to the provider directly. `/v1/models` answers only if the config has [a list of models](models.md#a-list-of-models).
 
 A streamed chat completion reports its tokens only if the request has `stream_options={"include_usage": True}`. Wye doesn't add that, so without it the log has the request but no tokens.
 

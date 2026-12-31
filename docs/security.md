@@ -20,7 +20,7 @@ Only to the providers in the config, and to your OpenTelemetry collector if you 
 
 The request as it came, with these changes:
 
-- The caller's gateway token is replaced by the provider's key. A key for OpenAI also decides who pays, so the headers that name an organization or a project are dropped. For Claude Platform on AWS, your workspace is added.
+- The caller's gateway token is replaced by the provider's key, or taken out if the provider needs none. A key for OpenAI also decides who pays, so the headers that name an organization or a project are dropped. For Claude Platform on AWS, your workspace is added.
 - The model's name is replaced if you [mapped it](models.md), or if the provider has a name of its own for it.
 - Headers that only concern one connection are dropped, as any proxy does.
 - The provider is asked not to compress the answer, because Wye reads the token counts in it.

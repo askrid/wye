@@ -1,9 +1,9 @@
 # Every setting of Wye. https://askrid.github.io/wye/docs/config/ is made from
 # this file, and easier to read.
 #
-# As it stands, it runs Claude Code with a key for the Anthropic API, and every
-# value in use is the default. A line that begins with `#` and no space is a
-# setting that is off.
+# As it stands, it serves programs on this machine that speak the Anthropic API,
+# with a key of yours. Every value in use is the default, if there is one. A
+# line that begins with `#` and no space is a setting that is off.
 
 [server]
 # The address Wye listens on. If other machines can reach it, Wye needs
@@ -31,15 +31,17 @@ shutdown_grace = "30s"
 # Its name in the usage log and the price list. If you leave it out, that is
 # the provider's name. Two entries for one provider each need their own.
 #id = "anthropic"
-# `anthropic`, `claude-platform-aws`, `bedrock` or `openai`.
+# `anthropic`, `claude-platform-aws`, `bedrock` or `openai`. [Any other
+# service](https://askrid.github.io/wye/docs/providers/#other-services) with the
+# API of Anthropic or OpenAI is `anthropic` or `openai` too.
 provider = "anthropic"
-# Where its API is, without `/v1`. For `openai`, the default is
-# `https://api.openai.com`. The two on AWS have your region in the address and
-# no default: `https://aws-external-anthropic.<region>.api.aws` for
+# Where its API is, as the provider gives it for its SDK. For `openai`, the
+# default is `https://api.openai.com/v1`. The two on AWS have your region in the
+# address and no default: `https://aws-external-anthropic.<region>.api.aws` for
 # `claude-platform-aws`, and
 # `https://bedrock-mantle.<region>.api.aws/anthropic` for `bedrock`.
 base_url = "https://api.anthropic.com"
-# The key Wye uses there.
+# The key Wye uses there. A provider on the gateway's own machine needs none.
 provider_key = { env = "ANTHROPIC_API_KEY" }
 # Set this to `true` in place of `provider_key`, and Wye passes on what each
 # caller sends, such as your Claude login. The default is `false`. It works only
@@ -171,8 +173,9 @@ http_version = "auto"
 # counts.
 #when = [{ subjects = ["canary-*"], model = "claude-sonnet-5-5" }]
 
-# The models to list at `/v1/models`, which Claude Code can show in its
-# `/model` menu. A caller sees only those the token allows.
+# [The models to
+# list](https://askrid.github.io/wye/docs/models/#a-list-of-models) at
+# `/v1/models`. A caller sees only those the token allows.
 #[discovery]
 # Up to 1000. Only the `id` is needed. There can be a `description` too. Claude
 # Code ignores a model without `claude` or `anthropic` in its `id`.

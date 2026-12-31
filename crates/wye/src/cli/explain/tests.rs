@@ -23,7 +23,7 @@ fn session(id: &str) -> HeaderMap {
 fn config(key: &ring::signature::Ed25519KeyPair, extra_auth: &str) -> Config {
     Config::from_toml_str(&format!(
         "[server]\nlisten = \"127.0.0.1:8080\"\nmax_request_body_bytes = 200\n\
-         [[upstreams]]\nbase_url = \"https://api.anthropic.com\"\nprovider_key = {{ env = \"ANTHROPIC_API_KEY\" }}\n\
+         [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nprovider_key = {{ env = \"ANTHROPIC_API_KEY\" }}\n\
          [auth]\naudience = \"wye-prod\"\nsigning_keys = [\"{}\"]\n{extra_auth}\n\
          [cache_diagnostics]\nhash_key = {{ env = \"K\" }}",
         token::encode_public_key(key.public_key().as_ref())
@@ -192,7 +192,7 @@ fn explains_forwarding_and_each_refusal() {
 fn explains_alias_resolution_before_permissions() {
     let config = Config::from_toml_str(
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
-         [[upstreams]]\nbase_url = \"https://api.anthropic.com\"\nprovider_key = { env = \"K\" }\n\
+         [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nprovider_key = { env = \"K\" }\n\
          [[aliases]]\nname = \"coding\"\nmodel = \"claude-opus-5-5\"\n",
     )
     .unwrap();
@@ -209,7 +209,7 @@ fn explains_alias_resolution_before_permissions() {
 fn explains_upgrade_issues_per_target_without_refusing() {
     let config = Config::from_toml_str(
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
-         [[upstreams]]\nbase_url = \"https://api.anthropic.com\"\nprovider_key = { env = \"K\" }\n\
+         [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nprovider_key = { env = \"K\" }\n\
          [upgrade_check]\ntargets = [\"claude-opus-4-7\"]\n",
     )
     .unwrap();
@@ -247,12 +247,12 @@ fn explains_upgrade_issues_per_target_without_refusing() {
 fn shows_the_upstream_a_session_goes_to() {
     let config = Config::from_toml_str(
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
-         [[upstreams]]\nid = \"team-a\"\nbase_url = \"https://a.example\"\nprovider_key = { env = \"A\" }\n\
-         [[upstreams]]\nid = \"team-b\"\nbase_url = \"https://b.example\"\nprovider_key = { env = \"B\" }\n",
+         [[upstreams]]\nprovider = \"anthropic\"\nid = \"team-a\"\nbase_url = \"https://a.example\"\nprovider_key = { env = \"A\" }\n\
+         [[upstreams]]\nprovider = \"anthropic\"\nid = \"team-b\"\nbase_url = \"https://b.example\"\nprovider_key = { env = \"B\" }\n",
     )
     .unwrap();
     for session in ["s-1", "s-2", "s-3", "s-4"] {
-        let route = config.routes.claude.as_ref().unwrap();
+        let route = config.routes.anthropic.as_ref().unwrap();
         let picked = &route.upstreams()[route.pick(session.as_bytes())];
         let id = &*picked.id;
         let out = explain(
@@ -323,7 +323,7 @@ fn explains_responses_on_the_openai_route() {
          max_output_tokens = 1000\n\
          signing_keys = [\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"]\n\
          [[upstreams]]\nprovider = \"openai\"\nid = \"oa\"\n\
-         base_url = \"https://api.openai.com\"\nprovider_key = { env = \"OPENAI_API_KEY\" }\n",
+         provider_key = { env = \"OPENAI_API_KEY\" }\n",
     )
     .unwrap();
     let dev = || {
@@ -363,13 +363,70 @@ fn explains_responses_on_the_openai_route() {
         Some("max_output_tokens is required: the output-token ceiling is 1000")
     );
 
-    let no_claude = run(
+    let messages = run(
         "/v1/messages",
         br#"{"model":"claude-opus-5-5","max_tokens":1}"#,
     );
     assert_eq!(
-        no_claude.refused.as_ref().map(|r| r.2.as_str()),
-        Some("no route serves /v1/messages: add an [[upstreams]] entry")
+        messages.refused.as_ref().map(|r| r.2.as_str()),
+        Some(
+            "no upstream serves /v1/messages: add an [[upstreams]] entry with \
+             provider = \"anthropic\""
+        )
+    );
+}
+
+/// The address is the one the provider gives for its SDK, whatever version
+/// it has, and a provider on this machine gets no credential.
+#[test]
+fn explains_an_address_of_its_own_and_no_key() {
+    let report = |base_url: &str| {
+        let config = Config::from_toml_str(&format!(
+            "[[upstreams]]\nprovider = \"openai\"\nbase_url = \"{base_url}\"\n\
+             provider_key = {{ env = \"K\" }}\n"
+        ))
+        .unwrap();
+        let body = br#"{"model":"glm-5","messages":[]}"#;
+        let path = "/v1/chat/completions";
+        explain(
+            &config,
+            path,
+            CallerToken::None,
+            &HeaderMap::new(),
+            body,
+            NOW,
+            &[],
+        )
+        .report()
+    };
+    for (base_url, at) in [
+        (
+            "https://api.z.ai/api/paas/v4",
+            "https://api.z.ai/api/paas/v4/chat/completions",
+        ),
+        (
+            "https://api.perplexity.ai",
+            "https://api.perplexity.ai/chat/completions",
+        ),
+    ] {
+        let report = report(base_url);
+        assert!(
+            report.contains(&format!("upstream: POST {at}\n")),
+            "{report}"
+        );
+    }
+    let local = Config::from_toml_str(
+        "[[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"http://localhost:11434\"\n",
+    )
+    .unwrap();
+    let report = explain_messages(&local, CallerToken::None, b"{}").report();
+    assert!(
+        report.contains("upstream: POST http://localhost:11434/v1/messages\n"),
+        "{report}"
+    );
+    assert!(
+        report.contains("credential: none, for a provider on this machine"),
+        "{report}"
     );
 }
 
@@ -377,8 +434,8 @@ fn explains_responses_on_the_openai_route() {
 fn shows_the_price_that_applies_at_the_upstream() {
     let config = Config::from_toml_str(
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
-         [[upstreams]]\nid = \"aws\"\nbase_url = \"https://a.example\"\nprovider_key = { env = \"A\" }\n\
-         [[upstreams]]\nid = \"direct\"\nstandby = true\nbase_url = \"https://b.example\"\nprovider_key = { env = \"B\" }\n\
+         [[upstreams]]\nprovider = \"anthropic\"\nid = \"aws\"\nbase_url = \"https://a.example\"\nprovider_key = { env = \"A\" }\n\
+         [[upstreams]]\nprovider = \"anthropic\"\nid = \"direct\"\nstandby = true\nbase_url = \"https://b.example\"\nprovider_key = { env = \"B\" }\n\
          [pricing]\nversion = \"v1\"\n\
          [[pricing.prices]]\nmodels = [\"claude-opus-*\"]\nupstreams = [\"aws\"]\n\
          input = \"5.50\"\noutput = \"27.50\"\n\
@@ -415,7 +472,7 @@ fn shows_the_price_that_applies_at_the_upstream() {
 fn reads_the_body_in_the_servers_order() {
     let aliased = Config::from_toml_str(
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
-         [[upstreams]]\nbase_url = \"https://api.anthropic.com\"\nprovider_key = { env = \"K\" }\n\
+         [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nprovider_key = { env = \"K\" }\n\
          [[aliases]]\nname = \"coding\"\nmodel = \"claude-opus-5-5\"\n",
     )
     .unwrap();
@@ -467,8 +524,8 @@ fn reads_the_body_in_the_servers_order() {
 fn chat_completions_routes_by_the_session_an_agent_names() {
     let config = Config::from_toml_str(
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
-         [[upstreams]]\nprovider = \"openai\"\nid = \"a\"\nbase_url = \"https://api.openai.com\"\nprovider_key = { env = \"A\" }\n\
-         [[upstreams]]\nprovider = \"openai\"\nid = \"b\"\nbase_url = \"https://api.openai.com\"\nprovider_key = { env = \"B\" }\n",
+         [[upstreams]]\nprovider = \"openai\"\nid = \"a\"\nprovider_key = { env = \"A\" }\n\
+         [[upstreams]]\nprovider = \"openai\"\nid = \"b\"\nprovider_key = { env = \"B\" }\n",
     )
     .unwrap();
     let report = |lines: &[&str]| {
@@ -492,7 +549,7 @@ fn chat_completions_routes_by_the_session_an_agent_names() {
 fn a_passthrough_names_the_callers_credential() {
     let config = Config::from_toml_str(
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
-         [[upstreams]]\nbase_url = \"https://api.anthropic.com\"\nforward_caller_credential = true\n",
+         [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nforward_caller_credential = true\n",
     )
     .unwrap();
     let report = explain_messages(&config, CallerToken::None, b"{}").report();
@@ -516,7 +573,7 @@ fn a_passthrough_names_the_callers_credential() {
 fn a_web_pages_request_is_refused_without_auth() {
     let config = Config::from_toml_str(
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
-         [[upstreams]]\nbase_url = \"https://api.anthropic.com\"\nforward_caller_credential = true\n",
+         [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nforward_caller_credential = true\n",
     )
     .unwrap();
     let with = |lines: &[&str]| {

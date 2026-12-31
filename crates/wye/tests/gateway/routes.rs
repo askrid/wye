@@ -26,7 +26,7 @@ async fn sessions_stick_to_one_upstream_with_its_own_key() {
         UpstreamResources::new(UpstreamAuth::api_key("key-team-b").unwrap()),
     ]);
     let h = Harness::launch_config(&config("", &upstreams), resources, hits).await;
-    let route = h.config.routes.claude.as_ref().unwrap();
+    let route = h.config.routes.anthropic.as_ref().unwrap();
 
     let mut used = [false; 2];
     for i in 0..16 {

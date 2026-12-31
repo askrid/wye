@@ -207,33 +207,93 @@ async fn local_endpoints_and_unknown_paths() {
     let body = String::from_utf8(read_body(res).await.to_vec()).unwrap();
     assert!(body.starts_with(r#"{"error":{"#), "{body}");
     assert!(
-        body.contains("add an [[upstreams]] entry with provider = \\\"openai\\\""),
+        body.contains(
+            "no upstream serves /v1/chat/completions: add an [[upstreams]] entry with \
+             provider = \\\"openai\\\""
+        ),
         "{body}"
     );
     assert_eq!(h.upstream_hits.load(Ordering::Relaxed), 0);
 }
 
+/// `base_url` alone decides the version a provider gets: a client may send
+/// none, one, or two.
 #[tokio::test]
-async fn the_provider_gets_the_endpoints_own_path_however_it_was_spelled() {
-    for prefix in ["", "/anthropic"] {
+async fn the_provider_gets_its_own_address_however_the_client_spelled_the_path() {
+    for (provider, base, endpoint, expected) in [
+        ("anthropic", "", "/messages", "/v1/messages"),
+        (
+            "bedrock",
+            "/anthropic",
+            "/messages",
+            "/anthropic/v1/messages",
+        ),
+        ("openai", "/v1", "/responses", "/v1/responses"),
+        (
+            "openai",
+            "/api/paas/v4",
+            "/chat/completions",
+            "/api/paas/v4/chat/completions",
+        ),
+        ("openai", "", "/chat/completions", "/chat/completions"),
+    ] {
         let (handler, mut seen) = recording(|seen| seen.uri.to_string());
-        let hits = Arc::new(AtomicUsize::new(0));
-        let addr = spawn_upstream(handler, Arc::clone(&hits), None, None).await;
-        let entry = upstream(addr, "").replace(&addr.to_string(), &format!("{addr}{prefix}"));
-        let h = Harness::launch_config(&config("", &entry), keyed_resources(), hits).await;
-        for path in ["/messages", "/v1/messages", "/v1/v1/messages"] {
+        let write = |addr| {
+            let entry = format!(
+                "[[upstreams]]\nprovider = \"{provider}\"\nbase_url = \"http://{addr}{base}\"\n\
+                 provider_key = {{ env = \"UNUSED\" }}\n"
+            );
+            config("", &entry)
+        };
+        let h = Harness::configured(handler, write, keyed_resources()).await;
+        for version in ["", "/v1", "/v1/v1"] {
             for query in ["", "?beta=true"] {
-                let res = h
-                    .send(Request::post(format!("{path}{query}")), r#"{"model":"m"}"#)
-                    .await;
+                let sent = format!("{version}{endpoint}{query}");
+                let res = h.send(Request::post(&sent), r#"{"model":"m"}"#).await;
                 assert_eq!(res.status(), StatusCode::OK);
                 read_body(res).await;
-                let expected = format!("{prefix}/v1/messages{query}");
-                assert_eq!(seen.recv().await.unwrap(), expected, "{path}");
-                assert_eq!(h.usage_record().await["endpoint"], "/v1/messages");
+                assert_eq!(
+                    seen.recv().await.unwrap(),
+                    format!("{expected}{query}"),
+                    "{sent}"
+                );
+                assert_eq!(h.usage_record().await["endpoint"], format!("/v1{endpoint}"));
             }
         }
     }
+}
+
+/// A provider on this machine without a key gets none, and not what the
+/// caller sent either: with `[auth]` that is a gateway token.
+#[tokio::test]
+async fn a_provider_without_a_key_gets_no_credential() {
+    let (handler, mut rx) = recording(|seen| seen.headers);
+    let (addr, hits) = spawn_counted(handler).await;
+    let text = config(
+        "",
+        &format!("[[upstreams]]\nprovider = \"openai\"\nbase_url = \"http://{addr}/v1\"\n"),
+    );
+    let parsed = Config::from_toml_str(&text).unwrap();
+    let resources = Resources::resolve(&parsed, std::path::Path::new(".")).unwrap();
+    let h = Harness::launch_config(&text, resources, hits).await;
+    const NOT_SENT: [&str; 4] = [
+        "authorization",
+        "x-api-key",
+        "openai-organization",
+        "openai-project",
+    ];
+    let mut req = Request::post("/v1/chat/completions").header("x-session-id", "s-1");
+    for name in NOT_SENT {
+        req = req.header(name, "callers-own");
+    }
+    let res = h.send(req, r#"{"model":"qwen3-coder"}"#).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    read_body(res).await;
+    let headers = rx.recv().await.unwrap();
+    for name in NOT_SENT {
+        assert!(headers.get(name).is_none(), "{name}");
+    }
+    assert_eq!(headers["x-session-id"], "s-1");
 }
 
 #[tokio::test]
@@ -288,7 +348,7 @@ async fn a_provider_key_from_a_file_is_read_relative_to_the_config_and_trimmed()
     let text = config(
         "",
         &format!(
-            "[[upstreams]]\nbase_url = \"http://{addr}\"\n\
+            "[[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"http://{addr}\"\n\
              provider_key = {{ file = \"secrets/provider-key\" }}\n"
         ),
     );
