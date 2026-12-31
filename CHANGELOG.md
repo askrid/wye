@@ -48,6 +48,7 @@
 - An error at the start always names the upstream it is about.
 - A collector that hangs no longer makes a clean stop look like a crash in `wye service status`, and the records it didn't take are counted.
 - `wye explain` shows the date until which a token is valid, no longer a number of seconds. It refuses `--target-model` for a request to OpenAI's API, which it used to ignore.
+- `/healthz` and `/readyz` answer a `HEAD` request too, which some uptime checkers send. It got a 404.
 - If `listen` isn't an IP address and a port, as in `localhost:8080`, the error shows what it should look like.
 - Errors and `wye policy-diff` speak of the Anthropic API and the OpenAI API instead of the Claude route and the OpenAI route.
 - `wye run claude` turns on Claude Code's streaming of tool input, which it leaves off at any address but Anthropic's own. Without it, a long file write looks like a hang.

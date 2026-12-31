@@ -261,14 +261,11 @@ async fn local_endpoints_and_unknown_paths() {
         h.send(Request::head("/api/hello"), "").await.status(),
         StatusCode::OK
     );
-    assert_eq!(
-        h.send(Request::get("/healthz"), "").await.status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        h.send(Request::get("/readyz"), "").await.status(),
-        StatusCode::OK
-    );
+    for request in [Request::get, Request::head] {
+        for path in ["/healthz", "/readyz"] {
+            assert_eq!(h.send(request(path), "").await.status(), StatusCode::OK);
+        }
+    }
     // An unknown path gets Anthropic's error shape.
     let res = h.send(Request::post("/v1/unknown"), "{}").await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);

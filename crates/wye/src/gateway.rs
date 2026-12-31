@@ -234,11 +234,15 @@ impl Gateway {
         match (method, path) {
             // Claude Code's best-effort connection warm-up probe; carries no data.
             (&Method::HEAD, "/api/hello") => empty(StatusCode::OK),
-            (&Method::GET, crate::HEALTH_PATH) => empty(StatusCode::OK),
-            (&Method::GET, "/readyz") if self.draining.load(Ordering::Relaxed) => {
-                empty(StatusCode::SERVICE_UNAVAILABLE)
+            // Uptime checkers ask with either method.
+            (&Method::GET | &Method::HEAD, crate::HEALTH_PATH) => empty(StatusCode::OK),
+            (&Method::GET | &Method::HEAD, "/readyz") => {
+                empty(if self.draining.load(Ordering::Relaxed) {
+                    StatusCode::SERVICE_UNAVAILABLE
+                } else {
+                    StatusCode::OK
+                })
             }
-            (&Method::GET, "/readyz") => empty(StatusCode::OK),
             #[cfg(feature = "alloc-stats")]
             (&Method::GET, "/debug/alloc") => {
                 responses::json(Bytes::from(crate::alloc_stats::snapshot().to_json()))
