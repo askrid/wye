@@ -39,7 +39,7 @@ The line in the middle keeps your callers' IP addresses from going on to the pro
 - Raise the idle timeout. Wye waits up to 2 minutes for the next piece of a stream, and up to 10 for an answer that isn't streamed. An AWS load balancer hangs up after 60 seconds unless you change it.
 - Exempt `/v1/messages` from a web application firewall. It can take the code in a prompt for an attack and answer 403.
 
-An AWS load balancer can also answer with a 502 of its own now and then. That happens [when it reuses a connection](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-troubleshooting.html#http-502-issues) at the moment Wye closes it, which Wye does after 30 idle seconds. Claude Code and the SDKs send such a request again by themselves.
+A load balancer also answers with a 502 of its own [when it reuses a connection](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-troubleshooting.html#http-502-issues) at the moment Wye closes it. Wye closes an idle connection after 620 seconds, and Wye 0.2 after 30, so let your load balancer do it sooner. Claude Code and the SDKs send such a request again by themselves.
 
 ## Without a container
 

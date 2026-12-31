@@ -159,6 +159,23 @@ async fn shutdown_drains_then_stops_within_the_deadline() {
     }
 }
 
+/// Google's load balancers send requests over a connection that was idle for
+/// up to 600 seconds, and lose one if the gateway closes it first.
+#[tokio::test]
+async fn a_connection_serves_requests_ten_minutes_apart() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let h = Harness::provider_key(ok()).await;
+    let request = b"GET /healthz HTTP/1.1\r\nhost: localhost\r\n\r\n";
+    let mut client = h.raw(request).await;
+    assert_ne!(client.read(&mut [0; 512]).await.unwrap(), 0);
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(600)).await;
+    tokio::time::resume();
+    client.write_all(request).await.unwrap();
+    assert_ne!(client.read(&mut [0; 512]).await.unwrap(), 0, "closed");
+}
+
 /// Clients keep connections for their next request, and some don't notice
 /// when one closes.
 #[tokio::test]

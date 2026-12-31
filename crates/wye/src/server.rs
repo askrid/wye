@@ -45,6 +45,17 @@ const MAX_CONNECTION_BUFFER: usize = 32 * 1024;
 /// clients usually sit behind a load balancer less than a millisecond away.
 const CLIENT_SEND_BUFFER: usize = 128 * 1024;
 
+/// How long a client connection may wait for the headers of a request, from
+/// its start or since the last answer.
+///
+/// A load balancer keeps idle connections and sends the next request over
+/// one, so it has to be the side that closes them. Closed here first, a
+/// request already on its way is lost, and the balancer answers with a 502.
+/// Google's keep theirs for 600 seconds, which can't be changed. AWS's do for
+/// 60 unless set otherwise, and Caddy for 120.
+/// What an idle connection costs is bounded by `max_connections`.
+const CLIENT_IDLE_TIMEOUT: Duration = Duration::from_secs(620);
+
 /// How long `serve` waits for the usage log to be written after connections close.
 const LOG_FLUSH_TIMEOUT: Duration = Duration::from_secs(1);
 /// The pause after an accept error that is not one connection's (out of file
@@ -83,6 +94,7 @@ pub async fn serve(
     let graceful = GracefulShutdown::new();
     let mut http = http1::Builder::new();
     http.timer(TokioTimer::new());
+    http.header_read_timeout(CLIENT_IDLE_TIMEOUT);
     http.max_buf_size(MAX_CONNECTION_BUFFER);
     // Owns every connection task; aborted after the grace period.
     let mut connections = JoinSet::new();
