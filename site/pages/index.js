@@ -239,10 +239,11 @@ function start() {
     began ??= now;
     const ms = Math.min(now - (last ?? now), 50);
     last = now;
-    const { clientWidth: width, clientHeight: height } = canvas;
+    const { clientWidth: width, clientHeight: tall } = canvas;
     if (!width) return;
-    // The canvas is as high as the window, and the belt is the page. On a phone
-    // both are only as high as the box, which has the threads as a whole.
+    // The canvas is a fifth higher than the window, and the belt is the page. On
+    // a phone the box, which has the threads as a whole, is both.
+    const height = Math.round(tall / 1.2);
     const length = box.clientHeight - height;
     // The coils need a size even where the window has next to none, or a thread
     // would never get to the foot of the page.
@@ -279,9 +280,10 @@ function start() {
     drawn = state;
 
     // Scrolling moves the canvas along with the words until the next frame. So
-    // it begins a little above the window, and there is still something there.
-    const top = Math.round((down - 0.06 * height) * scale) / scale;
-    const [wide, high] = [width, height].map((side) => Math.round(side * scale));
+    // it begins far above the window, and a fast scroll up still finds threads
+    // there. Below their ends it has nothing to show.
+    const top = Math.round((down - 0.26 * height) * scale) / scale;
+    const [wide, high] = [width, tall].map((side) => Math.round(side * scale));
     if (canvas.width !== wide || canvas.height !== high) Object.assign(canvas, { width: wide, height: high });
     canvas.style.transform = `translateY(${top}px)`;
 
@@ -293,13 +295,13 @@ function start() {
     }
     // A loop lands up to 4 above and 2 below its place on the belt.
     const { first } = laid.stretches.find(({ to }) => to > top / radius - 2);
-    const { past } = laid.stretches.find(({ to }) => to >= Math.min(end, (top + height) / radius + 4) + 0.5);
+    const { past } = laid.stretches.find(({ to }) => to >= Math.min(end, (top + tall) / radius + 4) + 0.5);
 
     const [ink, paper] = [color, backgroundColor].map((tone) => tone.match(/[\d.]+/g).slice(0, 3).map((part) => part / 255));
     gl.viewport(0, 0, wide, high);
     gl.clearColor(...paper, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    set("page", 2 * radius / width, 2 * radius / height, top / radius, 1 / radius / scale);
+    set("page", 2 * radius / width, 2 * radius / tall, top / radius, 1 / radius / scale);
     set("hand", ...hand, 1.2 * pushed);
     set("ink", ...ink);
     set("paper", ...paper);
