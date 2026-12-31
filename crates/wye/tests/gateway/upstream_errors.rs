@@ -152,22 +152,24 @@ async fn an_http2_goaway_refusing_the_request_is_goaway_with_its_code() {
 /// After the headers Wye cannot answer with its own status: the record is
 /// `truncated`, with why.
 #[tokio::test]
-async fn a_response_cut_after_its_headers_is_truncated_and_closed() {
-    let addr = by_hand(|mut stream| async move {
-        let head = b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
-                     transfer-encoding: chunked\r\n\r\n2\r\n{\"\r\n";
-        let _ = stream.write_all(head).await;
-        drop(stream);
-    })
-    .await;
-    let h = gateway(&format!("http://{addr}"), None, "").await;
-    let res = h.send(messages(), "{}").await;
-    assert_eq!(res.status(), StatusCode::OK);
-    let body = tokio::time::timeout(WAIT, res.into_body().collect())
-        .await
-        .unwrap();
-    assert!(body.is_err(), "the cut reaches the client");
-    let record = h.usage_record().await;
-    assert_eq!(record["outcome"], "truncated");
-    assert_eq!(record["upstream_error"], "closed");
+async fn a_response_that_breaks_after_its_headers_is_truncated_with_why() {
+    for (rest, why) in [("", "closed"), ("no size\r\n", "protocol")] {
+        let addr = by_hand(move |mut stream| async move {
+            let head = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
+                        transfer-encoding: chunked\r\n\r\n2\r\n{\"\r\n";
+            let _ = stream.write_all(format!("{head}{rest}").as_bytes()).await;
+            drop(stream);
+        })
+        .await;
+        let h = gateway(&format!("http://{addr}"), None, "").await;
+        let res = h.send(messages(), "{}").await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = tokio::time::timeout(WAIT, res.into_body().collect())
+            .await
+            .unwrap();
+        assert!(body.is_err(), "the break reaches the client");
+        let record = h.usage_record().await;
+        assert_eq!(record["outcome"], "truncated");
+        assert_eq!(record["upstream_error"], why);
+    }
 }

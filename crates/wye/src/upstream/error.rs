@@ -38,16 +38,16 @@ pub(crate) enum UpstreamError {
     /// The connection was reset (TCP RST).
     Reset,
     /// The operating system dropped the connection: the upstream stopped
-    /// acknowledging what Wye sent (`ETIMEDOUT`), or its network or host
-    /// became unreachable.
+    /// acknowledging what Wye sent (`ETIMEDOUT`), its network or host became
+    /// unreachable, or this machine lost its address.
     Lost,
     /// The upstream ended the HTTP/2 connection with a `GOAWAY` that did not
     /// cover the request.
     GoAway(H2Code),
     /// The upstream reset the request's HTTP/2 stream (`RST_STREAM`).
     StreamReset(H2Code),
-    /// The upstream broke HTTP: an unreadable response head, or an HTTP/2
-    /// frame Wye's client refused.
+    /// The upstream broke TLS or HTTP: a record, a response head, or a chunk
+    /// that cannot be read, or an HTTP/2 frame Wye's client refused.
     Protocol,
     /// Any other failure after connecting.
     Other,
@@ -267,13 +267,15 @@ fn connect_link(e: &(dyn Error + 'static)) -> Option<UpstreamError> {
 /// The kind one link of a failure on an open connection names.
 fn connected_link(e: &(dyn Error + 'static)) -> Option<UpstreamError> {
     if let Some(h2) = e.downcast_ref::<h2::Error>() {
+        if let Some(io) = h2.get_io() {
+            return connected_io(io.kind());
+        }
         let code = h2.reason().map_or(H2Code(u32::MAX), |r| H2Code(r.into()));
-        return Some(match h2.get_io() {
-            Some(io) => connected_io(io.kind()).unwrap_or(UpstreamError::Other),
-            None if h2.is_go_away() && h2.is_remote() => UpstreamError::GoAway(code),
-            None if h2.is_reset() && h2.is_remote() => UpstreamError::StreamReset(code),
+        return Some(match h2.is_remote() {
+            true if h2.is_go_away() => UpstreamError::GoAway(code),
+            true if h2.is_reset() => UpstreamError::StreamReset(code),
             // h2 itself found the peer's frames invalid.
-            None => UpstreamError::Protocol,
+            _ => UpstreamError::Protocol,
         });
     }
     if let Some(hyper) = e.downcast_ref::<hyper::Error>() {
@@ -288,7 +290,8 @@ fn connected_link(e: &(dyn Error + 'static)) -> Option<UpstreamError> {
 }
 
 /// The kind an I/O error on an open connection names. h2 reports a
-/// connection that reached its end as a broken pipe.
+/// connection that reached its end as a broken pipe, and hyper and rustls
+/// report bytes they cannot read as invalid data or input.
 fn connected_io(kind: io::ErrorKind) -> Option<UpstreamError> {
     match kind {
         io::ErrorKind::UnexpectedEof | io::ErrorKind::BrokenPipe => Some(UpstreamError::Closed),
@@ -298,7 +301,10 @@ fn connected_io(kind: io::ErrorKind) -> Option<UpstreamError> {
         io::ErrorKind::TimedOut
         | io::ErrorKind::NetworkUnreachable
         | io::ErrorKind::HostUnreachable
-        | io::ErrorKind::NetworkDown => Some(UpstreamError::Lost),
+        | io::ErrorKind::NetworkDown
+        | io::ErrorKind::AddrNotAvailable
+        | io::ErrorKind::NotConnected => Some(UpstreamError::Lost),
+        io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput => Some(UpstreamError::Protocol),
         _ => None,
     }
 }
@@ -350,15 +356,40 @@ mod tests {
             connected(io::ErrorKind::ConnectionReset),
             Some(UpstreamError::Reset)
         );
-        assert_eq!(
-            connected(io::ErrorKind::TimedOut),
-            Some(UpstreamError::Lost)
-        );
+        for lost in [io::ErrorKind::TimedOut, io::ErrorKind::AddrNotAvailable] {
+            assert_eq!(connected(lost), Some(UpstreamError::Lost));
+        }
         assert_eq!(connected(io::ErrorKind::Other), None);
         assert_eq!(
             UpstreamError::of_body(&IdleTimeout),
             UpstreamError::IdleTimeout
         );
+    }
+
+    /// Under HTTP/2 too, an I/O error without a name stays unnamed, so that
+    /// the message log gets the whole of it.
+    #[tokio::test]
+    async fn an_io_error_under_http2_is_named_by_its_kind() {
+        struct Broken(io::ErrorKind);
+        impl tokio::io::AsyncRead for Broken {
+            fn poll_read(
+                self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+                _: &mut tokio::io::ReadBuf<'_>,
+            ) -> std::task::Poll<io::Result<()>> {
+                std::task::Poll::Ready(Err(self.0.into()))
+            }
+        }
+        for (kind, named) in [
+            (io::ErrorKind::ConnectionReset, Some(UpstreamError::Reset)),
+            (io::ErrorKind::InvalidData, Some(UpstreamError::Protocol)),
+            (io::ErrorKind::Other, None),
+        ] {
+            let io = tokio::io::join(Broken(kind), tokio::io::sink());
+            let e = h2::server::handshake(io).await.err().unwrap();
+            assert!(e.get_io().is_some(), "{e:?}");
+            assert_eq!(first(&e, connected_link), named);
+        }
     }
 
     #[test]

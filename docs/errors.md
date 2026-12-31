@@ -59,7 +59,7 @@ The caller sees only that it failed, as a 502, a 504 or an answer that breaks of
 | `idle_timeout` | A stream was silent for 2 minutes |
 | `closed`, `reset`, `lost` | The connection ended while Wye was waiting or reading |
 | `goaway`, `stream_reset` | The provider broke off over HTTP/2, and `h2_error_code` has its reason |
-| `protocol` | What came back wasn't valid HTTP |
+| `protocol` | What came back wasn't valid TLS or HTTP |
 | `connect_other`, `other` | None of these. The gateway's messages have the whole error |
 
 The three waiting times are [settings of each upstream](config.md).
