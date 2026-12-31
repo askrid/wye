@@ -67,7 +67,7 @@ pub fn run_keygen(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
     let out = match parsed.value("out") {
         Some(out) => out.into(),
         None => {
-            let out = files::in_home(SIGNING_KEY_FILE, "pass --out <path>", env)?;
+            let out = files::in_home(SIGNING_KEY_FILE, env)?;
             if out.symlink_metadata().is_ok() {
                 return Err(format!(
                     "{} exists, and `wye token issue` signs with it; for another key, \
@@ -119,7 +119,7 @@ pub fn run_issue(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
     let key = match parsed.value("signing-key") {
         Some(key) => key.into(),
         None => {
-            let key = files::in_home(SIGNING_KEY_FILE, "pass --signing-key <path>", env)?;
+            let key = files::in_home(SIGNING_KEY_FILE, env)?;
             if key.symlink_metadata().is_err() {
                 return Err(format!(
                     "no signing key at {}: pass --signing-key <path>, or make one with \
@@ -138,7 +138,7 @@ pub fn run_issue(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
         max_output_tokens,
     };
     let key = read_key(&key)?;
-    let issued = found.named(issue(&request, &key, &found.config, super::unix_secs()?))?;
+    let issued = found.named(issue(&request, &key, &found.config, crate::utc::now()))?;
     match parsed.value("out") {
         Some(out) => {
             let line = format!("{issued}\n");

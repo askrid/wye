@@ -14,12 +14,12 @@ jq -r 'select(.outcome != "completed")
 
 ## The gateway isn't running
 
-`wye run` then says `no gateway at http://127.0.0.1:9930`. If you installed the service, `wye service status` tells you its state and `~/.wye/wye.log` ends with the reason:
+`wye start` starts it. If it doesn't stay up, `wye status` shows its last message, which is also the end of `~/.wye/wye.log`:
 
 | Message | What to do |
 |---|---|
-| `the port is in use` | Something else has the port, often another gateway. Stop it, or change `listen` in the config and set `WYE_URL` to the new address |
-| `environment variable … is not set` | A service doesn't see your shell's variables. Put the key in a file and write `provider_key = { file = "anthropic.key" }` |
+| `the port is in use` | Another program has the port, or another gateway. Stop it, or change `listen` in the config |
+| `environment variable … is not set` | Set it where the gateway starts. In the background it doesn't get your shell's variables, so put the key in a file and write `provider_key = { file = "anthropic.key" }` |
 | `unknown field` | A name in the config is misspelt. The message has the line, and the names that exist |
 | `… is not a loopback address` | Only a gateway with [tokens](tokens.md) may listen beyond its own machine |
 

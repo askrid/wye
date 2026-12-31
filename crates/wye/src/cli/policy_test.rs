@@ -80,7 +80,7 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
         Some(dir) => PathBuf::from(dir),
         None => found.dir().join(files::POLICY_TESTS_DIR),
     };
-    let (report, passed) = policy_test(&found.config, &dir, super::unix_secs()?)?;
+    let (report, passed) = policy_test(&found.config, &dir, crate::utc::now())?;
     Ok(super::checked(&found.about(env, &report), passed))
 }
 

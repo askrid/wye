@@ -13,7 +13,7 @@ pub const SIGNING_KEY_FILE: &str = "signing.key";
 /// The usage log: where `wye serve` keeps usage records and `wye report`
 /// reads them.
 pub const USAGE_LOG_FILE: &str = "usage.jsonl";
-/// The message log: where `wye service` keeps the gateway's own messages.
+/// The message log: what the gateway in the background has to say.
 pub const MESSAGE_LOG_FILE: &str = "wye.log";
 /// Where `wye policy-test` looks for cases, next to the config.
 pub const POLICY_TESTS_DIR: &str = "policy-tests";
@@ -43,15 +43,25 @@ impl Found {
     /// caller's credentials go, so the one in a repository just cloned must
     /// not apply unless it is named. A message then says so.
     pub fn new(parsed: &Parsed<'_>, env: &impl Env) -> Result<Self, String> {
-        let path = match parsed.value("config") {
-            Some(path) => path.into(),
-            None => in_home(CONFIG_FILE, "pass -c <path>", env)?,
-        };
-        // A link to a file that is gone is a config that can't be read.
-        let written = parsed.value("config").is_some() || path.symlink_metadata().is_ok();
-        if !written && Path::new(CONFIG_FILE).exists() {
+        if let Some(path) = parsed.value("config") {
+            return Ok(Self {
+                config: load(Path::new(path))?,
+                path: path.into(),
+                written: true,
+            });
+        }
+        let found = Self::home(env)?;
+        if !found.written && Path::new(CONFIG_FILE).exists() {
             super::tell("wye: ./wye.toml is read only when you name it: -c wye.toml\n");
         }
+        Ok(found)
+    }
+
+    /// The config in the home directory, else the defaults.
+    pub fn home(env: &impl Env) -> Result<Self, String> {
+        let path = in_home(CONFIG_FILE, env)?;
+        // A link to a file that is gone is a config that can't be read.
+        let written = path.symlink_metadata().is_ok();
         let config = if written {
             load(&path)?
         } else {
@@ -109,21 +119,17 @@ pub fn tilde(path: &Path, env: &impl Env) -> String {
     }
 }
 
-/// The file `name` in the home directory; `flag` is how to do without one.
-pub fn in_home(name: &str, flag: &str, env: &impl Env) -> Result<PathBuf, String> {
+/// The file `name` in the home directory.
+pub fn in_home(name: &str, env: &impl Env) -> Result<PathBuf, String> {
     home(env)
         .map(|home| home.join(name))
-        .ok_or_else(|| format!("no home directory: {flag}"))
+        .ok_or_else(|| "no home directory: set WYE_HOME".to_owned())
 }
 
 /// Where the usage log is unless `--usage-log` says otherwise. Its directory
 /// is made if it is missing.
 pub fn usage_log(env: &impl Env) -> Result<PathBuf, String> {
-    let log = in_home(
-        USAGE_LOG_FILE,
-        "pass --usage-log <path>, or - for stdout",
-        env,
-    )?;
+    let log = in_home(USAGE_LOG_FILE, env)?;
     super::create_private_dir(config_dir(&log))?;
     Ok(log)
 }
@@ -146,29 +152,13 @@ pub fn config_dir(path: &Path) -> &Path {
     path.parent().unwrap_or(Path::new("."))
 }
 
-/// The gateway token a client presents: the one in the file `token_file`
-/// (`--token-file`), else the one in `$WYE_TOKEN`, where an empty one is an
-/// error rather than no token.
-pub fn caller_token(token_file: Option<&str>, env: &impl Env) -> Result<Option<String>, String> {
-    match token_file {
-        Some(path) => read_token(path).map(Some),
-        None => match env("WYE_TOKEN") {
-            Some(token) if token.is_empty() => Err("the gateway token is empty".into()),
-            token => Ok(token),
-        },
+/// The gateway token in `$WYE_TOKEN`. An empty one is an error rather than no
+/// token: the command that should have printed it has failed.
+pub fn caller_token(env: &impl Env) -> Result<Option<String>, String> {
+    match env("WYE_TOKEN") {
+        Some(token) if token.is_empty() => Err("$WYE_TOKEN is empty".into()),
+        token => Ok(token),
     }
-}
-
-/// The gateway token in the file `path`.
-fn read_token(path: &str) -> Result<String, String> {
-    let token = std::fs::read_to_string(path)
-        .map_err(|e| format!("cannot read {path}: {e}"))?
-        .trim()
-        .to_owned();
-    if token.is_empty() {
-        return Err(format!("{path}: the gateway token is empty"));
-    }
-    Ok(token)
 }
 
 #[cfg(test)]
@@ -252,7 +242,7 @@ mod tests {
         }
         assert_eq!(
             find(&[], &|_: &str| None).err().unwrap(),
-            "no home directory: pass -c <path>"
+            "no home directory: set WYE_HOME"
         );
     }
 }

@@ -30,8 +30,8 @@ use super::{
 };
 use crate::{
     auth::token_from,
-    log_files::readable,
     usage_log::{CLAUDE_CODE_SESSION_ID, session_id},
+    utc::{self, readable},
 };
 
 /// The gateway token a request carries.
@@ -54,9 +54,9 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
     let endpoint = parsed.value("endpoint").unwrap_or("/v1/messages");
     let headers =
         request_headers(parsed.value("session"), &parsed.values("header")).map_err(Error::Usage)?;
-    let token = match (parsed.value("token-file"), token_from(&headers)) {
-        (None, Some(token)) => Some(token.to_owned()),
-        (file, _) => files::caller_token(file, env)?,
+    let token = match token_from(&headers) {
+        Some(token) => Some(token.to_owned()),
+        None => files::caller_token(env)?,
     };
     let targets = parsed
         .values("target-model")
@@ -87,7 +87,7 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
         }
     };
     if token.is_none() && config.auth.is_some() {
-        super::tell("no gateway token given: --token-file, $WYE_TOKEN or -H names one\n");
+        super::tell("no gateway token given: put it in $WYE_TOKEN, or in a header with -H\n");
     }
     let caller = match (token.as_deref(), &verifier) {
         (Some(token), Some(verifier)) => CallerToken::Token(token, verifier),
@@ -99,7 +99,7 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
         caller,
         &headers,
         &body,
-        super::unix_secs()?,
+        utc::now(),
         &targets,
     );
     Ok(super::act_on(

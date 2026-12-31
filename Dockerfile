@@ -74,9 +74,9 @@ LABEL org.opencontainers.image.title=wye \
 COPY --from=libgcc / /
 COPY --from=binary /wye /usr/local/bin/wye
 EXPOSE 8080
-# No curl in the image: wye probes itself.
+# No curl in the image: wye asks the gateway itself.
 HEALTHCHECK --interval=10s --timeout=6s --start-period=5s \
-    CMD ["/usr/local/bin/wye", "probe", "http://127.0.0.1:8080/readyz"]
+    CMD ["/usr/local/bin/wye", "status"]
 ENTRYPOINT ["/usr/local/bin/wye"]
 # The config is named, so that a missing one is an error. Without it the
 # gateway would serve only the container's own programs.

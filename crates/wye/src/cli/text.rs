@@ -38,6 +38,17 @@ pub fn plural(n: u64, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
+/// A time that has passed, in seconds, as people say it: "3 hours".
+pub fn lasting(secs: u64) -> String {
+    let (n, unit) = match secs {
+        0..60 => (secs, "second"),
+        60..3600 => (secs / 60, "minute"),
+        3600..86_400 => (secs / 3600, "hour"),
+        _ => (secs / 86_400, "day"),
+    };
+    plural(n, unit, &format!("{unit}s"))
+}
+
 /// Model patterns as a config lists them.
 pub fn model_list(patterns: &[gateway_core::policy::ModelPattern]) -> String {
     patterns

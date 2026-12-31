@@ -73,10 +73,7 @@ fn mistakes_are_named() {
 #[test]
 fn what_follows_a_program_is_the_programs() {
     let run = command("run");
-    let parsed = run
-        .parse(&["--url", "https://gw", "claude", "-p", "fix", "--url", "x"])
-        .unwrap();
-    assert_eq!(parsed.value("url"), Some("https://gw"));
+    let parsed = run.parse(&["claude", "-p", "fix", "--url", "x"]).unwrap();
     assert_eq!(parsed.positional, ["claude", "-p", "fix", "--url", "x"]);
     for line in [
         &["claude", "--", "--help"][..],
@@ -88,8 +85,8 @@ fn what_follows_a_program_is_the_programs() {
     // In front of the program they are Wye's.
     assert_eq!(run.parse(&["--help", "claude"]), Err(ArgsError::Help));
     assert_eq!(
-        run.parse(&["--ulr", "https://gw", "claude"]),
-        Err(ArgsError::Usage("unknown option --ulr".into()))
+        run.parse(&["--url", "https://gw", "claude"]),
+        Err(ArgsError::Usage("unknown option --url".into()))
     );
 }
 
@@ -175,8 +172,6 @@ fn a_shared_flag_reads_the_same_in_every_command() {
             .map(|c| c.name)
             .collect::<Vec<_>>()
     };
-    assert_eq!(takes("token-file"), ["run", "explain"]);
-    assert_eq!(takes("yes"), ["service install", "service uninstall"]);
     assert!(takes("config").contains(&"init"));
 }
 
@@ -216,7 +211,7 @@ fn a_missing_argument_is_one_line_that_says_what_to_run() {
         ))
     );
     assert_eq!(
-        command("run").parse(&["--url", "https://gw"]),
+        command("run").parse(&[]),
         Err(ArgsError::Missing(
             "missing <program>: what to start, as in `wye run claude`".into()
         ))

@@ -28,7 +28,7 @@ use super::{
     files::{self, USAGE_LOG_FILE},
     paint::Paint,
 };
-use crate::{log_files, usage_log::NO_USAGE};
+use crate::{log_files, usage_log::NO_USAGE, utc};
 
 mod render;
 
@@ -329,7 +329,7 @@ impl Window {
     fn parse(since: Option<&str>, now: u64) -> Result<Self, String> {
         let since = since
             .map(|when| {
-                log_files::midnight(when)
+                utc::midnight(when)
                     .or_else(|| duration_secs(when).map(|ago| now.saturating_sub(ago)))
                     .map(|secs| secs.saturating_mul(1000))
                     .ok_or_else(|| {
@@ -355,7 +355,7 @@ impl Window {
     /// records.
     fn show(self) -> Option<String> {
         self.since
-            .map(|since| format!("since {}", log_files::readable(since / 1000)))
+            .map(|since| format!("since {}", utc::readable(since / 1000)))
     }
 }
 
@@ -578,7 +578,7 @@ impl Summary {
 /// in the home directory with its rotated files, printed.
 pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
     let mut summary = Summary {
-        window: Window::parse(parsed.value("since"), super::unix_secs()?).map_err(Error::Usage)?,
+        window: Window::parse(parsed.value("since"), utc::now()).map_err(Error::Usage)?,
         ..Summary::default()
     };
     let paths = match parsed.positional.as_slice() {
@@ -600,7 +600,7 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
 /// The usage log in the home directory and its rotated files, oldest first:
 /// rotated ones by name (their UTC times), then the log itself.
 fn home_logs(env: &impl Env) -> Result<Vec<PathBuf>, String> {
-    let log = files::in_home(USAGE_LOG_FILE, "pass a usage log", env)?;
+    let log = files::in_home(USAGE_LOG_FILE, env)?;
     let mut paths: Vec<PathBuf> = std::fs::read_dir(log.parent().unwrap_or(Path::new(".")))
         .into_iter()
         .flatten()
@@ -616,8 +616,8 @@ fn home_logs(env: &impl Env) -> Result<Vec<PathBuf>, String> {
     } else if paths.is_empty() {
         let log = files::tilde(&log, env);
         return Err(format!(
-            "no usage log at {log}: `wye service install` keeps one, as does \
-             `wye serve --usage-log {log}`; or pass a usage log, or - for standard input"
+            "no usage log at {log} yet. The gateway writes a line there for each request. \
+             For another log, name its file, or - for standard input"
         ));
     }
     Ok(paths)

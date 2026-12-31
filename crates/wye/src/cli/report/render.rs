@@ -29,9 +29,8 @@ pub(super) fn render(s: &Summary, paint: Paint) -> String {
     if s.total.requests == 0 {
         out.push_str(&wrap(
             &format!(
-                "No request records{window}{}. The gateway writes one per request to \
-                 stdout, or to the file named by `wye serve --usage-log`; \
-                 `wye service install` keeps them.",
+                "No request records{window}{}. The gateway writes one to its usage log \
+                 for each request it gets.",
                 skipped(s),
             ),
             0,

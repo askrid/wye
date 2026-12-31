@@ -115,7 +115,7 @@ cache_write = "0.625"
 cache_write_long = "1.00"
 ```
 
-Then run `wye doctor` and `wye service restart`. Requests get a cost from then on, and earlier lines stay without one. [OpenAI's prices](https://developers.openai.com/api/docs/pricing) go in the same way.
+Then run `wye start`, or `wye service restart` in Wye 0.2. Requests get a cost from then on, and earlier lines stay without one. [OpenAI's prices](https://developers.openai.com/api/docs/pricing) go in the same way.
 
 `cache_write` is the price of writing to the cache for the usual time, which is five minutes at Anthropic and 30 at OpenAI. `cache_write_long` is for the longer one, an hour and 12 hours. In Wye 0.2, they are called `cache_write_5m` and `cache_write_1h`.
 

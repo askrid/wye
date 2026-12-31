@@ -4,17 +4,20 @@
 
 | Command | What it does |
 |---|---|
-| `wye init` | Writes a [config](start.md#choosing-a-setup) to start from |
-| `wye service` | Runs the gateway in the background: `install`, `status`, `restart`, `uninstall` |
-| `wye serve` | Runs it in the foreground |
-| `wye run` | [Starts a program](#wye-run) with the gateway's address |
+| `wye run` | [Starts a program](#wye-run) through the gateway |
+| `wye start` | Runs the gateway [in the background](#wye-start), now and at every login |
+| `wye stop` | Stops it, and removes the service |
+| `wye status` | Shows whether it runs, and where its files are |
 | `wye report` | Sums up the [usage log](usage.md) |
+| `wye serve` | Runs the gateway in the foreground, as on [a server](server.md) |
+| `wye init` | Writes a [config](start.md#choosing-a-setup) to start from |
 | `wye token` | Makes signing keys and [tokens](tokens.md): `keygen`, `issue` |
 | `wye doctor` | Checks a config, finds its keys, and tries the address of each provider. It doesn't try the keys, and no model runs |
 | `wye explain` | [Shows what the gateway would do](#wye-explain) with a request |
 | `wye policy-test` | [Checks sample requests](#wye-policy-test) against the answers you expect |
 | `wye policy-diff` | Shows what [a change to the config](teams.md#changing-the-config) allows or forbids |
-| `wye probe` | Asks whether a gateway is up |
+
+Wye 0.2 has `wye service install`, `status`, `restart` and `uninstall` where it now has `wye start`, `wye status` and `wye stop`.
 
 ## `wye run`
 
@@ -34,11 +37,21 @@ The SDKs of Anthropic and OpenAI read the last two, so `wye run python app.py` w
 
 Codex, Kilo Code and OpenCode can run your sessions in a server in the background, which keeps the settings it started with. A session from `wye run` stays out of it, and Codex shows a warning that says so. Hermes Agent always uses such a server, so it needs the address in its settings.
 
-`wye run` looks for the gateway on this machine, at the address in its config. `--url` or `WYE_URL` names one on another machine, which has to be `https`, and `--token-file` or `WYE_TOKEN` the token for it. The options go in front of the program's name. Without a token, the program sends its own login or API key.
+`wye run` looks for the gateway on this machine, at the address in its config, and offers to start it if it isn't running. `WYE_URL` names one on another machine, which has to be `https`, and `WYE_TOKEN` holds the token for it. Without a token, the program sends its own login or API key.
 
 If you pass Claude Code `--settings` of your own, it reads only yours. Put `ANTHROPIC_BASE_URL` under `env` in it, or a session you start with `--bg` goes past the gateway.
 
 A session started with `--bg` doesn't get the gateway token either. If your gateway wants a token, put it [in Claude Code's settings](teams.md#what-each-developer-does).
+
+## `wye start`
+
+The gateway in the background is a service of your own, a LaunchAgent on macOS and a systemd user unit on Linux. It needs no `sudo`, and `wye stop` removes it again.
+
+The service is `wye serve` without any option, so it has the config in `~/.wye`, if you wrote one. It doesn't get your shell's variables, so an API key goes in a file next to the config, as in `provider_key = { file = "anthropic.key" }`.
+
+After an update of Wye or a change to the config, run `wye start` again. It checks the config before it touches the gateway that runs, and then restarts it. Answers in progress have 30 seconds to finish, or the `shutdown_grace` in your config.
+
+On Linux, the gateway stops when you log out, unless you run `loginctl enable-linger` once.
 
 ## `wye explain`
 
@@ -77,7 +90,7 @@ models = ["claude-sonnet-*", "claude-haiku-*"]
 
 Only `decision` is required. For a request that goes through, you can also state the `model` it runs on and the `upstream` it goes to, and for any request its `endpoint` and `session`. `[token]` is what the caller's token says, so the test needs no real one. Without `[token]`, the caller has none.
 
-The tests say nothing about the [grants](tokens.md#tokens-from-somebody-else) for a company sign-in, since `models` under `[token]` is already what the grants would give. To check a grant, pass a real token to `wye explain` with `--token-file`.
+The tests say nothing about the [grants](tokens.md#tokens-from-somebody-else) for a company sign-in, since `models` under `[token]` is already what the grants would give. To check a grant, give `wye explain` a real token in `WYE_TOKEN`.
 
 ## Files
 
@@ -86,7 +99,7 @@ The tests say nothing about the [grants](tokens.md#tokens-from-somebody-else) fo
 | `wye.toml` | The config, if you have one |
 | `policy-tests/` | Its tests |
 | `usage.jsonl` | The usage log. When it's full, it's renamed to `usage-<time>.jsonl` |
-| `wye.log` | Messages of the gateway in the background, such as why it didn't start |
+| `wye.log` | The messages of the gateway in the background, such as why it didn't start |
 | `signing.key` | The key that signs tokens. The gateway never reads it |
 
 A `wye.toml` in the folder you are in counts only if you name it with `-c`. A config decides where your keys are sent, so a config that came with a cloned repository must not apply by itself.
@@ -96,7 +109,7 @@ A `wye.toml` in the folder you are in counts only if you name it with `-c`. A co
 | Variable | What it sets |
 |---|---|
 | `WYE_HOME` | The folder for your files, instead of `~/.wye` |
-| `WYE_URL` | The gateway for `wye run` and `wye probe` |
+| `WYE_URL` | The gateway for `wye run` and `wye status`, if it isn't the one on this machine |
 | `WYE_TOKEN` | The gateway token for `wye run` and `wye explain` |
 | `NO_COLOR` | Any value turns colors off |
 
@@ -107,6 +120,6 @@ A `wye.toml` in the folder you are in counts only if you name it with `-c`. A co
 | 0 | Done |
 | 1 | Failed, or a check found a problem |
 | 2 | A mistake in the command itself, such as an unknown option |
-| 3 | Done, but look at it: `explain` met a refusal, `policy-diff` found [a change that widens access](teams.md#changing-the-config), or `service status` found the gateway stopped or not installed |
+| 3 | Done, but look at it: `explain` met a refusal, `policy-diff` found [a change that widens access](teams.md#changing-the-config), or `status` found no gateway |
 
 `wye run` ends with the status of the program it started.

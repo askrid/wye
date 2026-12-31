@@ -9,7 +9,7 @@ use wye::{
     Gateway, Resources, UsageFile, UsageOut,
     cli::{
         self, Env, Exit,
-        args::{self, ArgsError, Command, Id},
+        args::{self, ArgsError, Command, Id, Parsed},
         emit,
         files::{self, Found},
         paint::Paint,
@@ -77,14 +77,16 @@ fn run(args: Vec<OsString>) -> Result<Exit, Box<dyn Error>> {
     };
     let env = |name: &str| std::env::var(name).ok();
     let exit = match command.id {
-        Id::Serve => {
-            serve(&Found::new(&parsed, &env)?, parsed.value("usage-log"), &env)?;
-            Exit::Done
-        }
-        Id::ServiceInstall => service::install(&parsed, &env)?,
-        Id::ServiceStatus => service::status(&env)?,
-        Id::ServiceRestart => service::restart(&env)?,
-        Id::ServiceUninstall => service::uninstall(&parsed, &env)?,
+        Id::Serve => match serve(&parsed, &env) {
+            Ok(()) => Exit::Done,
+            Err(why) => {
+                wye::message(why);
+                Exit::Failed
+            }
+        },
+        Id::Start => service::start(&env)?,
+        Id::Stop => service::stop(&env)?,
+        Id::Status => service::status(&env)?,
         Id::Doctor => cli::doctor::run(&parsed, &env)?,
         Id::Run => cli::run::run(&parsed, &env)?,
         Id::Report => cli::report::run(&parsed, &env)?,
@@ -94,7 +96,6 @@ fn run(args: Vec<OsString>) -> Result<Exit, Box<dyn Error>> {
         Id::Explain => cli::explain::run(&parsed, &env)?,
         Id::PolicyTest => cli::policy_test::run(&parsed, &env)?,
         Id::PolicyDiff => cli::policy_diff::run(&parsed)?,
-        Id::Probe => cli::probe::run(&parsed, &env)?,
     };
     Ok(exit)
 }
@@ -123,14 +124,16 @@ fn unknown(args: &[&str]) -> String {
     }
 }
 
-fn serve(found: &Found, usage_log: Option<&str>, env: &impl Env) -> Result<(), Box<dyn Error>> {
+/// `wye serve`. Whatever it has to say, an error too, goes to the message log.
+fn serve(parsed: &Parsed<'_>, env: &impl Env) -> Result<(), Box<dyn Error>> {
+    let found = Found::new(parsed, env)?;
     let config = &found.config;
     let resources = found.named(Resources::resolve(config, found.dir()))?;
     for warning in wye::key_file_warnings(config, found.dir()) {
         wye::message(format_args!("warning: {warning}"));
     }
     let gateway = Arc::new(found.named(Gateway::new(config, resources))?);
-    let (usage_out, usage_shown) = match usage_log {
+    let (usage_out, usage_shown) = match parsed.value("usage-log") {
         Some("-") => (UsageOut::Stream(tokio::io::stdout()), "stdout".to_owned()),
         path => {
             let log = path.map_or_else(|| files::usage_log(env), |path| Ok(path.into()))?;
@@ -153,7 +156,8 @@ fn serve(found: &Found, usage_log: Option<&str>, env: &impl Env) -> Result<(), B
             .await
             .map_err(|e| wye::cannot_listen(listen, &e))?;
         wye::message(format_args!(
-            "listening on http://{} (version {}, {} {}, usage log {usage_shown})",
+            "{}http://{} (version {}, {} {}, usage log {usage_shown})",
+            wye::LISTENING,
             listener.local_addr()?,
             env!("CARGO_PKG_VERSION"),
             if found.written {

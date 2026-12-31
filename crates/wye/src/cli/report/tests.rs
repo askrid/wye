@@ -346,10 +346,7 @@ fn a_log_without_requests_says_where_they_come_from() {
         "{empty}"
     );
     assert!(
-        flat(&out).contains(
-            "to stdout, or to the file named by `wye serve --usage-log`; \
-             `wye service install` keeps them"
-        ),
+        flat(&out).ends_with("one to its usage log for each request it gets."),
         "{out}"
     );
 }
@@ -831,7 +828,7 @@ fn the_home_log_is_read_after_its_rotated_files() {
     };
     let missing = home_logs(&env).unwrap_err();
     assert!(
-        missing.contains("`wye serve --usage-log ") && missing.contains("wye service install"),
+        missing.starts_with("no usage log at ") && missing.contains("/usage.jsonl yet. "),
         "{missing}"
     );
     let newer = home.join("usage-20261102T000000Z.jsonl");

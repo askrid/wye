@@ -1,465 +1,440 @@
-//! `wye service`: the gateway in the background, run by the operating
-//! system's own service manager, as the user: a LaunchAgent (launchd) on
-//! macOS, a systemd user unit on Linux. No sudo, and nothing outside the
-//! home directory changes.
+//! `wye start`, `wye stop` and `wye status`: the gateway in the background.
+//! The operating system's own service manager runs it as the user: a
+//! LaunchAgent (launchd) on macOS, a systemd user unit on Linux. It takes no
+//! sudo, and nothing outside the home directory changes.
 //!
-//! Nothing happens unannounced: `install` shows the file it writes, what
-//! runs, where the log goes, and how to undo it, and `uninstall` what it
-//! stops, removes, and keeps; both ask first. That plan is a command's
-//! result, on stdout; every command a step runs is printed to stderr as it
-//! runs.
+//! The service is `wye serve` without a flag. Every file it needs or keeps is
+//! in the home directory, where the other commands look too.
 
 use std::{
-    io::{BufRead, IsTerminal},
     net::TcpListener,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use gateway_core::config::Config;
+use gateway_core::duration::show as show_duration;
 
 use super::{
     Env, Error, Exit,
-    args::Parsed,
-    files::{self, Found, MESSAGE_LOG_FILE, USAGE_LOG_FILE},
-    paint::Paint,
-    probe::{blocking as probe, local_url},
+    client::{answers, gateway_url, local_url, own_url},
+    files::{self, CONFIG_FILE, Found, MESSAGE_LOG_FILE, USAGE_LOG_FILE},
     say,
-    text::file_size,
+    text::{file_size, lasting},
 };
-use crate::{Gateway, Resources, startup::env_secrets};
+use crate::{Gateway, Resources, startup::env_secrets, utc};
 
+mod definition;
+mod messages;
 mod run;
-mod unit;
 
-use run::{run_all, uid, wait_for, write_atomically};
-use unit::{
-    Commands, LABEL_WIDTH, plan, restart_commands, shell, start_commands, stop_commands, systemctl,
-    uninstall_plan,
-};
-pub use unit::{Manager, Service};
+pub use definition::{Definition, Manager};
+use run::{run_all, uid, write_atomically};
 
-/// How long the gateway may take to answer once started.
+/// How long the gateway may take to answer once started, and how often it is
+/// asked until then.
 const START_WAIT: Duration = Duration::from_secs(5);
+const ASK_EVERY: Duration = Duration::from_millis(100);
 
-/// The config at `path`, checked as far as the service gets before it
-/// listens: no secret in the environment, every file it names usable, and an
-/// address that this machine has. Errors name the config, which may not be
-/// the one the user expected.
-fn check(path: &Path, show: &dyn Fn(&Path) -> String) -> Result<Config, String> {
-    let named = |e: String| format!("{}: {e}", show(path));
-    let config = files::load(path)?;
-    let names = env_secrets(&config);
-    if !names.is_empty() {
-        let list = names
-            .iter()
-            .map(|n| format!("${n}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(named(format!(
-            "a service starts outside your shell, so it would not see {list}. Read \
-             each secret from a file instead, next to the config and readable only by \
-             you: provider_key = {{ file = \"anthropic.key\" }}, and the same \
-             {{ file = \"...\" }} for otlp_headers. Another config: -c <path>"
-        )));
-    }
-    Resources::resolve(&config, files::config_dir(path))
-        .and_then(|resources| Gateway::new(&config, resources))
-        .map_err(|e| named(e.to_string()))?;
-    // On any port: a running gateway has the config's.
-    let ip = config.server.listen.ip();
-    TcpListener::bind((ip, 0)).map_err(|e| named(crate::cannot_listen(ip, &e)))?;
-    Ok(config)
-}
+/// How much longer than the config's drain delay and shutdown grace the
+/// service manager waits before it kills the gateway, in seconds.
+const STOP_MARGIN: u64 = 5;
 
-/// The path of this program, which `install` makes the service run.
-fn this_program() -> Result<PathBuf, String> {
-    std::env::current_exe()
-        .and_then(|p| p.canonicalize())
-        .map_err(|e| format!("cannot find this wye's path: {e}"))
-}
-
-/// What the service definition file holds.
-enum Installed {
-    None,
-    Ours(Service),
-    /// A definition `install` did not write, such as one made by hand from
-    /// the docs: `install` offers to replace it; nothing else touches it.
-    Foreign,
-}
-
-/// The paths and identity a step needs.
-struct Context {
+/// The service of the person who runs the command.
+struct Service<'a, E> {
+    env: &'a E,
     manager: Manager,
-    /// The user's home directory (`$HOME`).
-    user_home: PathBuf,
-    /// Wye's home directory, where the log goes.
-    wye_home: PathBuf,
-    show: Box<dyn Fn(&Path) -> String>,
+    /// Its definition, whether there or not.
+    file: PathBuf,
+    /// The message log.
+    messages: PathBuf,
 }
 
-impl Context {
-    /// The context of whoever runs this command.
-    fn new(env: impl Env + 'static) -> Result<Self, String> {
-        let user_home = env.var("HOME").ok_or("no home directory ($HOME)")?;
+impl<'a, E: Env> Service<'a, E> {
+    fn new(env: &'a E) -> Result<Self, String> {
+        let manager = Manager::here()?;
+        let user_home = env.var("HOME").ok_or("no home directory: set HOME")?;
+        let messages = files::in_home(MESSAGE_LOG_FILE, env)?;
         Ok(Self {
-            manager: Manager::here()?,
-            user_home: user_home.into(),
-            wye_home: files::home(&env).ok_or("no home directory ($HOME)")?,
-            show: Box::new(move |path: &Path| files::tilde(path, &env)),
+            env,
+            manager,
+            file: manager.file(Path::new(&user_home)),
+            messages: std::path::absolute(messages).map_err(|e| e.to_string())?,
         })
     }
 
-    fn file(&self) -> PathBuf {
-        self.manager.file(&self.user_home)
+    fn show(&self, path: &Path) -> String {
+        files::tilde(path, self.env)
     }
 
-    /// What the definition file holds.
-    fn installed(&self) -> Result<Installed, String> {
-        let file = self.file();
-        match std::fs::read_to_string(&file) {
-            Ok(text) => {
-                Ok(Service::parse(self.manager, &text).map_or(Installed::Foreign, Installed::Ours))
+    /// The definition, if there is one, and how long the service it made may
+    /// take to stop. One that Wye didn't write is an error, and stays.
+    fn installed(&self) -> Result<Option<(String, Duration)>, String> {
+        let file = self.show(&self.file);
+        match std::fs::read_to_string(&self.file) {
+            Ok(text) => match self.manager.stop_secs(&text) {
+                Some(secs) => Ok(Some((text, Duration::from_secs(secs)))),
+                None => Err(format!(
+                    "Wye didn't write {file}, so it stays as it is. Remove it if `wye start` \
+                     should run the gateway instead"
+                )),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("cannot read {file}: {e}")),
+        }
+    }
+}
+
+/// How long answers in progress have to finish when the service stops.
+fn grace(stopping: Duration) -> String {
+    show_duration(stopping.saturating_sub(Duration::from_secs(STOP_MARGIN)))
+}
+
+/// A start of the gateway in the background. It's checked, and nothing has
+/// changed yet.
+pub struct Start<'a, E> {
+    service: Service<'a, E>,
+    /// The definition to write.
+    definition: String,
+    /// Where the gateway will answer.
+    pub url: String,
+    /// Whether one answers there now.
+    runs: bool,
+    /// Whether that one was started just like this, so that nothing is left
+    /// to do.
+    current: bool,
+    /// How long the service that is there now may take to stop, if there is
+    /// one.
+    stopping: Option<Duration>,
+}
+
+impl<'a, E: Env> Start<'a, E> {
+    /// Checks everything that would keep the gateway from starting, while the
+    /// old one still runs.
+    pub fn new(env: &'a E) -> Result<Self, String> {
+        let service = Service::new(env)?;
+        let installed = service.installed()?;
+        let found = Found::home(env)?;
+        check(&found)?;
+        let server = &found.config.server;
+        let program = std::env::current_exe()
+            .and_then(|path| path.canonicalize())
+            .map_err(|e| format!("cannot find this wye's path: {e}"))?;
+        let wye_home = env.var("WYE_HOME").map(std::path::absolute).transpose();
+        let definition = Definition {
+            program: program.clone(),
+            wye_home: wye_home.map_err(|e| e.to_string())?,
+            messages: service.messages.clone(),
+            stop_secs: (server.drain_delay + server.shutdown_grace).as_secs() + STOP_MARGIN,
+        }
+        .text(service.manager)?;
+        let url = local_url(server.listen);
+        let runs = answers(&url).is_ok();
+        let (current, stopping) = match installed {
+            Some((old, stopping)) => {
+                let running = messages::running(&messages::tail(&service.messages));
+                let unchanged = running.is_some_and(|gateway| {
+                    [&program, &found.path]
+                        .iter()
+                        .all(|file| changed(file) <= gateway.since)
+                });
+                (runs && unchanged && old == definition, Some(stopping))
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Installed::None),
-            Err(e) => Err(format!("cannot read {}: {e}", (self.show)(&file))),
-        }
+            None if runs => {
+                return Err(format!(
+                    "a gateway runs at {url} already, but not in the background. Stop it first, \
+                     where you started it"
+                ));
+            }
+            // Another program may have the port.
+            None => {
+                let listen = server.listen;
+                TcpListener::bind(listen).map_err(|e| crate::cannot_listen(listen, &e))?;
+                (false, None)
+            }
+        };
+        Ok(Self {
+            service,
+            definition,
+            url,
+            runs,
+            current,
+            stopping,
+        })
     }
 
-    /// The service `install` wrote, or why there is none to act on.
-    fn ours(&self) -> Result<Service, String> {
-        match self.installed()? {
-            Installed::Ours(service) => Ok(service),
-            Installed::None => Err("not installed; `wye service install` sets it up".into()),
-            Installed::Foreign => Err(format!(
-                "{} was not written by `wye service install`, so it is left alone; \
-                 `wye service install` offers to replace it",
-                (self.show)(&self.file())
-            )),
+    /// Starts the gateway, in place of the one that runs, and waits until it
+    /// answers.
+    pub fn run(&self) -> Result<(), String> {
+        let service = &self.service;
+        if let Some(stopping) = self.stopping {
+            eprintln!(
+                "Restarting the gateway. Answers in progress have up to {} to finish.",
+                grace(stopping)
+            );
         }
+        if let Some(dir) = service.file.parent() {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| format!("cannot create {}: {e}", service.show(dir)))?;
+        }
+        super::create_private_dir(files::config_dir(&service.messages))?;
+        write_atomically(&service.file, &self.definition)?;
+        let commands = service.manager.start(&uid()?, &service.file);
+        run_all(&commands, self.stopping.unwrap_or_default()).map_err(|why| {
+            // There may be no such manager, as in most containers.
+            if self.stopping.is_none() {
+                let _ = std::fs::remove_file(&service.file);
+            }
+            format!("{why}\n`wye serve` runs the gateway without a service, in a terminal")
+        })?;
+        let deadline = Instant::now() + START_WAIT;
+        while answers(&self.url).is_err() {
+            if Instant::now() > deadline {
+                let log = messages::tail(&service.messages);
+                let last = messages::last(&log).map_or(String::new(), |line| {
+                    format!(
+                        " The last line of {} is: {line}",
+                        service.show(&service.messages)
+                    )
+                });
+                return Err(format!(
+                    "the gateway doesn't answer at {} yet.{last}",
+                    self.url
+                ));
+            }
+            std::thread::sleep(ASK_EVERY);
+        }
+        Ok(())
     }
 }
 
-/// `wye service install`: the plan, shown; once approved, the service
-/// installed and started.
-pub fn install(parsed: &Parsed<'_>, env: &(impl Env + Clone + 'static)) -> Result<Exit, Error> {
-    let context = &Context::new(env.clone())?;
-    let config_path = Found::new(parsed, env)?.only_written(env)?.path;
-    let (yes, dry_run) = (parsed.flag("yes"), parsed.flag("dry-run"));
-    let show = &context.show;
-    let config_path = std::path::absolute(config_path).map_err(|e| e.to_string())?;
-    let config = check(&config_path, show)?;
-    let service = Service {
-        program: this_program()?,
-        config: config_path,
-        usage_log: context.wye_home.join(USAGE_LOG_FILE),
-        messages: context.wye_home.join(MESSAGE_LOG_FILE),
-        stop_secs: stop_secs(&config),
-    };
-    let definition = service.definition(context.manager)?;
-    let file = context.file();
-    let installed = context.installed()?;
-    let replacing = !matches!(installed, Installed::None);
-    let listen = config.server.listen;
-    let url = local_url(listen);
-    // With no service that has the port, it is free, or the new one could
-    // not take it.
-    if !replacing {
-        TcpListener::bind(listen).map_err(|e| crate::cannot_listen(listen, &e))?;
-    }
-    let uid = uid()?;
-    let commands = start_commands(context.manager, &uid, &file, replacing);
-    super::emit(&plan(
-        context.manager,
-        &service,
-        &file,
-        replacing,
-        &commands,
-        show,
-    ));
-    if matches!(installed, Installed::Foreign) {
-        say!(
-            "{} was not written by `wye service install`; it is replaced.",
-            show(&file)
-        );
-    }
-    if dry_run {
-        say!("\n{}:\n\n{definition}", show(&file));
-        return Ok(Exit::Done);
-    }
-    if !yes && !confirm("Install", Some((&file, &definition)), show)? {
-        eprintln!("Nothing changed.");
-        return Ok(Exit::Done);
-    }
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", show(dir)))?;
-    }
-    // It may later hold a signing key.
-    super::create_private_dir(&context.wye_home)?;
-    write_atomically(&file, &definition)?;
-    eprintln!("Wrote {}", show(&file));
-    if replacing {
-        eprintln!(
-            "The running gateway finishes its requests first, for up to {} s.",
-            service.stop_secs
-        );
-    }
-    run_all(&commands, show, stopping(&service))?;
-    wait_for(&url, &service.messages, show, START_WAIT)?;
-    Ok(Exit::Done)
-}
-
-/// Asks whether to `verb` (`Install`, `Uninstall`), on stderr; with `file`,
-/// `[s]how` prints it and asks again. Without a terminal to ask on, it is
-/// for `--yes` or `--dry-run` to say.
-fn confirm(
-    verb: &str,
-    file: Option<(&Path, &str)>,
-    show: &dyn Fn(&Path) -> String,
-) -> Result<bool, Error> {
-    if !std::io::stdin().is_terminal() {
-        return Err(Error::Usage(format!(
-            "not a terminal to ask on: {} with --yes, or see the plan with --dry-run",
-            verb.to_lowercase()
+/// Whether the gateway can start in the background with this config, as far
+/// as that can be told before it listens: every file is usable, no secret
+/// comes from the environment, and this machine has the address.
+fn check(found: &Found) -> Result<(), String> {
+    let config = &found.config;
+    let variables = env_secrets(config);
+    if !variables.is_empty() {
+        let names: Vec<_> = variables.iter().map(|name| format!("${name}")).collect();
+        return found.named(Err(format!(
+            "a gateway in the background doesn't get your shell's variables, and it needs {}. \
+             Put the value in a file next to the config, readable only by you, and name the \
+             file: provider_key = {{ file = \"anthropic.key\" }}, or the same for otlp_headers",
+            names.join(" and ")
         )));
     }
-    ask(&mut std::io::stdin().lock(), verb, file, show)
+    let resources = found.named(Resources::resolve(config, found.dir()))?;
+    found.named(Gateway::new(config, resources))?;
+    // On any port, since a gateway that runs has the config's.
+    let ip = config.server.listen.ip();
+    found.named(TcpListener::bind((ip, 0)).map_err(|e| crate::cannot_listen(ip, &e)))?;
+    Ok(())
 }
 
-/// [`confirm`]'s question, asked until `input` has an answer. Another line,
-/// such as a command pasted along with this one, is none; the end of the
-/// input is a no.
-fn ask(
-    input: &mut impl BufRead,
-    verb: &str,
-    file: Option<(&Path, &str)>,
-    show: &dyn Fn(&Path) -> String,
-) -> Result<bool, Error> {
-    let choices = if file.is_some() {
-        "[y]es, [n]o, [s]how the file"
-    } else {
-        "[y]es, [n]o"
-    };
-    loop {
-        eprint!("{verb}? {choices}: ");
-        let mut answer = String::new();
-        let read = input.read_line(&mut answer).map_err(|e| e.to_string())?;
-        if read == 0 {
-            eprintln!();
-            return Ok(false);
-        }
-        match (answer.trim().to_ascii_lowercase().as_str(), file) {
-            ("y" | "yes", _) => return Ok(true),
-            ("n" | "no", _) => return Ok(false),
-            ("s" | "show", Some((file, definition))) => {
-                say!("\n{}:\n\n{definition}", show(file));
-            }
-            _ => {}
-        }
+/// When the file at `path` was put there or changed, in Unix seconds. That is
+/// the inode's own time: an unpacked program keeps the modification time that
+/// it had in its archive.
+fn changed(path: &Path) -> u64 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(path).map_or(0, |file| u64::try_from(file.ctime()).unwrap_or(0))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        0
     }
 }
 
-/// `wye service status`: whether it is installed and answering; `ActOn`
-/// when nothing is installed or the gateway stopped cleanly, `Failed` when
-/// it is not answering otherwise, its config is broken, or the definition
-/// is not one `install` wrote.
-pub fn status(env: &(impl Env + Clone + 'static)) -> Result<Exit, Error> {
-    let context = &Context::new(env.clone())?;
-    let show = &context.show;
-    let service = match context.installed()? {
-        Installed::Ours(service) => service,
-        Installed::None => {
-            say!("Not installed. `wye service install` sets it up.");
-            return Ok(Exit::ActOn);
-        }
-        Installed::Foreign => {
-            say!(
-                "{} exists but was not written by `wye service install`; \
-                 `wye service install` offers to replace it.",
-                show(&context.file())
-            );
-            return Ok(Exit::Failed);
-        }
-    };
-    let log_size = std::fs::metadata(&service.usage_log)
-        .map(|m| format!(" ({})", file_size(m.len())))
-        .unwrap_or_default();
+/// `wye start`: the gateway in the background, now and at every login. It
+/// asks nothing, because `wye stop` undoes all of it.
+pub fn start(env: &impl Env) -> Result<Exit, Error> {
+    let start = Start::new(env)?;
+    if start.current {
+        say!("Wye runs at {} already.", start.url);
+        return Ok(Exit::Done);
+    }
+    start.run()?;
     say!(
-        "{:<LABEL_WIDTH$} {}\n{:<LABEL_WIDTH$} {} serve --config {}\n\
-         {:<LABEL_WIDTH$} {}{log_size}\n{:<LABEL_WIDTH$} {}",
-        "Installed",
-        show(&context.file()),
-        "Runs",
-        show(&service.program),
-        show(&service.config),
-        "Usage log",
-        show(&service.usage_log),
-        "Messages",
-        show(&service.messages),
+        "Wye runs at {} now, and starts again whenever you log in.",
+        start.url
     );
-    let answering = files::load(&service.config)
-        .ok()
-        .map(|config| local_url(config.server.listen))
-        .map(|url| (probe(&url).is_ok(), url));
-    match answering {
-        Some((true, url)) => {
-            say!(
-                "{:<LABEL_WIDTH$} {} at {url}",
-                "State",
-                Paint::stdout().green("answering")
-            );
-            Ok(Exit::Done)
-        }
-        Some((false, _)) if stopped_cleanly(&service.messages) => {
-            say!(
-                "{:<LABEL_WIDTH$} stopped; `wye service restart` starts it",
-                "State"
-            );
-            Ok(Exit::ActOn)
-        }
-        Some((false, url)) => {
-            say!(
-                "{:<LABEL_WIDTH$} {} at {url}; the end of the message log may say why",
-                "State",
-                Paint::stdout().red("not answering"),
-            );
-            Ok(Exit::Failed)
-        }
-        None => {
-            say!(
-                "{:<LABEL_WIDTH$} its config does not load; `wye doctor -c {}` says why",
-                "State",
-                show(&service.config)
-            );
-            Ok(Exit::Failed)
-        }
+    if start.service.manager == Manager::Systemd {
+        say!("It stops when you log out, unless you run `loginctl enable-linger` once.");
     }
-}
-
-/// Whether the message log `messages` ends with the line a gateway writes
-/// when it stops on a signal ([`crate::STOPPED`]), as after `systemctl
-/// --user stop` or `launchctl bootout`; a crash or a kill leaves its last
-/// line `listening` or an error. Reads only the log's last 4 KiB.
-fn stopped_cleanly(messages: &Path) -> bool {
-    use std::io::{Read, Seek, SeekFrom};
-    let Ok(mut file) = std::fs::File::open(messages) else {
-        return false;
-    };
-    let mut tail = Vec::new();
-    let read = file
-        .seek(SeekFrom::End(-4096))
-        .or_else(|_| file.seek(SeekFrom::Start(0)))
-        .and_then(|_| file.read_to_end(&mut tail));
-    read.is_ok() && ends_with_stop(&String::from_utf8_lossy(&tail))
-}
-
-/// Whether `log`'s last non-empty line is [`crate::STOPPED`].
-fn ends_with_stop(log: &str) -> bool {
-    let last = log.lines().rev().find(|l| !l.trim().is_empty());
-    last.and_then(|l| l.strip_prefix("wye: ")) == Some(crate::STOPPED)
-}
-
-/// `wye service restart`: the installed config, checked; then the service,
-/// restarted.
-pub fn restart(env: &(impl Env + Clone + 'static)) -> Result<Exit, Error> {
-    let context = &Context::new(env.clone())?;
-    let show = &context.show;
-    let installed = context.ours()?;
-    let config = check(&installed.config, show)
-        .map_err(|e| format!("{e}\nThe service keeps running as it was."))?;
-    let this = this_program()?;
-    if this != installed.program {
-        eprintln!(
-            "The service runs {}, not this wye, {}. `wye service install` changes that.",
-            show(&installed.program),
-            show(&this)
-        );
-    }
-    let service = refreshed(&installed, &config);
-    let definition = service.definition(context.manager)?;
-    let file = context.file();
-    let uid = uid()?;
-    // The running gateway stops under the definition its manager loaded.
-    let wait = stopping(&installed).max(stopping(&service));
-    // Another drain or grace in the config, or another version of Wye, changes
-    // the definition.
-    let changed = std::fs::read_to_string(&file).ok().as_deref() != Some(&*definition);
-    if changed {
-        write_atomically(&file, &definition)?;
-        eprintln!(
-            "Updated {} for this wye and config (stop timeout {} s).",
-            show(&file),
-            service.stop_secs
-        );
-    }
-    // The manager has to load a changed definition again, and launchd also a
-    // service that `launchctl bootout` stopped, which it can't restart.
-    if changed || run_all(&restart_commands(context.manager, &uid), show, wait).is_err() {
-        let load = start_commands(context.manager, &uid, &file, true);
-        run_all(&load, show, wait)?;
-    }
-    wait_for(
-        &local_url(config.server.listen),
-        &service.messages,
-        show,
-        wait + START_WAIT,
-    )?;
+    say!("\n{}", places(env));
+    say!("`wye run <program>` starts a program through it, as in `wye run claude`.");
+    say!("`wye stop` stops it and removes the service.");
     Ok(Exit::Done)
 }
 
-/// The service this wye would install for `installed`'s program and
-/// config: its stop timeout follows the config as it is now.
-fn refreshed(installed: &Service, config: &Config) -> Service {
-    Service {
-        stop_secs: stop_secs(config),
-        ..installed.clone()
-    }
-}
-
-/// How long the manager waits for the gateway to stop: the config's drain
-/// delay and shutdown grace, and a margin.
-fn stop_secs(config: &Config) -> u64 {
-    (config.server.drain_delay + config.server.shutdown_grace).as_secs() + 5
-}
-
-/// `wye service uninstall`: shows what it stops, removes, and keeps, asks,
-/// then stops the service and removes its definition.
-pub fn uninstall(parsed: &Parsed<'_>, env: &(impl Env + Clone + 'static)) -> Result<Exit, Error> {
-    let context = &Context::new(env.clone())?;
-    let (yes, dry_run) = (parsed.flag("yes"), parsed.flag("dry-run"));
-    let show = &context.show;
-    let file = context.file();
-    let service = match context.installed()? {
-        Installed::None => {
-            eprintln!("Not installed; nothing changed.");
-            return Ok(Exit::Done);
+/// `wye stop`: the gateway in the background stopped, and its definition
+/// removed. The user's files stay.
+pub fn stop(env: &impl Env) -> Result<Exit, Error> {
+    let service = Service::new(env)?;
+    let Some((_, stopping)) = service.installed()? else {
+        let url = own_url(env);
+        if answers(&url).is_ok() {
+            return Err(format!(
+                "`wye start` didn't start the gateway at {url}. Stop it where you started it"
+            )
+            .into());
         }
-        _ => context.ours()?,
-    };
-    let stop = stop_commands(context.manager, &uid()?);
-    let reload = match context.manager {
-        Manager::Systemd => vec![systemctl(&["daemon-reload"])],
-        Manager::Launchd => vec![],
-    };
-    super::emit(&uninstall_plan(&service, &file, &stop, &reload, show));
-    if dry_run {
+        say!("Wye doesn't run in the background, so there is nothing to stop.");
         return Ok(Exit::Done);
-    }
-    if !yes && !confirm("Uninstall", None, show)? {
-        eprintln!("Nothing changed.");
-        return Ok(Exit::Done);
-    }
-    run_all(&stop, show, stopping(&service))?;
-    std::fs::remove_file(&file).map_err(|e| format!("cannot remove {}: {e}", show(&file)))?;
-    eprintln!("Removed {}", show(&file));
-    run_all(&reload, show, stopping(&service))?;
+    };
+    eprintln!(
+        "Stopping the gateway. Answers in progress have up to {} to finish.",
+        grace(stopping)
+    );
+    run_all(&service.manager.stop(&uid()?), Duration::ZERO)?;
+    std::fs::remove_file(&service.file)
+        .map_err(|e| format!("cannot remove {}: {e}", service.show(&service.file)))?;
+    say!(
+        "Wye is stopped, and won't start at login any more. Your config and logs are still in {}.",
+        service.show(files::config_dir(&service.messages))
+    );
     Ok(Exit::Done)
 }
 
-/// How long the running gateway may take to stop.
-fn stopping(service: &Service) -> Duration {
-    Duration::from_secs(service.stop_secs)
+/// `wye status`: whether the gateway answers, since when, and where its files
+/// are; [`Exit::ActOn`] when it doesn't.
+pub fn status(env: &impl Env) -> Result<Exit, Error> {
+    let url = gateway_url(env);
+    let answer = answers(&url);
+    let exit = if answer.is_ok() {
+        Exit::Done
+    } else {
+        Exit::ActOn
+    };
+    if env.var("WYE_URL").is_some() {
+        match answer {
+            Ok(()) => say!("The gateway at {url} answers. $WYE_URL names it."),
+            Err(why) => say!("The gateway that $WYE_URL names doesn't answer ({why})."),
+        }
+        return Ok(exit);
+    }
+    // In a container there is no service, and everywhere else there may be.
+    let service = Service::new(env).ok();
+    let installed = service
+        .as_ref()
+        .is_some_and(|service| matches!(service.installed(), Ok(Some(_))));
+    let log = service.map_or(String::new(), |service| messages::tail(&service.messages));
+    match (&answer, messages::running(&log)) {
+        (Ok(()), Some(gateway)) => {
+            let time = lasting(utc::now().saturating_sub(gateway.since));
+            say!("Wye {} runs at {url}, for {time} now.", gateway.version);
+        }
+        (Ok(()), None) => say!("Wye runs at {url}."),
+        (Err(why), _) if installed => {
+            say!("Wye was started, but isn't running ({why}). `wye start` starts it again.");
+            if let Some(line) = messages::last(&log) {
+                say!("Its last message:\n  {line}");
+            }
+        }
+        (Err(why), _) => {
+            say!("Wye isn't running ({why}). `wye start` starts it in the background.");
+        }
+    }
+    say!("\n{}", places(env).trim_end());
+    if installed {
+        match Start::new(env) {
+            Ok(start) if start.runs && !start.current => {
+                say!("\nThe config or the program has changed. `wye start` restarts the gateway.");
+            }
+            Ok(_) => {}
+            Err(why) => say!("\nThe gateway couldn't start again as things are:\n  {why}"),
+        }
+    }
+    Ok(exit)
+}
+
+/// The files of the gateway on this machine, a line for each.
+fn places(env: &impl Env) -> String {
+    let mut out = String::new();
+    let mut row = |label: &str, text: String| out.push_str(&format!("  {label:<11}{text}\n"));
+    if let Ok(config) = files::in_home(CONFIG_FILE, env) {
+        let shown = files::tilde(&config, env);
+        row(
+            "Config",
+            if config.exists() {
+                shown
+            } else {
+                format!("none, so the defaults apply ({shown} would be read)")
+            },
+        );
+    }
+    let service = Service::new(env).ok();
+    let messages = service.as_ref().map(|service| service.messages.clone());
+    for (label, file) in [
+        ("Usage log", files::in_home(USAGE_LOG_FILE, env).ok()),
+        ("Messages", messages),
+    ] {
+        let Some(file) = file else { continue };
+        if let Ok(found) = std::fs::metadata(&file) {
+            let size = file_size(found.len());
+            row(label, format!("{} ({size})", files::tilde(&file, env)));
+        }
+    }
+    if let Some(service) = service.filter(|service| service.file.exists()) {
+        row("Service", service.show(&service.file));
+    }
+    out
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::*;
+
+    /// What would stop the new gateway is found while the old one still runs.
+    #[test]
+    fn a_config_the_gateway_would_not_start_with_is_refused() {
+        let dir = wye_testkit::TempDir::new("service-check");
+        std::fs::write(dir.join("anthropic.key"), "sk-test\n").unwrap();
+        std::fs::write(dir.join("otlp.headers"), "api-key=secret\n").unwrap();
+        // Whole as PEM, and no certificate inside.
+        let ca = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+        std::fs::write(dir.join("ca.pem"), ca).unwrap();
+        let checked = |server: &str, upstream: &str, telemetry: &str| {
+            let text = format!(
+                "[server]\n{server}\n[[upstreams]]\nprovider = \"anthropic\"\n{upstream}\n\
+                 [telemetry]\notlp_endpoint = \"http://127.0.0.1:4318\"\n{telemetry}\n\
+                 [auth]\naudience = \"wye\"\n\
+                 signing_keys = [\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"]\n"
+            );
+            std::fs::write(dir.join("wye.toml"), text).unwrap();
+            let home = dir.display().to_string();
+            check(&Found::home(&|name: &str| {
+                (name == "WYE_HOME").then(|| home.clone())
+            })?)
+        };
+        let key = "provider_key = { file = \"anthropic.key\" }";
+        let headers = "otlp_headers = { file = \"otlp.headers\" }";
+        assert_eq!(checked("", key, headers), Ok(()));
+        for (server, upstream, telemetry, expected) in [
+            // The shell's variables stay in the shell.
+            (
+                "",
+                "provider_key = { env = \"KEY\" }",
+                "otlp_headers = { env = \"HEADERS\" }",
+                "it needs $HEADERS and $KEY. ",
+            ),
+            (
+                "",
+                "provider_key = { file = \"anthropic.key\" }\nca_file = \"ca.pem\"",
+                headers,
+                "invalid CA certificate",
+            ),
+            // RFC 5737 keeps this address for examples, so no machine has it.
+            (
+                "listen = \"192.0.2.1:8080\"",
+                key,
+                headers,
+                "cannot listen on 192.0.2.1: ",
+            ),
+        ] {
+            let why = checked(server, upstream, telemetry).unwrap_err();
+            assert!(why.contains(expected), "{why}");
+        }
+    }
+}

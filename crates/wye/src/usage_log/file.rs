@@ -12,8 +12,7 @@ use std::{
 
 use tokio::io::AsyncWriteExt;
 
-use super::unix_nanos;
-use crate::{log_files, message};
+use crate::{log_files, message, utc};
 
 /// Size at which the log is rotated: the line that reaches it is finished
 /// first, so a record never spans two files.
@@ -104,7 +103,7 @@ impl UsageFile {
     /// the path is looked at first. When it names another file by then, or
     /// none, the log goes on there.
     async fn current(&mut self) -> io::Result<tokio::fs::File> {
-        let now = unix_secs();
+        let now = utc::now();
         if self.file.is_none() || self.checked != now {
             self.checked = now;
             let path = self.path.clone();
@@ -131,7 +130,7 @@ impl UsageFile {
     /// the current file goes on taking records, and the first failure is
     /// reported.
     async fn rotate(&mut self) {
-        let at = unix_secs().max(self.last.saturating_add(1));
+        let at = utc::now().max(self.last.saturating_add(1));
         let (path, held) = (self.path.clone(), self.id);
         let rotated = blocking(move || {
             if named(&path) != Some(held) {
@@ -246,10 +245,6 @@ async fn blocking<T: Send + 'static>(
         .unwrap_or_else(|e| Err(io::Error::other(e)))
 }
 
-fn unix_secs() -> u64 {
-    unix_nanos() / 1_000_000_000
-}
-
 /// How much of `rest` (whole lines) to write when `room` bytes are left
 /// before the limit: through the end of the line that reaches it, else all.
 fn cut(rest: &[u8], room: u64) -> usize {
@@ -343,7 +338,7 @@ mod tests {
         let path = dir.join("usage.jsonl");
         std::fs::write(&path, "an old line past the limit\n").unwrap();
         // Names the next rotations would take, from an earlier run.
-        let now = unix_nanos() / 1_000_000_000;
+        let now = utc::now();
         let taken: Vec<_> = (now..now + 5)
             .map(|at| log_files::rotated(&path, at))
             .collect();

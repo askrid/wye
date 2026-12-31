@@ -20,18 +20,26 @@ mod test_body;
 mod tls;
 mod upstream;
 mod usage_log;
+mod utc;
 
-/// The message log's last line from a gateway that stopped on a signal and
-/// flushed its usage log; `wye service status` reads it to tell a clean
-/// stop from a crash.
+/// What the gateway says when it listens, and last of all when it has
+/// stopped. `wye start` and `wye status` look for both in the message log, to
+/// learn since when the gateway runs, and which version it is.
+pub const LISTENING: &str = "listening on ";
 pub const STOPPED: &str = "stopped";
 
-/// Writes a line to the message log, the gateway's standard error. If it
-/// can't be written, it's lost: `eprintln!` panics then, which on a full disk
-/// would end the task that had something to say.
+/// Writes a line to the message log, the gateway's standard error. It begins
+/// with the time, unless it goes to a terminal. If it can't be written, it's
+/// lost: `eprintln!` panics then, which on a full disk would end the task that
+/// had something to say.
 pub fn message(text: impl std::fmt::Display) {
-    use std::io::Write;
-    let _ = writeln!(std::io::stderr().lock(), "wye: {text}");
+    use std::io::{IsTerminal, Write};
+    let mut log = std::io::stderr().lock();
+    let _ = if log.is_terminal() {
+        writeln!(log, "wye: {text}")
+    } else {
+        writeln!(log, "{} wye: {text}", utc::stamp(utc::now()))
+    };
 }
 
 /// An error with its causes, which carry the useful part: a refused
@@ -47,7 +55,7 @@ pub(crate) fn error_chain(error: &dyn std::error::Error) -> String {
     text
 }
 
-pub use cli::{CallerToken, doctor, explain, policy_diff, policy_test, probe, request_headers};
+pub use cli::{CallerToken, doctor, explain, policy_diff, policy_test, request_headers};
 pub use gateway::Gateway;
 pub use server::serve;
 pub(crate) use startup::StartupError;
@@ -65,8 +73,8 @@ pub(crate) type BoxError = Box<dyn std::error::Error + Send + Sync>;
 /// empty.
 pub(crate) type Slot<T> = std::sync::Arc<std::sync::OnceLock<T>>;
 
-/// Where the gateway answers that it is up, with no body; `wye probe`,
-/// `wye run`, and `wye service` ask here.
+/// Where the gateway answers that it is up, with no body. The commands that
+/// need a gateway ask here.
 pub(crate) const HEALTH_PATH: &str = "/healthz";
 
 /// Anthropic's API-key header: a gateway token arrives in it, and

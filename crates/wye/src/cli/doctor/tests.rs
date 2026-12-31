@@ -262,7 +262,7 @@ async fn a_key_serve_would_refuse_fails_the_check() {
 }
 
 /// An endpoint that takes the connection and never answers is unreachable
-/// once the check's time is up, worded as `wye probe` words it.
+/// once the check's time is up, worded as `wye status` words it.
 #[tokio::test(start_paused = true)]
 async fn an_endpoint_that_never_answers_is_unreachable() {
     // Connections queue in the backlog, and nothing ever reads them.

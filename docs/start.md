@@ -1,6 +1,6 @@
 # Get started
 
-Wye is one program that sits between your coding agent, or your app, and the model API. On macOS or Linux, four steps put your agent behind it.
+Wye is one program that sits between your coding agent, or your app, and the model API. On macOS or Linux, two steps put your agent behind it.
 
 1. Install Wye. If your shell can't find `wye` afterwards, open a new terminal.
 
@@ -8,29 +8,23 @@ Wye is one program that sits between your coding agent, or your app, and the mod
    curl -LsSf https://github.com/askrid/wye/releases/latest/download/wye-installer.sh | sh
    ```
 
-2. Write its config, `~/.wye/wye.toml`, for Anthropic's models and OpenAI's. In Wye 0.2, OpenAI's need `wye init --openai`.
-
-   ```bash
-   wye init
-   ```
-
-3. Run the gateway on `127.0.0.1:9930` in the background, now and at every login. The command shows what it will set up, and asks first. In Wye 0.2, the port is 8080.
-
-   ```bash
-   wye service install
-   ```
-
-4. Start your agent through Wye. `aider`, `codex`, `goose`, `kilo`, `opencode` and `qwen` work in place of `claude`. Wye 0.2 has only `wye claude` and `wye codex`.
+2. Start your agent through it. The first time, Wye asks whether to run the gateway in the background, now and at every login.
 
    ```bash
    wye run claude
    ```
 
-   For any other agent, or to send every session through Wye, put the address `http://127.0.0.1:9930` in the agent's settings. [Coding agents](coding-agents.md) has the lines to copy.
+   `aider`, `codex`, `goose`, `kilo`, `opencode` and `qwen` work in place of `claude`. For any other agent, or to send every session through Wye, put the address `http://127.0.0.1:9930` in the agent's settings. [Coding agents](coding-agents.md) has the lines to copy.
 
 After a few prompts, `wye report` shows [where the tokens went](usage.md).
 
+Wye 0.2 needs `wye init` and `wye service install` between the two steps. Its commands for the second are `wye claude` and `wye codex`, and its port is 8080.
+
 The API key or Claude login your agent uses goes on to the provider, and Wye keeps neither. Your plan or your key is billed as it would be without Wye.
+
+## Running it
+
+`wye status` shows whether the gateway runs, and where its files are. `wye stop` stops it and `wye start` starts it, now and at every login. Everything Wye keeps for you is in one folder, `~/.wye`.
 
 ## Choosing a setup
 
@@ -58,6 +52,6 @@ The archives are also on the [releases page](https://github.com/askrid/wye/relea
 
 ## Updating and removing
 
-To update, run the installer again and then `wye service restart`. After a change to the config, `wye doctor` checks it and `wye service restart` applies it.
+To update, run the installer again and then `wye start`, which restarts the gateway. In Wye 0.2, that is `wye service restart`.
 
-To remove Wye, run `wye service uninstall` and delete `~/.local/bin/wye`. Your config and usage log stay in `~/.wye` until you delete that folder too.
+To remove Wye, run `wye stop`, or `wye service uninstall` in Wye 0.2, and delete `~/.local/bin/wye`. Your config and usage log stay in `~/.wye` until you delete that folder too.

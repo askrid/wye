@@ -45,9 +45,14 @@ impl Running {
         self.stderr_lines().next().unwrap()
     }
 
-    /// The lines on stderr, as they come.
+    /// The gateway's messages on stderr, as they come. Each has the time in
+    /// front, which is left out here.
     fn stderr_lines(&mut self) -> impl Iterator<Item = String> + use<> {
-        lines(self.0.stderr.take().unwrap())
+        lines(self.0.stderr.take().unwrap()).map(|line| {
+            let (time, message) = line.split_once(' ').unwrap();
+            assert!(time.len() == 20 && time.ends_with('Z'), "{line}");
+            message.to_owned()
+        })
     }
 
     /// The first line on stdout; a process that writes none fails the test.
@@ -74,8 +79,8 @@ impl Running {
 /// The address in the first line of a gateway's messages.
 fn listens_on(message: &str) -> SocketAddr {
     message
-        .strip_prefix("wye: listening on http://")
-        .and_then(|rest| rest.split(' ').next())
+        .split_once("wye: listening on http://")
+        .and_then(|(_, rest)| rest.split(' ').next())
         .unwrap_or_else(|| panic!("{message}"))
         .parse()
         .unwrap()
@@ -204,58 +209,6 @@ pub(super) fn err(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-#[tokio::test]
-async fn probe_succeeds_only_for_a_2xx_answer() {
-    let h = Harness::provider_key(ok()).await;
-    let base = format!("http://{}", h.gateway);
-    let health = format!("{base}/healthz");
-    assert_eq!(wye::probe(&health).await.unwrap(), health);
-    // Without a path, a URL names a gateway: its `/` serves nothing.
-    assert_eq!(wye::probe(&base).await.unwrap(), health);
-    assert_eq!(wye::probe(&format!("{base}/")).await.unwrap(), health);
-    let ready = format!("{base}/readyz");
-    assert_eq!(wye::probe(&ready).await.unwrap(), ready);
-    let not_found = wye::probe(&format!("http://{}/nope", h.gateway))
-        .await
-        .unwrap_err();
-    assert!(not_found.contains("404"), "{not_found}");
-    // https is accepted (a remote gateway for `wye run`); other schemes are not.
-    let ftp = wye::probe("ftp://127.0.0.1/healthz").await.unwrap_err();
-    assert!(ftp.contains("http:// or https://"), "{ftp}");
-    // Nothing listens on this port.
-    let refused = wye::probe("http://127.0.0.1:9/healthz").await.unwrap_err();
-    assert!(
-        refused.starts_with("http://127.0.0.1:9/healthz:"),
-        "{refused}"
-    );
-}
-
-/// A port can be another program's, and many development servers have a page
-/// for every path. An agent would send its login there.
-#[tokio::test]
-async fn another_program_at_the_address_is_no_gateway() {
-    let page =
-        |_: http::Request<hyper::body::Incoming>| async { full(StatusCode::OK, "<!doctype html>") };
-    let url = format!(
-        "http://{}",
-        wye_testkit::spawn_upstream(page, None, None).await
-    );
-    let why = wye::probe(&url).await.unwrap_err();
-    assert!(
-        why.ends_with("/healthz: answered by a program other than Wye"),
-        "{why}"
-    );
-    // Asked for an address with a path, it checks no more than the status.
-    wye::probe(&format!("{url}/healthz")).await.unwrap();
-    let run = tokio::task::spawn_blocking(move || {
-        let mut run = Command::new(env!("CARGO_BIN_EXE_wye"));
-        run.args(["run", "--url", &url, "true"]).output().unwrap()
-    });
-    let run = run.await.unwrap();
-    assert_eq!(run.status.code(), Some(1), "{}", err(&run));
-    assert!(err(&run).contains("other than Wye"), "{}", err(&run));
-}
-
 #[cfg(unix)]
 #[tokio::test]
 async fn wye_run_becomes_the_program() {
@@ -275,16 +228,16 @@ async fn wye_run_becomes_the_program() {
     let mut permissions = std::fs::metadata(&fake).unwrap().permissions();
     std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
     std::fs::set_permissions(&fake, permissions).unwrap();
-    let credential = dir.join("credential");
-    std::fs::write(&credential, "gateway-token\n").unwrap();
 
     let gateway = format!("http://{}", h.gateway);
     // Run the binary off the runtime, which also serves the gateway, in a
     // home of its own: what it advises depends on whether a config exists.
     let home = dir.join("home");
-    let run = |args: &[&str]| {
+    let run = |args: &[&str], url: &str, token: Option<&str>| {
         let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
         let home = home.clone();
+        let url = (!url.is_empty()).then(|| ("WYE_URL", url.to_owned()));
+        let token = token.map(|token| ("WYE_TOKEN", token.to_owned()));
         tokio::task::spawn_blocking(move || {
             wye()
                 .arg("run")
@@ -295,23 +248,16 @@ async fn wye_run_becomes_the_program() {
                 .env("ANTHROPIC_API_KEY", "sk-should-be-removed")
                 .env_remove("CLAUDE_CODE_GATEWAY_HINT_HEADERS")
                 .env_remove("CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING")
+                .envs(url)
+                .envs(token)
                 .output()
                 .unwrap()
         })
     };
-    let credential = credential.to_str().unwrap();
     let fake = fake.to_str().unwrap();
-    let output = run(&[
-        "--url",
-        &gateway,
-        "--token-file",
-        credential,
-        fake,
-        "-p",
-        "fix tests",
-    ])
-    .await
-    .unwrap();
+    let output = run(&[fake, "-p", "fix tests"], &gateway, Some("gateway-token"))
+        .await
+        .unwrap();
     assert_eq!(
         output.status.code(),
         Some(3),
@@ -329,30 +275,30 @@ async fn wye_run_becomes_the_program() {
     // Any program can be started, and one that Wye doesn't know may go past
     // it, so a line on stderr says how it gets the address.
     let print = "echo $ANTHROPIC_BASE_URL $OPENAI_BASE_URL";
-    let output = run(&["--url", &gateway, "sh", "-c", print]).await.unwrap();
+    let output = run(&["sh", "-c", print], &gateway, None).await.unwrap();
     assert_eq!(out(&output), format!("{gateway} {gateway}/v1\n"));
     let line = err(&output);
     assert!(
         line.starts_with("wye: sh gets the address in ANTHROPIC_BASE_URL and OPENAI_BASE_URL"),
         "{line}"
     );
-    let output = run(&["--url", &gateway, "no-such-agent"]).await.unwrap();
+    let output = run(&["no-such-agent"], &gateway, None).await.unwrap();
     assert_eq!(output.status.code(), Some(1));
     let line = err(&output);
     assert!(line.contains("wye: cannot run no-such-agent: "), "{line}");
 
-    // Without a reachable gateway, claude is not started, and the advice
-    // fits the machine: set one up when there is no config, else start it.
-    let output = run(&["--url", "http://127.0.0.1:9", fake]).await.unwrap();
+    // Without a gateway that answers, claude isn't started.
+    std::fs::remove_file(&seen).unwrap();
+    let output = run(&[fake], "http://127.0.0.1:9", None).await.unwrap();
     assert_eq!(output.status.code(), Some(1));
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("set one up with `wye init`"), "{stderr}");
-    std::fs::create_dir_all(home.join(".wye")).unwrap();
-    std::fs::write(home.join(".wye/wye.toml"), "").unwrap();
-    let output = run(&["--url", "http://127.0.0.1:9", fake]).await.unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("`wye serve`"), "{stderr}");
+    let line = err(&output);
+    assert!(
+        line.starts_with(
+            "wye: the gateway that $WYE_URL names doesn't answer (http://127.0.0.1:9: "
+        ),
+        "{line}"
+    );
+    assert!(!seen.exists());
 }
 
 /// For a pipe, or a container's log. Messages stay out of the data.
@@ -859,11 +805,12 @@ fn the_defaults_work_on_a_fresh_home() {
         "{}",
         out(&tested)
     );
-    // `service status` when not installed is a state a script can test.
-    assert_eq!(run(&["service", "status"]).status.code(), Some(3));
-    // The next steps' `wye report` has nothing yet, and says how to get it.
+    // The next steps' `wye report` has nothing yet.
     let report = err(&run(&["report"]));
-    assert!(report.contains("wye service install"), "{report}");
+    assert!(
+        report.starts_with("wye: no usage log at ~/.wye/usage.jsonl yet"),
+        "{report}"
+    );
     // A config without [auth] takes no tokens, whatever the key.
     let issue = err(&run(&["token", "issue", "alice"]));
     assert!(issue.contains("it has no [auth]"), "{issue}");
@@ -921,7 +868,7 @@ fn the_defaults_work_on_a_fresh_home() {
     );
     let without = run(&["explain", "-c", "wye.toml", "policy-tests/messages.json"]);
     assert_eq!(without.status.code(), Some(3), "refused: {}", out(&without));
-    assert!(err(&without).contains("--token-file"), "{}", err(&without));
+    assert!(err(&without).contains("$WYE_TOKEN"), "{}", err(&without));
     // Or the token in the headers of a request, copied as the client sent it.
     for header in ["Authorization: Bearer", "x-api-key:"] {
         let header = format!("{header} {}", out(&issued).trim());
@@ -934,7 +881,7 @@ fn the_defaults_work_on_a_fresh_home() {
     let named = run(&["init", "-c", "other/wye.toml"]);
     assert!(named.status.success(), "{}", err(&named));
     assert!(
-        err(&named).contains("\n     wye service install -c other/wye.toml\n"),
+        err(&named).contains("\n     wye serve -c other/wye.toml\n"),
         "{}",
         err(&named)
     );
@@ -1041,35 +988,18 @@ fn a_command_without_its_arguments_says_what_to_run() {
         "wye: missing <request.json>: a request body to explain, as in \
          `wye explain -c wye.toml policy-tests/a.json`; - reads standard input\n"
     );
-    // Nothing listens on port 9; with no config either, `wye init` comes first.
-    std::fs::remove_file(setup.repo.join("wye.toml")).unwrap();
-    let mut probe = setup.wye(&["probe"]);
-    probe.env("WYE_URL", "http://127.0.0.1:9");
-    let probe = err(&probe.output().unwrap());
+    // Without a terminal to ask on, `wye run` names what starts a gateway. The
+    // config's port is one that nothing listens on.
+    std::fs::write(
+        setup.home.join(".wye/wye.toml"),
+        "[server]\nlisten = \"127.0.0.1:9\"\n",
+    )
+    .unwrap();
+    let run = exits(1, &["run", "claude"]);
     assert!(
-        probe.starts_with("wye: no gateway at http://127.0.0.1:9 (")
-            && probe.ends_with(
-                "); set one up with `wye init`, then `wye service install`; or name \
-                 another with `wye probe <url>`\n"
-            ),
-        "{probe}"
-    );
-    let claude = err(&setup.run(&["run", "--url", "http://127.0.0.1:9", "claude"]));
-    assert!(claude.contains("set one up with `wye init`"), "{claude}");
-    // With a config, the gateway is to be started.
-    let subscribed = Setup::with_subscription();
-    let claude = err(&subscribed.run(&["run", "--url", "http://127.0.0.1:9", "claude"]));
-    assert!(
-        claude.ends_with(
-            "start one with `wye service install` or `wye serve`, or name another with --url\n"
-        ),
-        "{claude}"
-    );
-    // A URL given is probed as given.
-    let given = err(&setup.run(&["probe", "http://127.0.0.1:9/readyz"]));
-    assert!(
-        given.starts_with("wye: http://127.0.0.1:9/readyz: "),
-        "{given}"
+        run == "wye: Wye isn't running (http://127.0.0.1:9: nothing listens there). \
+                `wye start` starts it in the background, and `wye serve` in a terminal\n",
+        "{run}"
     );
 }
 

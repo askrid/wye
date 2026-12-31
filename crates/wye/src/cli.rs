@@ -6,6 +6,7 @@ use std::path::Path;
 use paint::Paint;
 
 pub mod args;
+mod client;
 pub mod doctor;
 pub mod explain;
 pub mod files;
@@ -13,7 +14,6 @@ pub mod init;
 pub mod paint;
 pub mod policy_diff;
 pub mod policy_test;
-pub mod probe;
 pub mod report;
 pub mod run;
 pub mod service;
@@ -24,7 +24,6 @@ pub use doctor::doctor;
 pub use explain::{CallerToken, Explanation, explain, request_headers};
 pub use policy_diff::{PolicyDiff, policy_diff};
 pub use policy_test::policy_test;
-pub use probe::probe;
 
 /// The repository's files at this build's release tag, for every link the
 /// CLI prints or writes: a link to `main` would describe another version's
@@ -84,14 +83,6 @@ fn current_thread() -> std::io::Result<tokio::runtime::Runtime> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-}
-
-/// The time offline checks verify credentials at.
-fn unix_secs() -> Result<u64, String> {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs())
-        .map_err(|e| e.to_string())
 }
 
 /// A duration that runs, as [`gateway_core::duration::parse`] reads it, in

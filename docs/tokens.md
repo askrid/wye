@@ -67,7 +67,7 @@ What a caller uses over a day or a month has no limit here, but [your provider c
 The caller always gets the same answer, a 401 with `invalid or missing gateway token`. To see the reason, give the token to `wye explain`:
 
 ```console
-$ wye explain --token-file alice.token -c wye.toml request.json
+$ WYE_TOKEN=$(cat alice.token) wye explain -c wye.toml request.json
 config: wye.toml
 endpoint: POST /v1/messages
 decision: refuse 401 authentication_error: token has expired

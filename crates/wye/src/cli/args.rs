@@ -50,7 +50,7 @@ impl Opt {
 /// has the same list.
 const ENVIRONMENT: &str = "Environment:
   WYE_HOME     Your files, the config among them (default: ~/.wye)
-  WYE_URL      The gateway for run and probe
+  WYE_URL      Another gateway for run and status (default: this machine's)
   WYE_TOKEN    The gateway token for run and explain
   NO_COLOR     No color, even on a terminal
 ";
@@ -63,10 +63,9 @@ const DESCRIPTION_COLUMN: usize = 28;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Id {
     Serve,
-    ServiceInstall,
-    ServiceStatus,
-    ServiceRestart,
-    ServiceUninstall,
+    Start,
+    Stop,
+    Status,
     Doctor,
     Run,
     Report,
@@ -76,7 +75,6 @@ pub enum Id {
     Explain,
     PolicyTest,
     PolicyDiff,
-    Probe,
 }
 
 /// One command: what it does and what it takes.
@@ -321,8 +319,8 @@ pub fn overview() -> String {
     out.push_str(&wrap(
         "`wye <command> --help` shows a command's options. Exit status: 0 done; 1 failed, \
          or a check found problems; 2 wrong usage; 3 done, but look at it (explain's \
-         request would be refused, policy-diff found widened access, or service status \
-         found the gateway stopped or not installed).",
+         request would be refused, policy-diff found widened access, or status found no \
+         gateway).",
         0,
     ));
     out
@@ -362,11 +360,18 @@ pub fn unknown_command(typed: &str) -> String {
         return format!("options go after the command: `wye <command> {typed}`");
     }
     // What 0.2 called them.
-    if let "claude" | "codex" = typed {
-        return format!(
-            "`wye {typed}` is now `wye run {typed}`, and everything after the name goes to \
-             {typed}, without `--`"
-        );
+    match typed {
+        "claude" | "codex" => {
+            return format!(
+                "`wye {typed}` is now `wye run {typed}`, and everything after the name goes to \
+                 {typed}, without `--`"
+            );
+        }
+        "service" => {
+            return "`wye service` is now `wye start`, `wye stop` and `wye status`".to_owned();
+        }
+        "probe" => return "`wye probe` is now `wye status`".to_owned(),
+        _ => {}
     }
     let names = GROUPS.iter().flat_map(|(_, names)| names.iter());
     let closest = names

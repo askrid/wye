@@ -19,21 +19,22 @@
 - Breaking, config: `provider_key = "caller"` takes the place of `forward_caller_credential = true`. Only a provider with a `base_url` needs it. Such an entry can now stand beside others for the same API, if they serve other models.
 - Breaking, CLI: the variable `WYE_CONFIG` is gone. Name the config with `-c`, or its folder with `WYE_HOME`.
 - Breaking, CLI: `wye serve` keeps the usage log in `~/.wye/usage.jsonl`, where `wye report` looks for it. `--usage-log -` prints the lines, which used to be the default. The container image still prints them.
+- Breaking, CLI: `wye start`, `wye stop` and `wye status` take the place of `wye service` and `wye probe`. `wye start` runs the gateway in the background with the config in `~/.wye`, and restarts it after an update or a change to the config. It asks nothing, and `wye stop` undoes it. For a container's health check, use `wye status`.
+- `wye run` offers to start the gateway when none runs.
+- Breaking, CLI: `--url` and `--token-file` are gone. The variables `WYE_URL` and `WYE_TOKEN` hold the address of another gateway and the token for it.
+- The gateway's messages begin with the time, except on a terminal.
 - `wye doctor` finds a wrong `base_url`, if the provider answers 404 there. It sends an empty request without a key to the API itself, no longer to the start of the address. No model runs.
 - `/v1/models` can be read by clients of OpenAI's API too, and each model has a `display_name`.
 - Breaking: `[upgrade_check]` and `wye explain --target-model` refuse a model that Wye has no rules for, and say which it knows. Such a model used to look as if it took every request, a mistyped name too.
 - The upgrade check knows Opus 5.6, Sonnet 5.6, Fable 5.2 and Mythos 5.2, and finds the thinking type `between_tools`, which only Sonnet 5.5 takes.
-- `wye service install` and `uninstall` ask again if the answer is neither yes nor no. A command pasted along with them used to count as a no.
-- `wye service restart` starts a service on macOS that was stopped with `launchctl bootout`. It used to fail, though `wye service status` suggests it. It also says so when the service runs another `wye` than the one you typed.
-- `wye service install` and `restart` refuse a config with a `ca_file` that holds no certificate, or an address that this machine doesn't have. The running gateway used to be stopped for a new one that couldn't start.
-- `wye service uninstall` leaves the service as it is if launchd can't stop it. It used to remove the file and say that all went well.
+- `wye start` finds more mistakes than `wye service install` did before it stops the old gateway, such as a `ca_file` that holds no certificate or an address that this machine doesn't have.
 - `wye policy-diff` lists every setting that differs. It used to leave out `[[aliases]]`, `[pricing]`, `[telemetry]`, `workspace_id`, weights, time limits and more. It also exits with 3 now if requests or usage records go to an address that got none before, or if an entry with another `id` starts to use the gateway's key where callers brought their own.
 - `wye policy-test` fails a test when one of its two files is missing. It used to skip it if only the request was gone. A `status` or `error` that you expect of a request that goes through fails the test too, no longer ignored.
 - `wye doctor` accepts a collector whose certificate comes from an upstream's `ca_file`, as the gateway does. It used to call such a collector unreachable.
 - An empty argument is refused, such as in `wye token issue "$NAME"` when `NAME` isn't set. That used to issue a token for nobody.
 - `wye token issue --models 'claude-sonnet-*, claude-haiku-*'` allows both. The space used to become part of the second name, which then matched nothing. Tokens that were issued that way work now too.
 - `wye explain` reads the gateway token from a header given with `-H`, as the gateway does. It used to say that the request had no token.
-- `wye run`, `wye probe` and `wye service status` notice if another program answers at the gateway's address, such as a development server on port 8080. An agent could send its login there. `wye service install` stops before it changes anything if its port is taken.
+- `wye run` and `wye status` notice if another program answers at the gateway's address, such as a development server on port 8080. An agent could send its login there.
 - Breaking, OpenTelemetry: `gen_ai.usage.input_tokens` counts the whole prompt, as OpenTelemetry defines it. Until now it left out what was read from the cache or written to it. `gen_ai.usage.cache_creation.input_tokens` is `gen_ai.usage.cache_write.input_tokens` now, which is the name OpenTelemetry has today.
 - `%20` in `otlp_headers` is a space, as in the lines that OpenTelemetry backends publish for their users. Until now it was sent as written.
 - A trace shows a tool call once, also if its request is tried again.
@@ -51,7 +52,7 @@
 - A signing key that anyone can sign for, such as one of only zeros, is an error.
 - A port in an address that isn't 1 to 65535 is an error. Wye took `https://example.com:99999` for port 443.
 - An error at the start always names the upstream it is about.
-- A collector that hangs no longer makes a clean stop look like a crash in `wye service status`, and the records it didn't take are counted.
+- A collector that hangs no longer makes a clean stop look like a crash to launchd or systemd, and the records it didn't take are counted.
 - `wye explain` shows the date until which a token is valid, no longer a number of seconds. It refuses `--target-model` for a request to OpenAI's API, which it used to ignore.
 - `/healthz` and `/readyz` answer a `HEAD` request too, which some uptime checkers send. It got a 404.
 - If `listen` isn't an IP address and a port, as in `localhost:8080`, the error shows what it should look like.

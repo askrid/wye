@@ -26,7 +26,7 @@ pub struct Provider {
     /// The variable a shared gateway reads its API key from.
     key_variable: &'static str,
     /// The file a gateway on one machine reads its API key from, next to the
-    /// config, so a background service finds it too.
+    /// config, so the gateway in the background finds it too.
     key_file: &'static str,
     /// An agent that calls it, for the next steps.
     agent: &'static str,
@@ -280,14 +280,20 @@ impl InitOptions {
                     None,
                 ));
             }
-            // Install checks the config as the service will start it.
-            steps.push((
-                "Run the gateway in the background, now and at every login (it checks \
-                 the config, shows what it sets up, and asks first; or run `wye serve` \
-                 in a terminal):"
-                    .to_owned(),
-                Some(format!("wye service install{c}")),
-            ));
+            // Both check the config first.
+            steps.push(if c.is_empty() {
+                (
+                    "Run the gateway in the background, now and at every login (or \
+                     `wye serve` in a terminal):"
+                        .to_owned(),
+                    Some("wye start".to_owned()),
+                )
+            } else {
+                (
+                    "Run the gateway with this config:".to_owned(),
+                    Some(format!("wye serve{c}")),
+                )
+            });
             let start = if self.keys.is_empty() {
                 "Start your agent through it. Its own login or API key goes through, but \
                  an exported ANTHROPIC_API_KEY takes over from a Claude login and bills \
@@ -342,7 +348,7 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
     }
     let config = match parsed.value("config") {
         Some(config) => config.into(),
-        None => files::in_home(CONFIG_FILE, "pass -c <path>", env)?,
+        None => files::in_home(CONFIG_FILE, env)?,
     };
     super::tell(&init(
         &InitOptions {
@@ -659,7 +665,7 @@ mod tests {
         let config = Path::new("/h/wye.toml");
         let own = steps(&options(false, &[], config));
         assert!(!own.contains(".key"), "{own}");
-        // `service install` checks the config itself: no `doctor` first.
+        // `wye start` checks the config itself: no `doctor` first.
         assert!(
             own.contains("1. Run the gateway in the background"),
             "{own}"

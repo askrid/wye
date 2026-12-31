@@ -21,9 +21,9 @@ use http::{Method, StatusCode, Uri};
 use super::{
     Env, Error, Exit,
     args::Parsed,
+    client::Checker,
     files::{self, Found, SIGNING_KEY_FILE},
     paint::verdict,
-    probe::Checker,
 };
 use crate::startup::{open_to_others, otlp_headers, upstream_auth, upstream_roots, verifier};
 

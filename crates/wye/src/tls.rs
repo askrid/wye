@@ -1,6 +1,7 @@
 //! The TLS client every outbound connection uses: upstreams, the OTLP
-//! exporter, `wye doctor`, and `wye probe`. Built-in web PKI roots plus the
-//! configured extra roots, ring as the crypto provider.
+//! exporter, `wye doctor`, and the question whether a gateway answers.
+//! Built-in web PKI roots plus the configured extra roots, ring as the
+//! crypto provider.
 
 use std::sync::Arc;
 

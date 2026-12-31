@@ -216,8 +216,8 @@ pub(crate) fn secrets(config: &Config) -> Vec<(&'static str, &Secret)> {
 }
 
 /// The environment variables [`Resources::resolve`] reads secrets from,
-/// sorted: a service does not inherit the shell's environment, so `wye
-/// service` refuses a config that names any.
+/// sorted. A gateway in the background doesn't get the shell's environment,
+/// so `wye start` refuses a config that names any.
 pub(crate) fn env_secrets(config: &Config) -> Vec<String> {
     let mut names: Vec<String> = secrets(config)
         .into_iter()
@@ -315,7 +315,11 @@ pub(crate) fn open_to_others(path: &Path) -> Option<String> {
 /// Why the gateway can't listen on `listen`, an address or its IP.
 pub fn cannot_listen(listen: impl fmt::Display, e: &std::io::Error) -> String {
     let why = match e.kind() {
-        std::io::ErrorKind::AddrInUse => "the port is in use (a running wye?)".to_owned(),
+        std::io::ErrorKind::AddrInUse => {
+            "the port is in use. `wye status` shows whether another wye has it. If not, set \
+             another port with `listen` under [server] in the config"
+                .to_owned()
+        }
         _ => e.to_string(),
     };
     format!("cannot listen on {listen}: {why}")

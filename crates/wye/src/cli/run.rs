@@ -1,11 +1,18 @@
 //! `wye run <program>`: start a program with the gateway's address.
 //!
-//! Nothing on disk changes, so nothing needs cleaning up. Wye checks that
-//! the gateway answers, gives the program the address in the way it takes
-//! one, and becomes the program. Signals, the terminal and the exit status
-//! are therefore the program's own.
+//! The program's own files don't change, so nothing needs cleaning up. Wye
+//! checks that the gateway answers, gives the program the address in the way
+//! it takes one, and becomes the program. Signals, the terminal and the exit
+//! status are therefore the program's own. When no gateway runs on this
+//! machine, Wye offers to start it.
 
-use std::{collections::BTreeMap, ffi::OsStr, path::Path, process::Command};
+use std::{
+    collections::BTreeMap,
+    ffi::OsStr,
+    io::{BufRead, IsTerminal},
+    path::Path,
+    process::Command,
+};
 
 use gateway_core::config::is_cleartext_remote;
 use serde_json::json;
@@ -13,8 +20,9 @@ use serde_json::json;
 use super::{
     AGENTS_PAGE, Env, Error, Exit,
     args::Parsed,
+    client::{answers, gateway_url, on_this_machine},
     files,
-    probe::{gateway_answers, gateway_url, no_gateway, on_this_machine},
+    service::Start,
 };
 
 /// What Claude Code does at another address than Anthropic's only when it is
@@ -71,11 +79,11 @@ struct Launch<'a> {
 }
 
 impl<'a> Launch<'a> {
-    /// The program on the command line, through the gateway that `--url` or
-    /// `$WYE_URL` names, with the token of `--token-file` or `$WYE_TOKEN`.
+    /// The program on the command line, through the gateway that `$WYE_URL`
+    /// names or this machine's, with the token in `$WYE_TOKEN`.
     fn new(parsed: &'a Parsed<'_>, env: &impl Env) -> Result<Self, String> {
         let (program, args) = parsed.positional.split_first().ok_or("no program")?;
-        let gateway = gateway_url(parsed.value("url"), env);
+        let gateway = gateway_url(env);
         // Plain http beyond this machine would carry the gateway token, or
         // the program's own key, in the clear.
         if let Ok(uri) = gateway.parse::<http::Uri>()
@@ -90,7 +98,7 @@ impl<'a> Launch<'a> {
             args,
             way: Way::of(program),
             gateway,
-            token: files::caller_token(parsed.value("token-file"), env)?,
+            token: files::caller_token(env)?,
         })
     }
 
@@ -213,8 +221,12 @@ impl<'a> Launch<'a> {
 pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
     let launch = Launch::new(parsed, env)?;
     let mut command = launch.command(env)?;
-    gateway_answers(&launch.gateway)
-        .map_err(|why| no_gateway(&launch.gateway, &why, "--url", env))?;
+    if let Err(why) = answers(&launch.gateway) {
+        if env.var("WYE_URL").is_some() {
+            return Err(format!("the gateway that $WYE_URL names doesn't answer ({why})").into());
+        }
+        offer_to_start(&why, env)?;
+    }
     let program = launch.program;
     if launch.way == Way::Standard {
         eprintln!(
@@ -233,6 +245,53 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
     {
         let status = command.status().map_err(cannot_run)?;
         std::process::exit(status.code().unwrap_or(1))
+    }
+}
+
+/// Starts the gateway on this machine, where none answers, if the user agrees.
+fn offer_to_start(why: &str, env: &impl Env) -> Result<(), Error> {
+    let input = std::io::stdin();
+    if !input.is_terminal() || !std::io::stderr().is_terminal() {
+        return Err(format!(
+            "Wye isn't running ({why}). `wye start` starts it in the background, and \
+             `wye serve` in a terminal"
+        )
+        .into());
+    }
+    // What would keep it from starting comes before the question.
+    let start = Start::new(env)?;
+    let question = "Wye isn't running yet. Start it in the background, now and at every login?";
+    if !ask(&mut input.lock(), question)? {
+        return Err(
+            "a program needs a gateway to go through. `wye serve` runs one in a terminal, \
+             for as long as that is open"
+                .into(),
+        );
+    }
+    start.run()?;
+    eprintln!(
+        "Wye runs at {}. `wye status` shows where its files are, and `wye stop` stops it.",
+        start.url
+    );
+    Ok(())
+}
+
+/// Asks `question` until `input` has an answer, where Enter is a yes. Another
+/// line, such as a command pasted along with this one, is none. The end of
+/// the input is a no.
+fn ask(input: &mut impl BufRead, question: &str) -> Result<bool, String> {
+    loop {
+        eprint!("{question} [Y/n] ");
+        let mut answer = String::new();
+        if input.read_line(&mut answer).map_err(|e| e.to_string())? == 0 {
+            eprintln!();
+            return Ok(false);
+        }
+        match answer.trim().to_ascii_lowercase().as_str() {
+            "" | "y" | "yes" => return Ok(true),
+            "n" | "no" => return Ok(false),
+            _ => {}
+        }
     }
 }
 
@@ -305,7 +364,7 @@ mod tests {
     }
 
     #[test]
-    fn options_beat_the_environment_and_a_remote_gateway_is_https() {
+    fn another_gateway_is_named_by_the_environment_and_a_remote_one_is_https() {
         let set = env(&[
             ("WYE_URL", "http://localhost:9000/"),
             ("WYE_TOKEN", "from-env"),
@@ -316,16 +375,13 @@ mod tests {
             "http://localhost:9000"
         );
         assert_eq!(var(&app, "ANTHROPIC_API_KEY").unwrap(), "from-env");
-        let app = start(&["--url", "https://other", "app"], &set).unwrap();
-        assert_eq!(var(&app, "ANTHROPIC_BASE_URL").unwrap(), "https://other");
 
-        let none = env(&[]);
-        let remote = start(&["--url", "http://gw.example.com:8080", "app"], &none);
+        let remote = start(&["app"], env(&[("WYE_URL", "http://gw.example.com:8080")]));
         assert!(remote.unwrap_err().contains("plain http"));
-        assert!(start(&["--url", "http://[::1]:8080", "app"], &none).is_ok());
+        assert!(start(&["app"], env(&[("WYE_URL", "http://[::1]:8080")])).is_ok());
         let empty = start(&["app"], env(&[("WYE_TOKEN", "")]));
         assert!(empty.unwrap_err().contains("empty"));
-        let app = start(&["app"], &none).unwrap();
+        let app = start(&["app"], env(&[])).unwrap();
         assert_eq!(
             var(&app, "ANTHROPIC_BASE_URL").unwrap(),
             "http://127.0.0.1:9930"
@@ -333,10 +389,33 @@ mod tests {
     }
 
     #[test]
+    fn a_question_is_asked_until_it_is_answered() {
+        for (lines, yes) in [
+            ("\n", true),
+            ("y\n", true),
+            ("Yes\n", true),
+            ("n\n", false),
+            (" NO \n", false),
+            // A pasted command is no answer.
+            ("wye run claude\nn\n", false),
+            // Ctrl-D.
+            ("", false),
+            ("wye run claude", false),
+        ] {
+            let mut input = lines.as_bytes();
+            assert_eq!(ask(&mut input, "Start it?"), Ok(yes), "{lines:?}");
+            assert!(input.is_empty(), "{lines:?}");
+        }
+        let mut two = "y\nn\n".as_bytes();
+        assert_eq!(ask(&mut two, "Start it?"), Ok(true));
+        assert_eq!(two, b"n\n", "what follows the answer is left alone");
+    }
+
+    #[test]
     fn claude_gets_the_address_in_its_settings_too() {
         let claude = start(
-            &["--url", "https://gw", "/opt/bin/claude", "-p", "fix tests"],
-            env(&[("WYE_TOKEN", "tok")]),
+            &["/opt/bin/claude", "-p", "fix tests"],
+            env(&[("WYE_URL", "https://gw"), ("WYE_TOKEN", "tok")]),
         )
         .unwrap();
         // The token isn't on the command line.
@@ -378,8 +457,8 @@ mod tests {
     #[test]
     fn codex_gets_a_provider_of_its_own() {
         let codex = start(
-            &["--url", "http://localhost:9000", "codex", "exec", "fix"],
-            env(&[]),
+            &["codex", "exec", "fix"],
+            env(&[("WYE_URL", "http://localhost:9000")]),
         )
         .unwrap();
         assert_eq!(
@@ -404,7 +483,8 @@ mod tests {
     #[test]
     fn codex_sends_the_callers_openai_key_only_to_this_machine() {
         let key = |url: &str, vars: &[(&str, &str)]| {
-            let codex = start(&["--url", url, "codex"], env(vars)).unwrap();
+            let vars = [&[("WYE_URL", url)], vars].concat();
+            let codex = start(&["codex"], env(&vars)).unwrap();
             var(&codex, "WYE_CODEX_TOKEN").unwrap()
         };
         let own = ("OPENAI_API_KEY", "sk-mine");

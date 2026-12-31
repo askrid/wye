@@ -128,7 +128,7 @@ Someone who has learned one command should be able to guess the next.
 - What a command works on is an argument, and how it works is a flag. A flag means the same everywhere, with the same default.
 - A key or token never goes in a flag, because `ps` shows it to everyone. It comes from a file or an environment variable.
 - Wye writes a file itself only when the shell can't: to create one that only you can read (`--out`), or to rotate a log.
-- Before it changes something it didn't make, a command shows what it will do and asks. `--yes` skips the question and `--dry-run` stops there.
+- A command does what its name says and asks nothing. It asks only before something its name doesn't say, as `wye run` does before it starts the gateway. What Wye didn't write, it neither changes nor deletes.
 - It exits with `0` when done, `1` when something failed, `2` when it was called wrongly, and `3` when it worked and a script should look at the result.
 - Color appears only on a terminal, and only where it means something.
 

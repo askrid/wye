@@ -16,29 +16,6 @@ const CONFIG: Opt = Opt {
     )
 };
 
-/// `--url <url>`: the gateway a client uses.
-const URL: Opt = Opt::value(
-    "url",
-    "url",
-    "The gateway (default: $WYE_URL, else the one on this machine)",
-);
-
-/// `--token-file <path>`: the gateway token a client presents.
-const TOKEN_FILE: Opt = Opt::value(
-    "token-file",
-    "path",
-    "Read the gateway token from this file (default: the token in $WYE_TOKEN)",
-);
-
-/// `-y, --yes`, on a command that asks before it changes something.
-const YES: Opt = Opt {
-    short: Some('y'),
-    ..Opt::flag("yes", "Do it without asking")
-};
-
-/// `--dry-run`, on a command that asks before it changes something.
-const DRY_RUN: Opt = Opt::flag("dry-run", "Show what it would change; change nothing");
-
 /// A command with no arguments, options, or notes.
 const BASE: Command = Command {
     id: Id::Serve,
@@ -72,38 +49,29 @@ pub const COMMANDS: &[Command] = &[
         ..BASE
     },
     Command {
-        id: Id::ServiceInstall,
-        name: "service install",
+        id: Id::Start,
+        name: "start",
         summary: "Run the gateway in the background, now and at every login",
-        options: &[CONFIG, YES, DRY_RUN],
-        notes: "On macOS a LaunchAgent (launchd), on Linux a systemd user unit: both run \
-                as you, without sudo. Shows what it writes and runs, and asks first; \
-                --dry-run also shows the file.",
+        notes: "It's a service of your own: a LaunchAgent on macOS, a systemd user unit on \
+                Linux. The config is the one in $WYE_HOME. Run it again after an update of \
+                wye or a change to the config, and it restarts the gateway. Answers in \
+                progress have the config's shutdown_grace to finish, and new requests are \
+                refused until then.",
         ..BASE
     },
     Command {
-        id: Id::ServiceStatus,
-        name: "service status",
-        summary: "Show whether the background gateway is installed and answering",
+        id: Id::Stop,
+        name: "stop",
+        summary: "Stop the gateway in the background and remove the service",
+        notes: "Your config and logs stay.",
         ..BASE
     },
     Command {
-        id: Id::ServiceRestart,
-        name: "service restart",
-        summary: "Restart the background gateway, after checking its config",
-        notes: "Run it after editing the config or updating wye. It starts a stopped service \
-                too, and rewrites the definition first if this wye or the config's drain and \
-                grace call for it. The service keeps running the wye that installed it, at \
-                its path; install again to change that.",
-        ..BASE
-    },
-    Command {
-        id: Id::ServiceUninstall,
-        name: "service uninstall",
-        summary: "Stop the background gateway and remove it",
-        options: &[YES, DRY_RUN],
-        notes: "Shows what it stops and removes, and asks first. The config, the usage \
-                log, and the message log stay.",
+        id: Id::Status,
+        name: "status",
+        summary: "Show whether the gateway runs, and where its files are",
+        notes: "With $WYE_URL set, it asks that gateway. The exit status is 3 when none \
+                answers, so a script or a container's health check can use it.",
         ..BASE
     },
     Command {
@@ -119,13 +87,14 @@ pub const COMMANDS: &[Command] = &[
         summary: "Start a program through the gateway",
         args: "<program> [<args>...]",
         arity: (1, usize::MAX),
-        options: &[URL, TOKEN_FILE],
+        options: &[],
         starts_program: true,
         notes: "Everything after the program's name goes to the program. claude, codex, \
                 goose and opencode get the address in their own ways, and any other \
-                program in ANTHROPIC_BASE_URL and OPENAI_BASE_URL. Without a token the \
-                program sends its own login or key. A gateway beyond this machine must be \
-                https. The exit status is the program's.",
+                program in ANTHROPIC_BASE_URL and OPENAI_BASE_URL. If the gateway isn't \
+                running yet, wye offers to start it. $WYE_URL names one on another machine, \
+                which must be https. Without $WYE_TOKEN the program sends its own login or \
+                key. The exit status is the program's.",
         missing: "what to start, as in `wye run claude`",
     },
     Command {
@@ -240,7 +209,6 @@ pub const COMMANDS: &[Command] = &[
         arity: (0, 1),
         options: &[
             CONFIG,
-            TOKEN_FILE,
             Opt::value("session", "id", "The client's session id"),
             Opt::value("endpoint", "path", "The endpoint (default: /v1/messages)"),
             Opt {
@@ -292,35 +260,27 @@ pub const COMMANDS: &[Command] = &[
                 records to an address that got none before. The exit status is then 3.",
         ..BASE
     },
-    Command {
-        id: Id::Probe,
-        name: "probe",
-        summary: "Check that a gateway or URL answers 2xx",
-        args: "[<url>]",
-        arity: (0, 1),
-        notes: "The default is the gateway `wye run` would use: $WYE_URL, else this \
-                machine's. A URL without a path names a gateway, and asks its /healthz; \
-                give /readyz for a load balancer's view. For images without curl.",
-        ..BASE
-    },
 ];
 
 /// Commands with subcommands, as the command list shows them.
-pub(super) const FAMILIES: &[(&str, &str)] = &[
-    (
-        "service",
-        "Run the gateway in the background (launchd or systemd, as you)",
-    ),
-    ("token", "Make signing keys and gateway tokens"),
-];
+pub(super) const FAMILIES: &[(&str, &str)] = &[("token", "Make signing keys and gateway tokens")];
 
-/// The command list, grouped.
+/// The command list, grouped by who runs them.
 pub(super) const GROUPS: &[(&str, &[&str])] = &[
-    ("Serve", &["serve", "service"]),
-    ("Use", &["run", "report"]),
-    ("Set up", &["init", "token"]),
     (
-        "Check",
-        &["doctor", "explain", "policy-test", "policy-diff", "probe"],
+        "On your own machine",
+        &["run", "start", "stop", "status", "report"],
+    ),
+    (
+        "On a server",
+        &[
+            "serve",
+            "init",
+            "token",
+            "doctor",
+            "explain",
+            "policy-test",
+            "policy-diff",
+        ],
     ),
 ];
