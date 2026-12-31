@@ -93,7 +93,7 @@ async fn a_passthrough_upstream_forwards_the_callers_key() {
     let (handler, mut seen) = recording_reply(|seen| seen, || sse(full(StatusCode::OK, EVENTS)));
     let write = |addr: SocketAddr| {
         let entry = format!("[[upstreams]]\n{UPSTREAM}\nbase_url = \"http://{addr}/v1\"\n");
-        config("", &(entry + "forward_caller_credential = true\n"))
+        config("", &(entry + "provider_key = \"caller\"\n"))
     };
     let resources = with_upstreams(vec![UpstreamResources::new(UpstreamAuth::ForwardCaller)]);
     let h = Harness::configured(handler, write, resources).await;

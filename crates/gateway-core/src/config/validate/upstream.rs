@@ -2,13 +2,16 @@
 //! provider speaks, Anthropic Messages or OpenAI Responses and Chat
 //! Completions.
 
-use serde::Deserialize;
+use serde::{
+    Deserialize, Deserializer,
+    de::{MapAccess, Unexpected, Visitor, value::MapAccessDeserializer},
+};
 
 use super::*;
 use crate::route::{MAX_UPSTREAMS, MAX_WEIGHT, share_a_model};
 
 /// One `[[upstreams]]` entry.
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RawUpstream {
     id: Option<String>,
@@ -20,9 +23,7 @@ pub(super) struct RawUpstream {
     standby: bool,
     workspace_id: Option<String>,
     base_url: Option<String>,
-    provider_key: Option<RawSecret>,
-    #[serde(default)]
-    forward_caller_credential: bool,
+    provider_key: Option<RawProviderKey>,
     ca_file: Option<PathBuf>,
     connect_timeout: Option<String>,
     response_header_timeout: Option<String>,
@@ -30,13 +31,59 @@ pub(super) struct RawUpstream {
     http_version: Option<String>,
 }
 
+/// Whose key a request gets: `"caller"`, or a secret's source.
+enum RawProviderKey {
+    Caller,
+    Secret(RawSecret),
+}
+
+impl<'de> Deserialize<'de> for RawProviderKey {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Source;
+        impl<'de> Visitor<'de> for Source {
+            type Value = RawProviderKey;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("{ env = \"NAME\" }, { file = \"path\" } or \"caller\"")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                if value == "caller" {
+                    return Ok(RawProviderKey::Caller);
+                }
+                // It may be the key itself, which no message repeats.
+                Err(E::invalid_type(Unexpected::Other("string"), &self))
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                RawSecret::deserialize(MapAccessDeserializer::new(map)).map(RawProviderKey::Secret)
+            }
+        }
+        deserializer.deserialize_any(Source)
+    }
+}
+
 /// The routes `[[upstreams]]` make: each entry in the route of its
-/// provider, in config order; at least one entry.
-pub(super) fn validate_routes(raw: Vec<RawUpstream>) -> Result<Routes, ConfigError> {
+/// provider, in config order. Without an entry, Anthropic and OpenAI serve
+/// their own APIs, unless callers have gateway tokens (`authenticated`, from
+/// `[auth]`) rather than a login or key of their own.
+pub(super) fn validate_routes(
+    mut raw: Vec<RawUpstream>,
+    authenticated: bool,
+) -> Result<Routes, ConfigError> {
     if raw.is_empty() {
-        return Err(ConfigError::Invalid(
-            "add an [[upstreams]] entry with its provider, which decides the API it serves",
-        ));
+        if authenticated {
+            return Err(ConfigError::Invalid(
+                "with [auth], list each provider that the gateway has a key for: \
+                 [[upstreams]], with provider = \"anthropic\" or another",
+            ));
+        }
+        raw = [Provider::Anthropic, Provider::OpenAi]
+            .map(|provider| RawUpstream {
+                provider: Some(provider.as_str().to_owned()),
+                ..RawUpstream::default()
+            })
+            .into();
     }
     let providers = raw
         .iter()
@@ -104,7 +151,7 @@ pub(super) fn validate_routes(raw: Vec<RawUpstream>) -> Result<Routes, ConfigErr
                  provider's name)",
             )));
         }
-        upstreams.push(validate_upstream(entry, provider, &id).map_err(in_entry)?);
+        upstreams.push(validate_upstream(entry, provider, &id, authenticated).map_err(in_entry)?);
     }
     // A caller has one credential for an API. It goes to one provider,
     // whatever the model, and no request that has it moves to another.
@@ -115,10 +162,12 @@ pub(super) fn validate_routes(raw: Vec<RawUpstream>) -> Result<Routes, ConfigErr
                 continue;
             }
             let problem = if forwards(other) {
-                "only one entry for an API can have forward_caller_credential"
+                "only one entry for an API can send the caller's login or key: give the \
+                 others a provider_key of their own"
             } else if share_a_model(upstream, other) {
-                "an entry with forward_caller_credential can't share a model with the others \
-                 for its API: give them models of their own, or give each a provider_key"
+                "an entry that sends the caller's login or key can't share a model with the \
+                 others for its API: give them models of their own, or give each a \
+                 provider_key of its own"
             } else {
                 continue;
             };
@@ -160,6 +209,7 @@ fn validate_upstream(
     raw: RawUpstream,
     provider: Provider,
     id: &str,
+    authenticated: bool,
 ) -> Result<Upstream, ConfigError> {
     let workspace_id = match (provider, raw.workspace_id) {
         (Provider::ClaudePlatformAws, None) => {
@@ -241,22 +291,36 @@ fn validate_upstream(
         RouteId::Anthropic => format!("{}/v1", path.strip_suffix("/v1").unwrap_or(&path)),
         RouteId::OpenAi => path,
     };
-    let provider_key = match (raw.provider_key, raw.forward_caller_credential) {
-        (Some(secret), false) => ProviderKey::Secret(validate_secret(secret, "provider_key")?),
-        (None, true) => ProviderKey::ForwardCaller,
+    let provider_key = match raw.provider_key {
+        Some(RawProviderKey::Secret(secret)) => {
+            ProviderKey::Secret(validate_secret(secret, "provider_key")?)
+        }
+        Some(RawProviderKey::Caller) if authenticated => {
+            return Err(ConfigError::Invalid(
+                "provider_key can't be \"caller\" with [auth]: what callers send there is a \
+                 gateway token",
+            ));
+        }
+        Some(RawProviderKey::Caller) => ProviderKey::ForwardCaller,
         // Ollama and the like take requests without one.
-        (None, false) if is_loopback_host(authority.host()) => ProviderKey::None,
-        (None, false) => {
-            return Err(ConfigError::Invalid(
-                "set provider_key = { env = \"NAME\" } or { file = \"path\" }, or \
-                 forward_caller_credential = true",
-            ));
-        }
-        (Some(_), true) => {
-            return Err(ConfigError::Invalid(
-                "set provider_key or forward_caller_credential, not both",
-            ));
-        }
+        None if is_loopback_host(authority.host()) => ProviderKey::None,
+        // At the provider's own address, the key that its SDK would send, or
+        // the login or key that the caller has for it.
+        None => match provider.own_key(&authority) {
+            Some(name) if authenticated => ProviderKey::Secret(Secret::Env(name.to_owned())),
+            Some(_) => ProviderKey::ForwardCaller,
+            None if authenticated => {
+                return Err(ConfigError::Invalid(
+                    "set provider_key to { env = \"NAME\" } or { file = \"path\" }",
+                ));
+            }
+            None => {
+                return Err(ConfigError::Invalid(
+                    "set provider_key to { env = \"NAME\" } or { file = \"path\" }, or to \
+                     \"caller\" to send each caller's login or key to this base_url",
+                ));
+            }
+        },
     };
     Ok(Upstream {
         id: id.into(),

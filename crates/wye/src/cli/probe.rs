@@ -2,10 +2,14 @@
 //! `curl` (for example a Docker `HEALTHCHECK` against `/readyz`), and the
 //! check `wye run` makes before it starts a program.
 
-use std::{path::Path, time::Duration};
+use std::{
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
+    path::Path,
+    time::Duration,
+};
 
 use bytes::Bytes;
-use gateway_core::config::is_loopback_host;
+use gateway_core::config::{DEFAULT_LISTEN, is_loopback_host};
 use http::{Method, Request, Response, Uri, header::CONTENT_LENGTH};
 use http_body_util::{BodyExt, Empty};
 use hyper_rustls::HttpsConnector;
@@ -14,15 +18,12 @@ use hyper_util::{
     rt::TokioExecutor,
 };
 use rustls::pki_types::CertificateDer;
+use serde::Deserialize;
 
 use super::{Env, Error, Exit, args::Parsed, emit, files, paint::Paint};
 
 /// Each check, the connection included, must finish within this.
 const TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Gateway URL when neither `--url` nor `WYE_URL` is set: a gateway on its
-/// default listen address.
-pub(crate) const DEFAULT_GATEWAY: &str = concat!("http://", gateway_core::default_listen!());
 
 /// `wye probe`: the URL that answered 2xx, printed; else why none did, with
 /// what to run when the default gateway did not answer.
@@ -37,13 +38,43 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
     Ok(Exit::Done)
 }
 
-/// The gateway to use: `url` (`--url`), else `$WYE_URL`, else this machine's.
+/// The gateway to use: `url` (`--url`), else `$WYE_URL`, else the one this
+/// machine's config describes.
 pub fn gateway_url(url: Option<&str>, env: &impl Env) -> String {
     url.map(str::to_owned)
         .or_else(|| env.var("WYE_URL"))
-        .unwrap_or_else(|| DEFAULT_GATEWAY.to_owned())
+        .unwrap_or_else(|| local_url(listen(env)))
         .trim_end_matches('/')
         .to_owned()
+}
+
+/// The URL of a gateway listening on `listen`, from this machine.
+pub(super) fn local_url(listen: SocketAddr) -> String {
+    let ip = match listen.ip() {
+        ip if ip.is_unspecified() && ip.is_ipv4() => Ipv4Addr::LOCALHOST.into(),
+        ip if ip.is_unspecified() => Ipv6Addr::LOCALHOST.into(),
+        ip => ip,
+    };
+    format!("http://{}", SocketAddr::new(ip, listen.port()))
+}
+
+/// `server.listen` of the config in the home directory, or the default. A
+/// mistake elsewhere in the config is no reason not to find a gateway that
+/// is running.
+fn listen(env: &impl Env) -> SocketAddr {
+    #[derive(Deserialize)]
+    struct Config {
+        server: Server,
+    }
+    #[derive(Deserialize)]
+    struct Server {
+        listen: SocketAddr,
+    }
+    files::in_home(files::CONFIG_FILE, "", env)
+        .ok()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| toml::from_str::<Config>(&text).ok())
+        .map_or(DEFAULT_LISTEN, |config| config.server.listen)
 }
 
 /// Why nothing answered at `gateway`, and what to run: a gateway on this
@@ -51,7 +82,8 @@ pub fn gateway_url(url: Option<&str>, env: &impl Env) -> String {
 /// with; another is named with `another`.
 pub fn no_gateway(gateway: &str, why: &str, another: &str, env: &impl Env) -> String {
     // No config at all: not one in the home, nor a ./wye.toml to name.
-    let unconfigured = files::find_config(None, env, Path::exists).is_err()
+    let unconfigured = !files::in_home(files::CONFIG_FILE, "", env)
+        .is_ok_and(|config| config.exists())
         && !Path::new(files::CONFIG_FILE).exists();
     let next = if !on_this_machine(gateway) {
         format!("name another with {another}")

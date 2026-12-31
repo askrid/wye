@@ -14,7 +14,7 @@ Wye is one program that sits between your coding agent, or your app, and the mod
    wye init
    ```
 
-3. Run the gateway on `127.0.0.1:8080` in the background, now and at every login. The command shows what it will set up, and asks first.
+3. Run the gateway on `127.0.0.1:9930` in the background, now and at every login. The command shows what it will set up, and asks first. In Wye 0.2, the port is 8080.
 
    ```bash
    wye service install
@@ -26,7 +26,7 @@ Wye is one program that sits between your coding agent, or your app, and the mod
    wye run claude
    ```
 
-   For any other agent, or to send every session through Wye, put the address `http://127.0.0.1:8080` in the agent's settings. [Coding agents](coding-agents.md) has the lines to copy.
+   For any other agent, or to send every session through Wye, put the address `http://127.0.0.1:9930` in the agent's settings. [Coding agents](coding-agents.md) has the lines to copy.
 
 After a few prompts, `wye report` shows [where the tokens went](usage.md).
 
@@ -42,7 +42,7 @@ The API key or Claude login your agent uses goes on to the provider, and Wye kee
 
 For OpenAI's key, write `--provider-key openai`, and for both keys give the option twice. In Wye 0.2, `--provider-key` takes no name and stands for Anthropic's key, `--shared` works without it, and `--openai` adds OpenAI.
 
-The first two setups ask nobody for a token. In the second, everyone who has an account on the machine could spend your API key. On a machine you share, use the third, and change `listen` in its config to `127.0.0.1:8080` so that no other machine can reach it.
+The first two setups ask nobody for a token. In the second, everyone who has an account on the machine could spend your API key. On a machine you share, use the third, and change `listen` in its config to `127.0.0.1:9930` so that no other machine can reach it.
 
 ## Other ways to install
 

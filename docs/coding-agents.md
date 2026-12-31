@@ -18,16 +18,15 @@ To send every session through Wye, put the address in the agent's settings.
 
 ## Address and key
 
-The address is `http://127.0.0.1:8080` for Claude models and `http://127.0.0.1:8080/v1` for OpenAI's. Some agents want the `/v1` for both. From Wye 0.3 on, either address works for all of them. Before that, the wrong one gets every request a 404 that says `unsupported endpoint`.
+The address is `http://127.0.0.1:9930` for Claude models and `http://127.0.0.1:9930/v1` for OpenAI's. Some agents want the `/v1` for both. From Wye 0.3 on, either address works for all of them. In Wye 0.2, the port is 8080, and the wrong address gets every request a 404 that says `unsupported endpoint`.
 
 The key stays the one your agent uses already, and Wye passes it on. If the gateway wants a [token](tokens.md), put that in its place.
 
-OpenAI's models need OpenAI in Wye's config. `wye init` puts it there (in Wye 0.2 only with `--openai`). To a config without it, add this and run `wye service restart`:
+If your config lists providers and OpenAI isn't one of them, its models need this (in Wye 0.2 also the line `forward_caller_credential = true`). Then run `wye service restart`.
 
 ```toml ~/.wye/wye.toml
 [[upstreams]]
 provider = "openai"
-forward_caller_credential = true
 ```
 
 The files below hold only what Wye needs, and for some agents a line that puts the [session](#what-the-log-says) in the log. If you have the file already, add the lines to it.
@@ -37,9 +36,9 @@ After your first prompt, `wye report` should show a request. If it doesn't, the 
 ## Aider
 
 ```yaml ~/.aider.conf.yml
-openai-api-base: http://127.0.0.1:8080/v1
+openai-api-base: http://127.0.0.1:9930/v1
 set-env:
-  - ANTHROPIC_API_BASE=http://127.0.0.1:8080
+  - ANTHROPIC_API_BASE=http://127.0.0.1:9930
 ```
 
 ## Claude Code
@@ -49,7 +48,7 @@ This sends every session through Wye, in the background and in VS Code too:
 ```json ~/.claude/settings.json
 {
   "env": {
-    "ANTHROPIC_BASE_URL": "http://127.0.0.1:8080",
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:9930",
     "CLAUDE_CODE_GATEWAY_HINT_HEADERS": "1",
     "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING": "1"
   }
@@ -68,7 +67,7 @@ For OpenAI's models:
 
 ```bash
 cline auth --provider openai-native --apikey "$OPENAI_API_KEY" \
-  --modelid gpt-6.3-astra --baseurl http://127.0.0.1:8080/v1
+  --modelid gpt-6.3-astra --baseurl http://127.0.0.1:9930/v1
 ```
 
 For Claude the command takes no address:
@@ -78,7 +77,7 @@ cline auth --provider anthropic --apikey "$ANTHROPIC_API_KEY" \
   --modelid claude-opus-5-6
 ```
 
-Then add `"baseUrl": "http://127.0.0.1:8080/v1",` above the `apiKey` in `~/.cline/data/settings/providers.json`.
+Then add `"baseUrl": "http://127.0.0.1:9930/v1",` above the `apiKey` in `~/.cline/data/settings/providers.json`.
 
 ## Codex
 
@@ -89,7 +88,7 @@ model_provider = "wye"
 
 [model_providers.wye]
 name = "Wye"
-base_url = "http://127.0.0.1:8080/v1"
+base_url = "http://127.0.0.1:9930/v1"
 env_key = "OPENAI_API_KEY"
 ```
 
@@ -104,12 +103,12 @@ models:
     provider: anthropic
     model: claude-opus-5-6
     apiKey: ${{ secrets.ANTHROPIC_API_KEY }}
-    apiBase: http://127.0.0.1:8080/v1
+    apiBase: http://127.0.0.1:9930/v1
   - name: GPT Astra
     provider: openai
     model: gpt-6.3-astra
     apiKey: ${{ secrets.OPENAI_API_KEY }}
-    apiBase: http://127.0.0.1:8080/v1
+    apiBase: http://127.0.0.1:9930/v1
 ```
 
 ## Copilot CLI
@@ -120,14 +119,14 @@ models:
     {
       "name": "claude",
       "type": "anthropic",
-      "baseUrl": "http://127.0.0.1:8080",
+      "baseUrl": "http://127.0.0.1:9930",
       "apiKey": "<your Anthropic key>"
     },
     {
       "name": "openai",
       "type": "openai",
       "wireApi": "responses",
-      "baseUrl": "http://127.0.0.1:8080/v1",
+      "baseUrl": "http://127.0.0.1:9930/v1",
       "apiKey": "<your OpenAI key>"
     }
   ],
@@ -145,8 +144,8 @@ Start Copilot again and pick the model with `/model`. The models that come with 
 ```json ~/.config/crush/crush.json
 {
   "providers": {
-    "anthropic": { "base_url": "http://127.0.0.1:8080" },
-    "openai": { "base_url": "http://127.0.0.1:8080/v1" }
+    "anthropic": { "base_url": "http://127.0.0.1:9930" },
+    "openai": { "base_url": "http://127.0.0.1:9930/v1" }
   }
 }
 ```
@@ -154,8 +153,8 @@ Start Copilot again and pick the model with `/model`. The models that come with 
 ## Goose
 
 ```yaml ~/.config/goose/config.yaml
-ANTHROPIC_HOST: http://127.0.0.1:8080
-OPENAI_HOST: http://127.0.0.1:8080
+ANTHROPIC_HOST: http://127.0.0.1:9930
+OPENAI_HOST: http://127.0.0.1:9930
 ```
 
 ## Grok Build
@@ -164,13 +163,13 @@ OPENAI_HOST: http://127.0.0.1:8080
 [model.opus]
 model = "claude-opus-5-6"
 api_backend = "messages"
-base_url = "http://127.0.0.1:8080/v1"
+base_url = "http://127.0.0.1:9930/v1"
 env_key = "ANTHROPIC_API_KEY"
 
 [model.astra]
 model = "gpt-6.3-astra"
 api_backend = "responses"
-base_url = "http://127.0.0.1:8080/v1"
+base_url = "http://127.0.0.1:9930/v1"
 env_key = "OPENAI_API_KEY"
 ```
 
@@ -184,7 +183,7 @@ model:
   default: claude-opus-5-6
 providers:
   wye:
-    base_url: http://127.0.0.1:8080
+    base_url: http://127.0.0.1:9930
     api_mode: anthropic_messages
     key_env: ANTHROPIC_API_KEY
     session_affinity_header: x-session-id
@@ -197,8 +196,8 @@ For OpenAI's models, use the address with `/v1`, `codex_responses` and `OPENAI_A
 ```json ~/.config/kilo/kilo.jsonc
 {
   "provider": {
-    "anthropic": { "options": { "baseURL": "http://127.0.0.1:8080/v1" } },
-    "openai": { "options": { "baseURL": "http://127.0.0.1:8080/v1" } }
+    "anthropic": { "options": { "baseURL": "http://127.0.0.1:9930/v1" } },
+    "openai": { "options": { "baseURL": "http://127.0.0.1:9930/v1" } }
   }
 }
 ```
@@ -210,7 +209,7 @@ active_model = "opus"
 
 [[providers]]
 name = "wye"
-api_base = "http://127.0.0.1:8080"
+api_base = "http://127.0.0.1:9930"
 api_style = "anthropic"
 api_key_env_var = "ANTHROPIC_API_KEY"
 
@@ -228,8 +227,8 @@ The first line has to stand above every `[section]` in the file. For OpenAI's mo
 {
   "models": {
     "providers": {
-      "anthropic": { "baseUrl": "http://127.0.0.1:8080" },
-      "openai": { "baseUrl": "http://127.0.0.1:8080/v1" }
+      "anthropic": { "baseUrl": "http://127.0.0.1:9930" },
+      "openai": { "baseUrl": "http://127.0.0.1:9930/v1" }
     }
   }
 }
@@ -241,8 +240,8 @@ The first line has to stand above every `[section]` in the file. For OpenAI's mo
 {
   "$schema": "https://opencode.ai/config.json",
   "providers": {
-    "anthropic": { "settings": { "baseURL": "http://127.0.0.1:8080/v1" } },
-    "openai": { "settings": { "baseURL": "http://127.0.0.1:8080/v1" } }
+    "anthropic": { "settings": { "baseURL": "http://127.0.0.1:9930/v1" } },
+    "openai": { "settings": { "baseURL": "http://127.0.0.1:9930/v1" } }
   }
 }
 ```
@@ -253,10 +252,10 @@ The first line has to stand above every `[section]` in the file. For OpenAI's mo
 {
   "providers": {
     "anthropic": {
-      "baseUrl": "http://127.0.0.1:8080",
+      "baseUrl": "http://127.0.0.1:9930",
       "compat": { "sendSessionAffinityHeaders": true }
     },
-    "openai": { "baseUrl": "http://127.0.0.1:8080/v1" }
+    "openai": { "baseUrl": "http://127.0.0.1:9930/v1" }
   }
 }
 ```
@@ -271,7 +270,7 @@ The first line has to stand above every `[section]` in the file. For OpenAI's mo
       {
         "id": "claude-opus-5-6",
         "envKey": "ANTHROPIC_API_KEY",
-        "baseUrl": "http://127.0.0.1:8080",
+        "baseUrl": "http://127.0.0.1:9930",
         "generationConfig": {
           "customHeaders": { "x-session-id": "${session_id}" }
         }
@@ -281,7 +280,7 @@ The first line has to stand above every `[section]` in the file. For OpenAI's mo
       {
         "id": "gpt-6.3-astra",
         "envKey": "OPENAI_API_KEY",
-        "baseUrl": "http://127.0.0.1:8080/v1",
+        "baseUrl": "http://127.0.0.1:9930/v1",
         "generationConfig": {
           "customHeaders": { "x-session-id": "${session_id}" }
         }

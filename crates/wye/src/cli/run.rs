@@ -241,7 +241,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use crate::cli::{args, probe::DEFAULT_GATEWAY};
+    use crate::cli::args;
 
     /// What `wye run <line>` starts with `env`: the arguments, and the
     /// variables it sets, or removes where there is no value.
@@ -268,6 +268,31 @@ mod tests {
     /// The variable `name` that the program gets.
     fn var(started: &Started, name: &str) -> Option<String> {
         started.vars.get(name).cloned().flatten()
+    }
+
+    /// The gateway of this machine's config is found, whatever else is wrong
+    /// with the config: another version may have started it.
+    #[test]
+    fn the_address_is_the_one_in_the_config() {
+        let dir = wye_testkit::TempDir::new("run-address");
+        let home = dir.display().to_string();
+        let env = |name: &str| (name == "WYE_HOME").then(|| home.clone());
+        for (config, address) in [
+            (
+                "[server]\nlisten = \"0.0.0.0:8080\"",
+                "http://127.0.0.1:8080",
+            ),
+            (
+                "[server]\nlisten = \"127.0.0.1:81\"\n[old]\nx = 1",
+                "http://127.0.0.1:81",
+            ),
+            ("[server]\ndrain_delay = \"1s\"", "http://127.0.0.1:9930"),
+            ("not a config", "http://127.0.0.1:9930"),
+        ] {
+            std::fs::write(dir.join("wye.toml"), config).unwrap();
+            let app = start(&["app"], env).unwrap();
+            assert_eq!(var(&app, "ANTHROPIC_BASE_URL").unwrap(), address);
+        }
     }
 
     /// An environment of these variables.
@@ -301,7 +326,10 @@ mod tests {
         let empty = start(&["app"], env(&[("WYE_TOKEN", "")]));
         assert!(empty.unwrap_err().contains("empty"));
         let app = start(&["app"], &none).unwrap();
-        assert_eq!(var(&app, "ANTHROPIC_BASE_URL").unwrap(), DEFAULT_GATEWAY);
+        assert_eq!(
+            var(&app, "ANTHROPIC_BASE_URL").unwrap(),
+            "http://127.0.0.1:9930"
+        );
     }
 
     #[test]
@@ -380,7 +408,7 @@ mod tests {
             var(&codex, "WYE_CODEX_TOKEN").unwrap()
         };
         let own = ("OPENAI_API_KEY", "sk-mine");
-        let here = "http://127.0.0.1:8080";
+        let here = "http://127.0.0.1:9930";
         assert_eq!(key(here, &[own]), "sk-mine");
         assert_eq!(key(here, &[own, ("WYE_TOKEN", "tok")]), "tok");
         assert_eq!(key(here, &[("OPENAI_API_KEY", "")]), "wye-loopback");
@@ -394,7 +422,7 @@ mod tests {
         let config = var(&opencode, OPENCODE_CONFIG).unwrap();
         assert_eq!(
             config,
-            r#"{"providers":{"anthropic":{"settings":{"baseURL":"http://127.0.0.1:8080/v1"}},"openai":{"settings":{"baseURL":"http://127.0.0.1:8080/v1"}}}}"#
+            r#"{"providers":{"anthropic":{"settings":{"baseURL":"http://127.0.0.1:9930/v1"}},"openai":{"settings":{"baseURL":"http://127.0.0.1:9930/v1"}}}}"#
         );
         let with_token = start(&["opencode"], env(&[("WYE_TOKEN", "tok")])).unwrap();
         let config_with_token = var(&with_token, OPENCODE_CONFIG).unwrap();
@@ -413,11 +441,11 @@ mod tests {
         assert_eq!(app.args, ["app.py"]);
         assert_eq!(
             var(&app, "ANTHROPIC_BASE_URL").unwrap(),
-            "http://127.0.0.1:8080"
+            "http://127.0.0.1:9930"
         );
         assert_eq!(
             var(&app, "OPENAI_BASE_URL").unwrap(),
-            "http://127.0.0.1:8080/v1"
+            "http://127.0.0.1:9930/v1"
         );
         // Without a gateway token the program's own keys stay.
         assert!(!app.vars.contains_key("OPENAI_API_KEY"));
@@ -425,7 +453,7 @@ mod tests {
         let goose = start(&["goose"], env(&[("WYE_TOKEN", "tok")])).unwrap();
         assert_eq!(
             var(&goose, "ANTHROPIC_HOST").unwrap(),
-            "http://127.0.0.1:8080"
+            "http://127.0.0.1:9930"
         );
         for key in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"] {
             assert_eq!(var(&goose, key).unwrap(), "tok");
@@ -437,7 +465,7 @@ mod tests {
         assert_eq!(var(&kilo, "KILO_NO_DAEMON").unwrap(), "1");
         assert_eq!(
             var(&kilo, "ANTHROPIC_BASE_URL").unwrap(),
-            "http://127.0.0.1:8080"
+            "http://127.0.0.1:9930"
         );
     }
 }

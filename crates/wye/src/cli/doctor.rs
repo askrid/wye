@@ -21,7 +21,7 @@ use http::{Method, StatusCode, Uri};
 use super::{
     Env, Error, Exit,
     args::Parsed,
-    files::{self, SIGNING_KEY_FILE},
+    files::{self, Found, SIGNING_KEY_FILE},
     paint::verdict,
     probe::Checker,
 };
@@ -36,7 +36,7 @@ type Check = Result<String, String>;
 /// `wye doctor`: every check of the config, printed under it; `Failed`
 /// when one fails.
 pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
-    let (path, config) = files::load_config(parsed, env)?;
+    let found = Found::new(parsed, env)?;
     // The key `wye token issue` signs with by default, if this machine has
     // one.
     let signing_key = files::home(env)
@@ -44,12 +44,8 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
         .filter(|key| key.exists());
     let (report, ok) = super::current_thread()
         .map_err(|e| e.to_string())?
-        .block_on(doctor(
-            &config,
-            files::config_dir(&path),
-            signing_key.as_deref(),
-        ));
-    Ok(super::checked(&super::about(&path, env, &report), ok))
+        .block_on(doctor(&found.config, found.dir(), signing_key.as_deref()));
+    Ok(super::checked(&found.about(env, &report), ok))
 }
 
 /// Runs every check of `config` (read from `config_dir`), and of the

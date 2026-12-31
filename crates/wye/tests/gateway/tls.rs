@@ -44,7 +44,7 @@ fn ca_file_resolves_relative_to_the_config_directory() {
     std::fs::write(dir.join("certs/ca.pem"), ca.ca_pem()).unwrap();
     let config = Config::from_toml_str(
         "[server]\nlisten = \"127.0.0.1:0\"\n[[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\n\
-         forward_caller_credential = true\nca_file = \"certs/ca.pem\"",
+         provider_key = \"caller\"\nca_file = \"certs/ca.pem\"",
     )
     .unwrap();
 

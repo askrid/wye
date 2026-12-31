@@ -60,11 +60,6 @@ pub enum Exit {
     ActOn = 3,
 }
 
-/// `report`, headed by the config it is about.
-fn about(config: &Path, env: &impl Env, report: &str) -> String {
-    format!("config: {}\n{report}", files::tilde(config, env))
-}
-
 /// Prints a check's report; [`Exit::Failed`] when it found problems.
 fn checked(report: &str, ok: bool) -> Exit {
     emit(&Paint::stdout().style(report));

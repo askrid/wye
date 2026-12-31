@@ -34,7 +34,7 @@ The SDKs of Anthropic and OpenAI read the last two, so `wye run python app.py` w
 
 Codex, Kilo Code and OpenCode can run your sessions in a server in the background, which keeps the settings it started with. A session from `wye run` stays out of it, and Codex shows a warning that says so. Hermes Agent always uses such a server, so it needs the address in its settings.
 
-`--url` or `WYE_URL` names a gateway on another machine, which has to be `https`, and `--token-file` or `WYE_TOKEN` the token for it. The options go in front of the program's name. Without a token, the program sends its own login or API key.
+`wye run` looks for the gateway on this machine, at the address in its config. `--url` or `WYE_URL` names one on another machine, which has to be `https`, and `--token-file` or `WYE_TOKEN` the token for it. The options go in front of the program's name. Without a token, the program sends its own login or API key.
 
 If you pass Claude Code `--settings` of your own, it reads only yours. Put `ANTHROPIC_BASE_URL` under `env` in it, or a session you start with `--bg` goes past the gateway.
 
@@ -83,7 +83,7 @@ The tests say nothing about the [grants](tokens.md#tokens-from-somebody-else) fo
 
 | In `~/.wye` | What it is |
 |---|---|
-| `wye.toml` | The config |
+| `wye.toml` | The config, if you have one |
 | `policy-tests/` | Its tests |
 | `usage.jsonl` | The usage log. When it's full, it's renamed to `usage-<time>.jsonl` |
 | `wye.log` | Messages of the gateway in the background, such as why it didn't start |
@@ -95,7 +95,6 @@ A `wye.toml` in the folder you are in counts only if you name it with `-c`. A co
 
 | Variable | What it sets |
 |---|---|
-| `WYE_CONFIG` | The config, when there is no `-c` |
 | `WYE_HOME` | The folder for your files, instead of `~/.wye` |
 | `WYE_URL` | The gateway for `wye run` and `wye probe` |
 | `WYE_TOKEN` | The gateway token for `wye run` and `wye explain` |

@@ -6,7 +6,7 @@ fn anthropic(config: &Config) -> &Route {
 }
 
 /// An upstream that needs no key of its own.
-const FORWARDING: &str = "provider = \"anthropic\"\nforward_caller_credential = true\n";
+const FORWARDING: &str = "provider = \"anthropic\"\nprovider_key = \"caller\"\n";
 /// A valid 32-byte key, base64url without padding.
 const PUBLIC_KEY: &str = "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo";
 
@@ -25,7 +25,7 @@ fn in_upstream(error: ConfigError) -> ConfigError {
 /// A forwarding gateway with extra `[server]` lines.
 fn server(lines: &str) -> Result<Config, ConfigError> {
     Config::from_toml_str(&format!(
-        "[server]\nlisten = \"127.0.0.1:8080\"\n{lines}\n[[upstreams]]\n{FORWARDING}"
+        "[server]\nlisten = \"{DEFAULT_LISTEN}\"\n{lines}\n[[upstreams]]\n{FORWARDING}"
     ))
 }
 
@@ -48,11 +48,43 @@ fn minimal_config_gets_defaults() {
     assert_eq!(upstream.response_header_timeout, Duration::from_secs(600));
 }
 
+/// What a program on this machine gets without any setup: its own login or
+/// key goes to the provider it is for, and nobody else can reach the gateway.
 #[test]
-fn server_is_optional_and_listens_on_loopback_port_8080() {
+fn an_empty_config_passes_the_callers_login_on_to_anthropic_and_openai() {
+    for empty in ["", "upstreams = []", "[server]\nshutdown_grace = \"5s\""] {
+        let config = Config::from_toml_str(empty).unwrap();
+        assert!(config.server.listen.ip().is_loopback());
+        let served: Vec<_> = config
+            .routes
+            .upstreams()
+            .map(|u| (&*u.id, u.api_url(), u.provider_key.clone()))
+            .collect();
+        assert_eq!(
+            served,
+            [
+                (
+                    "anthropic",
+                    "https://api.anthropic.com/v1".into(),
+                    ProviderKey::ForwardCaller
+                ),
+                (
+                    "openai",
+                    "https://api.openai.com/v1".into(),
+                    ProviderKey::ForwardCaller
+                ),
+            ]
+        );
+    }
+    // With an entry, only what is listed.
+    let openai = Config::from_toml_str("[[upstreams]]\nprovider = \"openai\"").unwrap();
+    assert!(openai.routes.anthropic.is_none() && openai.routes.openai.is_some());
+}
+
+#[test]
+fn server_is_optional_and_listens_on_loopback_port_9930() {
     let bare = Config::from_toml_str(&format!("[[upstreams]]\n{FORWARDING}")).unwrap();
-    assert_eq!(bare.server.listen.to_string(), DEFAULT_LISTEN);
-    assert_eq!(DEFAULT_LISTEN, "127.0.0.1:8080");
+    assert_eq!(bare.server.listen.to_string(), "127.0.0.1:9930");
     let written = server("").unwrap();
     assert_eq!(
         format!("{:?}", bare.server),
@@ -78,7 +110,7 @@ fn an_address_that_is_not_one_is_refused_with_an_example() {
         assert_eq!(
             Config::from_toml_str(&config).unwrap_err().to_string(),
             format!(
-                "server.listen: \"{listen}\" is not an IP address and a port, such as 127.0.0.1:8080"
+                "server.listen: \"{listen}\" is not an IP address and a port, such as 127.0.0.1:9930"
             )
         );
     }
@@ -100,7 +132,7 @@ fn an_error_does_not_repeat_what_may_be_a_secret() {
         (
             upstream("provider_key = \"sk-SECRET\""),
             "invalid configuration: line 3: invalid type: string, expected \
-             { env = \"NAME\" } or { file = \"path\" } in `upstreams.provider_key`",
+             { env = \"NAME\" }, { file = \"path\" } or \"caller\" in `upstreams.provider_key`",
         ),
         (
             upstream("provider_key = { env = \"sk-SECRET\" }"),
@@ -117,7 +149,7 @@ fn an_error_does_not_repeat_what_may_be_a_secret() {
             "line 3: unknown field `api_key`",
         ),
         (
-            upstream("forward_caller_credential = \"sk-\\\"SECRET\\\", expected \""),
+            upstream("standby = \"sk-\\\"SECRET\\\", expected \""),
             "line 3: invalid type: string, expected a boolean",
         ),
         (
@@ -151,22 +183,37 @@ fn an_error_does_not_repeat_what_may_be_a_secret() {
     }
 }
 
+/// The caller's login goes to the provider it is for without being told to,
+/// and to any other address only when the config says so.
 #[test]
-fn a_provider_key_or_forwarding_exactly() {
+fn a_provider_key_is_the_callers_or_a_secret() {
     let error = |lines: &str| {
         parse(&format!("provider = \"anthropic\"\n{lines}"))
             .unwrap_err()
             .to_string()
     };
+    let own = parse("provider = \"anthropic\"").unwrap();
     assert_eq!(
-        error(""),
-        "upstreams \"anthropic\": set provider_key = { env = \"NAME\" } or \
-         { file = \"path\" }, or forward_caller_credential = true"
+        anthropic(&own).upstreams()[0].provider_key,
+        ProviderKey::ForwardCaller
     );
+    // Written out, the provider's own address is the same address.
+    let written = parse("provider = \"anthropic\"\nbase_url = \"https://API.anthropic.com/v1\"");
     assert_eq!(
-        error("provider_key = { env = \"K\" }\nforward_caller_credential = true"),
-        "upstreams \"anthropic\": set provider_key or \
-         forward_caller_credential, not both"
+        anthropic(&written.unwrap()).upstreams()[0].provider_key,
+        ProviderKey::ForwardCaller
+    );
+    let elsewhere = "base_url = \"https://openrouter.ai/api\"\n";
+    assert_eq!(
+        error(elsewhere),
+        "upstreams \"anthropic\": set provider_key to { env = \"NAME\" } or \
+         { file = \"path\" }, or to \"caller\" to send each caller's login or key to this \
+         base_url"
+    );
+    let told = parse(&format!("{FORWARDING}{elsewhere}")).unwrap();
+    assert_eq!(
+        anthropic(&told).upstreams()[0].provider_key,
+        ProviderKey::ForwardCaller
     );
     assert_eq!(
         parse("provider = \"anthropic\"\nprovider_key = { env = \"1BAD\" }").unwrap_err(),
@@ -177,6 +224,7 @@ fn a_provider_key_or_forwarding_exactly() {
         "provider_key_env = \"K\"",
         "provider_key_file = \"k\"",
         "provider_key = \"K\"",
+        "forward_caller_credential = true",
     ] {
         assert!(error(old).contains("invalid configuration"), "{old}");
     }

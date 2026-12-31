@@ -49,8 +49,7 @@ impl Opt {
 /// Every variable a user sets, each beaten by its flag; docs/commands.md
 /// has the same list.
 const ENVIRONMENT: &str = "Environment:
-  WYE_CONFIG   The config, when -c is not given
-  WYE_HOME     Your files (default: ~/.wye)
+  WYE_HOME     Your files, the config among them (default: ~/.wye)
   WYE_URL      The gateway for run and probe
   WYE_TOKEN    The gateway token for run and explain
   NO_COLOR     No color, even on a terminal

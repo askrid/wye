@@ -118,6 +118,20 @@ impl Provider {
         }
     }
 
+    /// The variable that the provider's SDK reads its key from, if `host` is
+    /// the provider's own address rather than another service with its API.
+    pub(crate) fn own_key(self, host: &Authority) -> Option<&'static str> {
+        let own: Uri = self.default_base_url()?.parse().ok()?;
+        if own.authority() != Some(host) {
+            return None;
+        }
+        match self {
+            Self::Anthropic => Some("ANTHROPIC_API_KEY"),
+            Self::OpenAi => Some("OPENAI_API_KEY"),
+            Self::Bedrock | Self::ClaudePlatformAws => None,
+        }
+    }
+
     /// The OpenTelemetry `gen_ai.provider.name`: Claude Platform on AWS is
     /// Anthropic's own API, so it reads `anthropic`.
     pub fn otel_name(self) -> &'static str {
@@ -196,13 +210,13 @@ pub enum UpstreamHttpVersion {
     Http1,
 }
 
-/// The provider key Wye presents to an upstream: a configured secret, or,
-/// with caller-credential passthrough, the caller's own.
+/// The key a request gets at an upstream: a configured secret, or whatever
+/// login or key the caller sends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderKey {
     /// Read at startup from the environment or a file.
     Secret(Secret),
-    /// Forward the caller's own credential (loopback only).
+    /// The caller's own login or key, unchanged (without `[auth]` only).
     ForwardCaller,
     /// No key, for a provider on this machine; the caller's credential does
     /// not go there either.

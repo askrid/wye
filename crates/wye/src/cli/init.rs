@@ -11,7 +11,7 @@ use gateway_core::config::Config;
 use super::{
     AGENTS_PAGE, Env, Error, Exit, REPO_AT_RELEASE,
     args::Parsed,
-    files::{self, POLICY_TESTS_DIR, SIGNING_KEY_FILE},
+    files::{self, CONFIG_FILE, POLICY_TESTS_DIR, SIGNING_KEY_FILE},
     text::plural,
     token, write_new,
 };
@@ -98,10 +98,8 @@ pub struct InitOptions {
     pub keys: Vec<&'static Provider>,
     /// The config to create (`-c`).
     pub config: PathBuf,
-    /// The config later commands read without `-c`
-    /// ([`files::default_config`]).
-    pub found: Option<PathBuf>,
-    /// Wye's home directory, where `--shared` keeps the signing key.
+    /// Wye's home directory, where commands find a config without `-c`, and
+    /// where `--shared` keeps the signing key.
     pub home: Option<PathBuf>,
 }
 
@@ -132,9 +130,8 @@ impl InitOptions {
             "# Written by `wye init`. Every field, with its default and limits:\n\
              # {REPO_AT_RELEASE}/examples/wye.toml\n\n"
         );
-        // A gateway on one machine listens where it does by default,
-        // 127.0.0.1:8080, and each upstream is at its provider's own API by
-        // default.
+        // A gateway for one machine listens where it does by default, and
+        // each upstream is at its provider's own API by default.
         text.push_str(if self.shared {
             "[server]\nlisten = \"0.0.0.0:8080\"\n"
         } else if self.keys.is_empty() {
@@ -144,17 +141,17 @@ impl InitOptions {
             "# Each API key is read at startup from a file next to this config.\n"
         });
         for provider in self.providers() {
-            let credential = if self.shared {
-                format!("provider_key = {{ env = \"{}\" }}", provider.key_variable)
-            } else if self.keys.is_empty() {
-                "forward_caller_credential = true".to_owned()
-            } else {
-                format!("provider_key = {{ file = \"{}\" }}", provider.key_file)
-            };
             text.push_str(&format!(
-                "\n[[upstreams]]\nprovider = \"{}\"\n{credential}\n",
+                "\n[[upstreams]]\nprovider = \"{}\"\n",
                 provider.name
             ));
+            if self.shared {
+                let variable = provider.key_variable;
+                text.push_str(&format!("provider_key = {{ env = \"{variable}\" }}\n"));
+            } else if !self.keys.is_empty() {
+                let file = provider.key_file;
+                text.push_str(&format!("provider_key = {{ file = \"{file}\" }}\n"));
+            }
         }
         if self.shared {
             text.push_str(&format!(
@@ -216,7 +213,8 @@ impl InitOptions {
 
     /// ` -c <config>` when the default lookup would not find the config.
     fn config_flag(&self) -> String {
-        if self.found.as_ref() == Some(&self.config) {
+        let found = self.home.as_ref().map(|home| home.join(CONFIG_FILE));
+        if found.as_ref() == Some(&self.config) {
             String::new()
         } else {
             format!(" -c {}", self.config.display())
@@ -342,18 +340,15 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
                 .to_owned(),
         ));
     }
-    let found = files::default_config(env);
-    let config = match (parsed.value("config"), &found) {
-        (Some(config), _) => PathBuf::from(config),
-        (None, Some(found)) => found.clone(),
-        (None, None) => return Err("no home directory: pass -c <path>".into()),
+    let config = match parsed.value("config") {
+        Some(config) => config.into(),
+        None => files::in_home(CONFIG_FILE, "pass -c <path>", env)?,
     };
     super::tell(&init(
         &InitOptions {
             shared,
             keys,
             config,
-            found,
             home: files::home(env),
         },
         env,
@@ -456,7 +451,6 @@ mod tests {
     use gateway_core::config::{ProviderKey, Secret};
 
     use super::*;
-    use crate::cli::files::CONFIG_FILE;
 
     /// The public key of RFC 8037, appendix A.
     const KEY: &str = "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo";
@@ -466,7 +460,6 @@ mod tests {
             shared,
             keys: keys.iter().map(|name| provider(name).unwrap()).collect(),
             config: config.to_owned(),
-            found: Some(config.parent().unwrap().join(CONFIG_FILE)),
             home: Some(config.parent().unwrap().to_owned()),
         }
     }
@@ -637,19 +630,15 @@ mod tests {
 
     #[test]
     fn the_next_steps_name_a_config_the_lookup_would_not_find() {
-        let steps = |shared: bool, found: &str, config: &str| {
+        let steps = |config: &str| {
             InitOptions {
-                found: Some(found.into()),
                 home: Some("/h".into()),
-                ..options(shared, &["anthropic"], Path::new(config))
+                ..options(true, &["anthropic"], Path::new(config))
             }
             .next_steps(|p| p.display().to_string())
         };
-        assert!(steps(true, "/h/wye.toml", "/h/wye.toml").contains("\n     wye doctor\n"));
-        // $WYE_CONFIG names another: the home's needs -c.
-        let elsewhere = steps(false, "/etc/wye.toml", "/h/wye.toml");
-        assert!(elsewhere.contains("\n     wye service install -c /h/wye.toml\n"));
-        let repo = steps(true, "/h/wye.toml", "wye.toml");
+        assert!(steps("/h/wye.toml").contains("\n     wye doctor\n"));
+        let repo = steps("wye.toml");
         assert!(repo.contains("\n     wye doctor -c wye.toml\n"), "{repo}");
         assert!(
             repo.contains("\n     wye token issue alice -c wye.toml --out alice.token\n"),

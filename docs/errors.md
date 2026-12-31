@@ -14,7 +14,7 @@ jq -r 'select(.outcome != "completed")
 
 ## The gateway isn't running
 
-`wye run` then says `no gateway at http://127.0.0.1:8080`. If you installed the service, `wye service status` tells you its state and `~/.wye/wye.log` ends with the reason:
+`wye run` then says `no gateway at http://127.0.0.1:9930`. If you installed the service, `wye service status` tells you its state and `~/.wye/wye.log` ends with the reason:
 
 | Message | What to do |
 |---|---|

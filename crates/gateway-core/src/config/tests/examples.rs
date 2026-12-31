@@ -8,17 +8,13 @@ const TEAM: &str = include_str!("../../../../../examples/team/wye.toml");
 const APP: &str = include_str!("../../../../../examples/app/wye.toml");
 
 /// The reference with every setting that is off turned on: a line that begins
-/// with `#` and no space. Its one upstream can have neither of the two that
-/// stay off.
+/// with `#` and no space.
 fn every_setting_on() -> String {
-    const NOT_HERE: [&str; 2] = ["forward_caller_credential", "workspace_id"];
     let mut on = String::new();
     for line in REFERENCE.lines() {
-        let setting = line.strip_prefix('#').filter(|setting| {
-            !setting.is_empty()
-                && !setting.starts_with(' ')
-                && !NOT_HERE.iter().any(|name| setting.starts_with(name))
-        });
+        let setting = line
+            .strip_prefix('#')
+            .filter(|setting| !setting.is_empty() && !setting.starts_with(' '));
         on.push_str(setting.unwrap_or(line));
         on.push('\n');
     }
@@ -32,21 +28,19 @@ fn the_examples_parse_as_they_stand() {
     }
 }
 
-/// The reference's live options are set to their defaults, so that every key
-/// shows: it must run exactly as its required lines alone.
+/// The reference's live settings are the defaults, so that every key shows:
+/// it serves Anthropic exactly as an empty config does.
 #[test]
 fn the_reference_sets_only_defaults() {
-    const REQUIRED: &str = "[[upstreams]]\nprovider = \"anthropic\"\n\
-                            provider_key = { env = \"ANTHROPIC_API_KEY\" }\n";
     let reference = Config::from_toml_str(REFERENCE).unwrap();
-    let required = Config::from_toml_str(REQUIRED).unwrap();
+    let empty = Config::from_toml_str("").unwrap();
     assert_eq!(
         format!("{:?}", reference.server),
-        format!("{:?}", required.server)
+        format!("{:?}", empty.server)
     );
     assert_eq!(
-        format!("{:?}", reference.routes),
-        format!("{:?}", required.routes)
+        format!("{:?}", reference.routes.anthropic),
+        format!("{:?}", empty.routes.anthropic)
     );
 }
 
@@ -111,9 +105,7 @@ fn the_documented_configs_parse() {
             }
             let mut config = sample.split("```").next().unwrap().to_owned();
             if !config.contains("[[upstreams]]") {
-                config.push_str(
-                    "[[upstreams]]\nprovider = \"anthropic\"\nprovider_key = { env = \"KEY\" }\n",
-                );
+                config.push_str("[[upstreams]]\nprovider = \"anthropic\"\n");
             }
             if config.contains("listen = \"0.0.0.0:") && !config.contains("[auth]") {
                 config.push_str(&format!(

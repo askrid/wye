@@ -84,7 +84,7 @@ impl Harness {
     pub(crate) async fn passthrough(handler: Handler) -> Self {
         let resources = with_upstreams(vec![UpstreamResources::new(UpstreamAuth::ForwardCaller)]);
         let write = |addr: SocketAddr| {
-            let entry = "forward_caller_credential = true";
+            let entry = "provider_key = \"caller\"";
             config(
                 "",
                 &format!(

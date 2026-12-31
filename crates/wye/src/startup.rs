@@ -489,7 +489,7 @@ mod tests {
             "upstreams \"b\": environment variable WYE_SURELY_UNSET is not set or not valid UTF-8"
         );
         // Its certificates are read here and used only by the connections.
-        let config = config("id = \"b\"\nforward_caller_credential = true");
+        let config = config("id = \"b\"\nprovider_key = \"caller\"");
         let mut resources = Resources::resolve(&config, Path::new("")).unwrap();
         resources.upstreams[0].extra_roots = vec![vec![0].into()];
         let ca = crate::Gateway::new(&config, resources).err().unwrap();
@@ -506,7 +506,7 @@ mod tests {
     fn the_otlp_headers_come_from_a_file_too() {
         let dir = wye_testkit::TempDir::new("secret-files");
         let config = Config::from_toml_str(
-            "[[upstreams]]\nprovider = \"anthropic\"\nforward_caller_credential = true\n\
+            "[[upstreams]]\nprovider = \"anthropic\"\nprovider_key = \"caller\"\n\
              [telemetry]\notlp_endpoint = \"http://127.0.0.1:4318\"\n\
              otlp_headers = { file = \"otlp.headers\" }\n",
         )

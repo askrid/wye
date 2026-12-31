@@ -22,7 +22,7 @@ use super::{
     Env, Error, Exit,
     args::Parsed,
     emit,
-    files::{self, SIGNING_KEY_FILE},
+    files::{self, Found, SIGNING_KEY_FILE},
 };
 
 /// The signing key in `path`, made first if the file does not exist; `true`
@@ -114,8 +114,8 @@ pub fn run_issue(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
         .transpose()
         .map_err(Error::Usage)?;
     // The config first: one that takes no tokens of Wye's needs no key.
-    let (path, config) = files::load_config(parsed, env)?;
-    files::named(&path, issuer(&config))?;
+    let found = Found::new(parsed, env)?.only_written(env)?;
+    found.named(issuer(&found.config))?;
     let key = match parsed.value("signing-key") {
         Some(key) => key.into(),
         None => {
@@ -138,7 +138,7 @@ pub fn run_issue(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
         max_output_tokens,
     };
     let key = read_key(&key)?;
-    let issued = files::named(&path, issue(&request, &key, &config, super::unix_secs()?))?;
+    let issued = found.named(issue(&request, &key, &found.config, super::unix_secs()?))?;
     match parsed.value("out") {
         Some(out) => {
             let line = format!("{issued}\n");
@@ -310,7 +310,7 @@ mod tests {
         assert!(unknown.contains(&public_key(&other)), "{unknown}");
         let no_auth = Config::from_toml_str(
             "[server]\nlisten = \"127.0.0.1:8080\"\n\
-             [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nforward_caller_credential = true\n",
+             [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nprovider_key = \"caller\"\n",
         )
         .unwrap();
         assert!(

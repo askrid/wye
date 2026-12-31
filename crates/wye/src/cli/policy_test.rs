@@ -34,7 +34,7 @@ use super::{
     Env, Error, Exit,
     args::Parsed,
     explain::{CallerToken, explain, request_headers},
-    files,
+    files::{self, Found},
     paint::verdict,
 };
 
@@ -72,19 +72,16 @@ struct Claims {
 /// `wye policy-test`: every case in the directory, checked against the
 /// config and printed under it; `Failed` when one fails.
 pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
-    let (path, config) = files::load_config(parsed, env)?;
+    let found = Found::new(parsed, env)?;
     // Key sets are files the gateway reads at startup, so CI checks them
     // too; secrets in the environment are `doctor`'s.
-    files::named(
-        &path,
-        crate::startup::verifier(&config, files::config_dir(&path)),
-    )?;
+    found.named(crate::startup::verifier(&found.config, found.dir()))?;
     let dir = match parsed.positional.first() {
         Some(dir) => PathBuf::from(dir),
-        None => files::config_dir(&path).join(files::POLICY_TESTS_DIR),
+        None => found.dir().join(files::POLICY_TESTS_DIR),
     };
-    let (report, passed) = policy_test(&config, &dir, super::unix_secs()?)?;
-    Ok(super::checked(&super::about(&path, env, &report), passed))
+    let (report, passed) = policy_test(&found.config, &dir, super::unix_secs()?)?;
+    Ok(super::checked(&found.about(env, &report), passed))
 }
 
 /// Runs every case in `dir` at Unix time `now`; returns the report and

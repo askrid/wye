@@ -1,6 +1,6 @@
 # Providers
 
-A provider is an `[[upstreams]]` entry in the config, with its address and a key. It gets the requests of the API it speaks, Anthropic's or OpenAI's. `wye init` writes one entry for Anthropic and one for OpenAI.
+A provider is an `[[upstreams]]` entry in the config, with its address and a key. It gets the requests of the API it speaks, Anthropic's or OpenAI's. Without any entry, Wye uses Anthropic and OpenAI themselves.
 
 ## Other services
 
@@ -19,7 +19,7 @@ provider = "anthropic"
 base_url = "http://localhost:11434"
 ```
 
-A provider on the gateway's own machine needs no key. For any other, `forward_caller_credential = true` in place of `provider_key` passes on the key that the client sends.
+A provider on the gateway's own machine needs no key. For any other, `provider_key = "caller"` passes on the key that the client sends.
 
 Wye doesn't translate one API into the other, so an agent needs a provider with an API it speaks. It also has to ask for a model by the name the service has for it, or by [one of yours](models.md) that stands for it. If the service only puts something in front of the usual name, `model_prefix` does the same. With `model_prefix = "openai/"`, a request for `gpt-6.3-astra` asks OpenRouter for `openai/gpt-6.3-astra`.
 
@@ -35,7 +35,6 @@ Several providers can serve one API, and `models` says which of them gets a requ
 # Claude with your own login, Qwen on this machine
 [[upstreams]]
 provider = "anthropic"
-forward_caller_credential = true
 
 [[upstreams]]
 id = "ollama"

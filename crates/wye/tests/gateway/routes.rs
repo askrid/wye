@@ -67,7 +67,7 @@ async fn a_model_goes_to_the_upstream_that_lists_it_and_the_login_stays_with_its
     let entry = |addr: SocketAddr, lines: &str| {
         format!("[[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"http://{addr}\"\n{lines}\n")
     };
-    let entries = entry(cloud, "id = \"cloud\"\nforward_caller_credential = true")
+    let entries = entry(cloud, "id = \"cloud\"\nprovider_key = \"caller\"")
         + &entry(local, "id = \"local\"\nmodels = [\"qwen3*\"]")
         + "[[aliases]]\nname = \"cheap\"\nmodel = \"qwen3:0.6b\"\n";
     let resources = with_upstreams(vec![

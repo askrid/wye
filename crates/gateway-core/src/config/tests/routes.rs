@@ -121,7 +121,7 @@ fn every_entry_names_its_provider() {
     let add = "set provider to \"anthropic\", \"claude-platform-aws\", \"bedrock\" or \
                \"openai\" (an entry without one was \"anthropic\" until Wye 0.2)";
     assert_eq!(
-        missing("[[upstreams]]\nforward_caller_credential = true\n"),
+        missing("[[upstreams]]\nprovider_key = \"caller\"\n"),
         format!("upstreams \"#2\": {add}")
     );
     assert_eq!(
@@ -169,10 +169,6 @@ fn anthropic_and_openai_need_no_base_url_and_regional_providers_do() {
 fn upstreams_are_validated() {
     let entry = |extra: &str| format!("[[upstreams]]\n{extra}\n{ACCOUNT}");
     let rejected = [
-        (
-            String::new(),
-            "add an [[upstreams]] entry with its provider, which decides the API it serves",
-        ),
         (entry("id = \"a b\""), "letters, digits"),
         (entry("id = \"\""), "letters, digits"),
         (
@@ -215,15 +211,10 @@ fn upstreams_are_validated() {
             "duplicate key",
         ),
         (
+            // Without a key, the first passes the caller's own on.
             "[[upstreams]]\nid = \"a\"\nprovider = \"anthropic\"\n".to_owned()
                 + &entry("id = \"b\""),
-            "upstreams \"a\": set provider_key = { env = \"NAME\" } or \
-             { file = \"path\" }",
-        ),
-        (
-            "[[upstreams]]\nprovider = \"anthropic\"\n".into(),
-            "upstreams \"anthropic\": set provider_key = { env = \"NAME\" } or \
-             { file = \"path\" }, or forward_caller_credential = true",
+            "upstreams \"a\": an entry that sends the caller's login or key can't share a model",
         ),
         (
             entry("id = \"a\"\nconnect_timeout = \"0s\""),
@@ -237,11 +228,6 @@ fn upstreams_are_validated() {
             .to_string();
         assert!(err.contains(expected), "{upstreams:?}: {err}");
     }
-    let empty = Config::from_toml_str("upstreams = []").unwrap_err();
-    assert!(
-        empty.to_string().starts_with("add an [[upstreams]] entry"),
-        "{empty}"
-    );
 }
 
 /// The limit is per route: 16 Anthropic upstreams beside an OpenAI one are
@@ -290,14 +276,7 @@ fn a_standby_takes_no_weight_and_a_route_needs_one_that_is_not() {
 }
 
 #[test]
-fn a_route_is_required_and_the_old_sections_are_gone() {
-    let neither = Config::from_toml_str("[server]\nlisten = \"127.0.0.1:8080\"\n").unwrap_err();
-    assert!(
-        neither
-            .to_string()
-            .starts_with("add an [[upstreams]] entry"),
-        "{neither}"
-    );
+fn the_old_sections_are_gone() {
     for old in [
         format!("[upstream]\n{ACCOUNT}"),
         format!("[[routes.anthropic.upstreams]]\n{ACCOUNT}"),
@@ -333,7 +312,7 @@ fn an_upstream_that_forwards_the_caller_credential_shares_no_model() {
         anthropic(&forwarding).upstreams()[0].provider_key,
         ProviderKey::ForwardCaller
     );
-    let openai = "[[upstreams]]\nprovider = \"openai\"\nforward_caller_credential = true\n";
+    let openai = "[[upstreams]]\nprovider = \"openai\"\nprovider_key = \"caller\"\n";
     let both = parse_upstreams(&format!("[[upstreams]]\n{FORWARDING}{openai}")).unwrap();
     for route in [anthropic(&both), both.routes.openai.as_ref().unwrap()] {
         assert_eq!(
@@ -351,9 +330,9 @@ fn an_upstream_that_forwards_the_caller_credential_shares_no_model() {
         openai.replace("[[upstreams]]\n", "[[upstreams]]\nid = \"mine\"\n")
     ))
     .unwrap_err();
-    let shares = "upstreams \"mine\": an entry with forward_caller_credential can't share a \
-                  model with the others for its API: give them models of their own, or give \
-                  each a provider_key";
+    let shares = "upstreams \"mine\": an entry that sends the caller's login or key can't share \
+                  a model with the others for its API: give them models of their own, or give \
+                  each a provider_key of its own";
     assert_eq!(two.to_string(), shares);
     // Another entry beside it, by what each of them lists.
     let beside = |mine: &str, other: &str| {
@@ -384,18 +363,8 @@ fn an_upstream_that_forwards_the_caller_credential_shares_no_model() {
     let twice = beside("", &format!("{FORWARDING}models = [\"glm-*\"]")).unwrap_err();
     assert_eq!(
         twice,
-        "upstreams \"mine\": only one entry for an API can have forward_caller_credential"
-    );
-    let shared = Config::from_toml_str(&format!(
-        "[server]\nlisten = \"0.0.0.0:8080\"\n[auth]\naudience = \"wye\"\n\
-         signing_keys = [\"{PUBLIC_KEY}\"]\n{openai}"
-    ))
-    .unwrap_err();
-    assert!(
-        shared
-            .to_string()
-            .contains("cannot be combined with forward_caller_credential"),
-        "{shared}"
+        "upstreams \"mine\": only one entry for an API can send the caller's login or key: \
+         give the others a provider_key of their own"
     );
 }
 

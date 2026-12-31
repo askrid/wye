@@ -32,18 +32,12 @@ fn a_config_in_the_working_directory_applies_only_when_named() {
     assert!(!explain.contains("WYE_TEST_UNSET"), "{explain}");
 
     // Named, it applies, and what is missing says which config asked.
-    for named in [setup.wye(&["serve", "-c", "wye.toml"]), {
-        let mut by_env = setup.wye(&["serve"]);
-        by_env.env("WYE_CONFIG", "wye.toml");
-        by_env
-    }] {
-        let line = Running::spawn(named).stderr_line();
-        assert_eq!(
-            line,
-            "wye: wye.toml: upstreams \"anthropic\": environment variable WYE_TEST_UNSET \
-             is not set or not valid UTF-8"
-        );
-    }
+    let line = Running::spawn(setup.wye(&["serve", "-c", "wye.toml"])).stderr_line();
+    assert_eq!(
+        line,
+        "wye: wye.toml: upstreams \"anthropic\": environment variable WYE_TEST_UNSET \
+         is not set or not valid UTF-8"
+    );
     let doctor = setup.run(&["doctor", "-c", "wye.toml"]);
     assert_eq!(doctor.status.code(), Some(1));
     assert!(
@@ -120,18 +114,34 @@ fn uninstall_shows_what_it_removes_and_asks_first() {
     assert_eq!(setup.run(&["service", "status"]).status.code(), Some(1));
 }
 
+/// Nobody needs a config to start. Every command says that there is none, and
+/// that the one in the working directory isn't read.
 #[test]
-fn without_a_config_of_your_own_the_error_says_what_to_do() {
+fn without_a_config_the_defaults_apply_and_the_commands_say_so() {
     let setup = Setup::new();
-    let failed = setup.run(&["doctor"]);
-    assert_eq!(failed.status.code(), Some(1));
-    assert_eq!(
-        err(&failed),
-        "wye: no config at ~/.wye/wye.toml, and ./wye.toml is read only when named: -c wye.toml\n"
+    let request = setup.repo.join("request.json");
+    std::fs::write(&request, r#"{"model":"m","max_tokens":1}"#).unwrap();
+    let explain = setup.run(&["explain", "request.json"]);
+    assert_eq!(explain.status.code(), Some(0), "{}", err(&explain));
+    assert!(
+        out(&explain).starts_with("config: none at ~/.wye/wye.toml, so the defaults\n"),
+        "{}",
+        out(&explain)
     );
+    let hint = "wye: ./wye.toml is read only when you name it: -c wye.toml\n";
+    assert_eq!(err(&explain), hint);
     std::fs::remove_file(setup.repo.join("wye.toml")).unwrap();
+    assert_eq!(err(&setup.run(&["explain", "request.json"])), "");
+    // The default port may be taken on the machine that runs the tests.
+    let line = Running::spawn(setup.wye(&["serve"])).stderr_line();
+    assert!(
+        line.starts_with("wye: listening on http://127.0.0.1:9930 (no config at ")
+            || line.starts_with("wye: cannot listen on 127.0.0.1:9930"),
+        "{line}"
+    );
+    // Tokens are for a gateway that asks for them, so not for the defaults.
     assert_eq!(
-        err(&setup.run(&["serve"])),
+        err(&setup.run(&["token", "issue", "alice"])),
         "wye: no config at ~/.wye/wye.toml: write one with `wye init`, or pass -c <path>\n"
     );
 }

@@ -1,14 +1,15 @@
 # Every setting of Wye. https://askrid.github.io/wye/docs/config/ is made from
 # this file, and easier to read.
 #
-# As it stands, it serves programs on this machine that speak the Anthropic API,
-# with a key of yours. Every value in use is the default, if there is one. A
-# line that begins with `#` and no space is a setting that is off.
+# You need none of them to start. Without a config, Wye serves the programs on
+# this machine, and sends on to Anthropic or OpenAI whatever login or key each of
+# them uses. The values in use below are the defaults. A line that begins with
+# `#` and no space is a setting that is off.
 
 [server]
 # The address Wye listens on. If other machines can reach it, Wye needs
 # `[auth]`.
-listen = "127.0.0.1:8080"
+listen = "127.0.0.1:9930"
 # The largest request in bytes, 32 MiB. Anthropic takes up to 128 MB, Claude
 # Platform on AWS 32 MB, and Bedrock 20 MB.
 max_request_body_bytes = 33554432
@@ -22,10 +23,12 @@ drain_delay = "0s"
 # How long the requests still running then get to finish.
 shutdown_grace = "30s"
 
-# One of these for each account you have with a provider. The entries for
-# `anthropic`, `claude-platform-aws` and `bedrock` serve the Anthropic API, and
-# those for `openai` the OpenAI API, with up to 16 for each API. If there are
-# several, [each session stays with one of
+# One of these for each account you have with a provider. If you write none, Wye
+# has one for `anthropic` and one for `openai`, but not with `[auth]`, where it
+# needs to know which keys it has. The entries for `anthropic`,
+# `claude-platform-aws` and `bedrock` serve the Anthropic API, and those for
+# `openai` the OpenAI API, with up to 16 for each API. If there are several,
+# [each session stays with one of
 # them](https://askrid.github.io/wye/docs/providers/).
 [[upstreams]]
 # Its name in the usage log and the price list, which no two entries can share.
@@ -41,13 +44,14 @@ provider = "anthropic"
 # `claude-platform-aws`, and [one of
 # two](https://askrid.github.io/wye/docs/providers/#the-providers) for `bedrock`.
 base_url = "https://api.anthropic.com"
-# The key Wye uses there. A provider on the gateway's own machine needs none.
-provider_key = { env = "ANTHROPIC_API_KEY" }
-# Set this to `true` in place of `provider_key`, and Wye passes on what each
-# caller sends, such as your Claude login. The default is `false`. It works only
-# on your own machine and without `[auth]`. One entry for each API can have it,
-# if it shares no model with the others.
-#forward_caller_credential = true
+# The key to use there, from a variable, or from a file next to the config with
+# `{ file = "anthropic.key" }`. If you leave it out, Anthropic and OpenAI get what
+# the caller sends, such as your Claude login. With `[auth]`, callers send a token
+# instead, and Wye takes the key from `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`. A
+# provider on the gateway's own machine needs no key. For any other address,
+# `"caller"` says to send on what the caller sends. Only one entry for each API
+# can do that, and it can't share a model with the others.
+#provider_key = { env = "ANTHROPIC_API_KEY" }
 # The workspace that pays, whatever a caller asks for. `claude-platform-aws`
 # always needs one, and `anthropic` if the key isn't tied to a workspace. With
 # `bedrock` it's a project (`proj_...`). `openai` doesn't take one.

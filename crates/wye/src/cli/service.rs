@@ -11,7 +11,7 @@
 
 use std::{
     io::{BufRead, IsTerminal},
-    net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener},
+    net::TcpListener,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -21,9 +21,9 @@ use gateway_core::config::Config;
 use super::{
     Env, Error, Exit,
     args::Parsed,
-    files::{self, MESSAGE_LOG_FILE, USAGE_LOG_FILE},
+    files::{self, Found, MESSAGE_LOG_FILE, USAGE_LOG_FILE},
     paint::Paint,
-    probe::blocking as probe,
+    probe::{blocking as probe, local_url},
     say,
     text::file_size,
 };
@@ -77,16 +77,6 @@ fn this_program() -> Result<PathBuf, String> {
     std::env::current_exe()
         .and_then(|p| p.canonicalize())
         .map_err(|e| format!("cannot find this wye's path: {e}"))
-}
-
-/// The URL of a gateway listening on `listen`, from this machine.
-fn local_url(listen: SocketAddr) -> String {
-    let ip = match listen.ip() {
-        ip if ip.is_unspecified() && ip.is_ipv4() => Ipv4Addr::LOCALHOST.into(),
-        ip if ip.is_unspecified() => Ipv6Addr::LOCALHOST.into(),
-        ip => ip,
-    };
-    format!("http://{}", SocketAddr::new(ip, listen.port()))
 }
 
 /// What the service definition file holds.
@@ -154,7 +144,7 @@ impl Context {
 /// installed and started.
 pub fn install(parsed: &Parsed<'_>, env: &(impl Env + Clone + 'static)) -> Result<Exit, Error> {
     let context = &Context::new(env.clone())?;
-    let config_path = files::config_path(parsed, env)?;
+    let config_path = Found::new(parsed, env)?.only_written(env)?.path;
     let (yes, dry_run) = (parsed.flag("yes"), parsed.flag("dry-run"));
     let show = &context.show;
     let config_path = std::path::absolute(config_path).map_err(|e| e.to_string())?;

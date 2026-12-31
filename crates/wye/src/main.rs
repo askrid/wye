@@ -4,13 +4,14 @@ static ALLOCATOR: wye::alloc_stats::Counting = wye::alloc_stats::Counting;
 
 use std::{error::Error, ffi::OsString, path::Path, process::ExitCode, sync::Arc, time::Duration};
 
-use gateway_core::{config::Config, duration::show};
+use gateway_core::duration::show;
 use wye::{
     Gateway, Resources, UsageFile, UsageOut,
     cli::{
         self, Exit,
         args::{self, ArgsError, Command, Id},
-        emit, files,
+        emit,
+        files::Found,
         paint::Paint,
         service, token,
     },
@@ -77,8 +78,8 @@ fn run(args: Vec<OsString>) -> Result<Exit, Box<dyn Error>> {
     let env = |name: &str| std::env::var(name).ok();
     let exit = match command.id {
         Id::Serve => {
-            let (path, config) = files::load_config(&parsed, &env)?;
-            serve(config, &path, parsed.value("usage-log").map(Path::new))?;
+            let found = Found::new(&parsed, &env)?;
+            serve(&found, parsed.value("usage-log").map(Path::new))?;
             Exit::Done
         }
         Id::ServiceInstall => service::install(&parsed, &env)?,
@@ -123,13 +124,13 @@ fn unknown(args: &[&str]) -> String {
     }
 }
 
-fn serve(config: Config, path: &Path, usage_log: Option<&Path>) -> Result<(), Box<dyn Error>> {
-    let config_dir = files::config_dir(path);
-    let resources = files::named(path, Resources::resolve(&config, config_dir))?;
-    for warning in wye::key_file_warnings(&config, config_dir) {
+fn serve(found: &Found, usage_log: Option<&Path>) -> Result<(), Box<dyn Error>> {
+    let config = &found.config;
+    let resources = found.named(Resources::resolve(config, found.dir()))?;
+    for warning in wye::key_file_warnings(config, found.dir()) {
         wye::message(format_args!("warning: {warning}"));
     }
-    let gateway = Arc::new(files::named(path, Gateway::new(&config, resources))?);
+    let gateway = Arc::new(found.named(Gateway::new(config, resources))?);
     let (usage_out, usage_shown) = match usage_log {
         Some(log) => {
             let file = UsageFile::open(log)
@@ -150,9 +151,14 @@ fn serve(config: Config, path: &Path, usage_log: Option<&Path>) -> Result<(), Bo
             .await
             .map_err(|e| wye::cannot_listen(listen, &e))?;
         wye::message(format_args!(
-            "listening on http://{} (config {}{usage_shown})",
+            "listening on http://{} ({} {}{usage_shown})",
             listener.local_addr()?,
-            path.display()
+            if found.written {
+                "config"
+            } else {
+                "no config at"
+            },
+            found.path.display()
         ));
         let longest = config.server.drain_delay + config.server.shutdown_grace;
         let shutdown = async {

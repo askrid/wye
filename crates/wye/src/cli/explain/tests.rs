@@ -619,7 +619,7 @@ fn chat_completions_routes_by_the_session_an_agent_names() {
 fn a_passthrough_names_the_callers_credential() {
     let config = Config::from_toml_str(
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
-         [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nforward_caller_credential = true\n",
+         [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nprovider_key = \"caller\"\n",
     )
     .unwrap();
     let report = explain_messages(&config, CallerToken::None, b"{}").report();
@@ -643,7 +643,7 @@ fn a_passthrough_names_the_callers_credential() {
 fn a_web_pages_request_is_refused_without_auth() {
     let config = Config::from_toml_str(
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
-         [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nforward_caller_credential = true\n",
+         [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nprovider_key = \"caller\"\n",
     )
     .unwrap();
     let with = |lines: &[&str]| {

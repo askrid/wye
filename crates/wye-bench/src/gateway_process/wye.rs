@@ -111,8 +111,7 @@ impl Launch {
 
 /// Wye's config for `variant` in front of `upstream_base_url`: `public_key`
 /// is the signing key `[auth]` trusts, `refusing` the first upstream of
-/// [`Variant::Refused`]. Older versions run with it too, as the base of a
-/// comparison.
+/// [`Variant::Refused`].
 fn wye_config(
     port: u16,
     upstream_base_url: &str,
@@ -124,11 +123,11 @@ fn wye_config(
     let credential = if variant.provider_key() {
         format!("provider_key = {{ env = \"{BENCH_PROVIDER_KEY_ENV}\" }}")
     } else {
-        "forward_caller_credential = true".to_owned()
+        "provider_key = \"caller\"".to_owned()
     };
     let upstream = match variant {
-        // Requests go to `/v1/responses`. The address has no `/v1`, which Wye
-        // 0.2 refuses; later versions leave it out of the path they ask for.
+        // Requests come in at `/v1/responses`. The address has no `/v1`, so
+        // the path that Wye asks for has none either.
         Variant::Openai => "[[upstreams]]\nprovider = \"openai\"\nid = \"openai\"".to_owned(),
         // Model ids get the provider's prefix.
         Variant::Bedrock => "[[upstreams]]\nid = \"bedrock\"\nprovider = \"bedrock\"".to_owned(),

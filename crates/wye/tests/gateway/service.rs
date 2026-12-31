@@ -38,7 +38,7 @@ impl Installed {
             &config,
             format!(
                 "[server]\nlisten = \"{}\"\ndrain_delay = \"1s\"\nshutdown_grace = \"4s\"\n\
-                 [[upstreams]]\nprovider = \"anthropic\"\nforward_caller_credential = true\n",
+                 [[upstreams]]\nprovider = \"anthropic\"\nprovider_key = \"caller\"\n",
                 gateway.gateway
             ),
         )

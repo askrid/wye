@@ -5,7 +5,12 @@
 //! referenced by environment variable name or path ([`Secret`]) and never read
 //! here.
 
-use std::{fmt, net::SocketAddr, path::PathBuf, time::Duration};
+use std::{
+    fmt,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    path::PathBuf,
+    time::Duration,
+};
 
 use http::{
     Uri,
@@ -30,16 +35,9 @@ use crate::{
     upgrade::{NoRules, Target},
 };
 
-/// The default `server.listen`, as a literal for `concat!`: also the
-/// gateway the CLI's clients use without `--url` or `$WYE_URL`.
-#[macro_export]
-macro_rules! default_listen {
-    () => {
-        "127.0.0.1:8080"
-    };
-}
-/// The default `server.listen`: this machine only, port 8080.
-pub const DEFAULT_LISTEN: &str = default_listen!();
+/// The default `server.listen`: this machine only, on a port that IANA has
+/// assigned to nobody and that no system picks by itself.
+pub const DEFAULT_LISTEN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 9930);
 /// Anthropic's own limit when this was chosen; it now takes 128 MB.
 const DEFAULT_MAX_REQUEST_BODY_BYTES: u64 = 32 * 1024 * 1024;
 const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(30);
@@ -303,16 +301,10 @@ impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Parse(msg) => write!(f, "invalid configuration: {msg}"),
-            Self::InvalidListen(addr) => {
-                write!(
-                    f,
-                    concat!(
-                        "server.listen: {:?} is not an IP address and a port, such as ",
-                        crate::default_listen!()
-                    ),
-                    addr
-                )
-            }
+            Self::InvalidListen(addr) => write!(
+                f,
+                "server.listen: {addr:?} is not an IP address and a port, such as {DEFAULT_LISTEN}"
+            ),
             Self::NonLoopbackListen(addr) => write!(
                 f,
                 "server.listen: {addr} is not a loopback address; network exposure requires an [auth] section"
@@ -367,7 +359,9 @@ pub fn is_cleartext_remote(uri: &Uri) -> bool {
 }
 
 impl Config {
-    /// Parses and validates a TOML document.
+    /// Parses and validates a TOML document. Nothing in it is required: an
+    /// empty one passes the caller's own login or key on to Anthropic and
+    /// OpenAI.
     pub fn from_toml_str(source: &str) -> Result<Self, ConfigError> {
         toml::from_str(source)
             .map_err(|e| ConfigError::Parse(parse_error(source, e)))

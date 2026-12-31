@@ -36,9 +36,10 @@ fn auth_allows_network_listen_and_validates_keys() {
             .to_string()
     };
     let key = "provider_key = { env = \"K\" }";
-    assert!(
-        error("forward_caller_credential = true", &keys)
-            .starts_with("auth: cannot be combined with forward_caller_credential")
+    assert_eq!(
+        error("provider_key = \"caller\"", &keys),
+        "upstreams \"anthropic\": provider_key can't be \"caller\" with [auth]: what callers \
+         send there is a gateway token"
     );
     assert_eq!(
         error(key, "signing_keys = []"),
@@ -80,6 +81,43 @@ fn auth_allows_network_listen_and_validates_keys() {
     let table =
         format!("[[auth.signing_keys]]\nid = \"k1\"\ned25519_public_key = \"{PUBLIC_KEY}\"");
     assert!(error(key, &table).starts_with("invalid configuration"));
+}
+
+/// Callers have a gateway token, so the login or key of their own that an
+/// entry would pass on isn't there. The gateway's key takes its place, under
+/// the name that the provider's SDK knows.
+#[test]
+fn with_auth_the_keys_are_in_the_variables_that_the_sdks_read() {
+    let with = |upstreams: &str| {
+        Config::from_toml_str(&format!(
+            "[server]\nlisten = \"0.0.0.0:8080\"\n{upstreams}\n\
+             [auth]\naudience = \"wye\"\nsigning_keys = [\"{PUBLIC_KEY}\"]"
+        ))
+    };
+    let keys = |config: Config| -> Vec<String> {
+        let upstreams = config.routes.upstreams();
+        upstreams.map(|u| u.provider_key.to_string()).collect()
+    };
+    let openai = "[[upstreams]]\nprovider = \"openai\"";
+    let both = format!("{openai}\n[[upstreams]]\nprovider = \"anthropic\"");
+    assert_eq!(
+        keys(with(&both).unwrap()),
+        ["$ANTHROPIC_API_KEY", "$OPENAI_API_KEY"]
+    );
+    // Whose keys it has is for the config to say.
+    let none = with("").unwrap_err().to_string();
+    assert!(
+        none.starts_with("with [auth], list each provider"),
+        "{none}"
+    );
+    // Only at the provider's own address.
+    let elsewhere = with(&format!(
+        "{openai}\nbase_url = \"https://openrouter.ai/api/v1\""
+    ));
+    assert_eq!(
+        elsewhere.unwrap_err().to_string(),
+        "upstreams \"openai\": set provider_key to { env = \"NAME\" } or { file = \"path\" }"
+    );
 }
 
 /// Gateway tokens cannot be revoked one by one, so how long one may live

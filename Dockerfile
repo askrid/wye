@@ -78,5 +78,7 @@ EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=6s --start-period=5s \
     CMD ["/usr/local/bin/wye", "probe", "http://127.0.0.1:8080/readyz"]
 ENTRYPOINT ["/usr/local/bin/wye"]
-ENV WYE_CONFIG=/etc/wye/wye.toml
-CMD ["serve"]
+# The config is named, so that a missing one is an error. Without it the
+# gateway would serve only the container's own programs.
+ENV WYE_HOME=/etc/wye
+CMD ["serve", "-c", "/etc/wye/wye.toml"]

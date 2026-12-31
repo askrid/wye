@@ -25,39 +25,76 @@ pub fn home(env: &impl Env) -> Option<PathBuf> {
         .or_else(|| env.var("HOME").map(|home| Path::new(&home).join(".wye")))
 }
 
-/// The config a command reads without `-c`: `$WYE_CONFIG`, else `wye.toml`
-/// in the home directory; `None` without a home.
-pub fn default_config(env: &impl Env) -> Option<PathBuf> {
-    env.var("WYE_CONFIG")
-        .map(PathBuf::from)
-        .or_else(|| home(env).map(|home| home.join(CONFIG_FILE)))
+/// The config a command works on, and where it is.
+pub struct Found {
+    /// The config, or the defaults where none is written.
+    pub config: Config,
+    /// Its file, or where one would be read: `wye.toml` in the home directory.
+    pub path: PathBuf,
+    /// Whether that file is there.
+    pub written: bool,
 }
 
-/// The config a command reads: `--config`, else `$WYE_CONFIG`, else
-/// `wye.toml` in the home directory.
-///
-/// Never one found in the working directory: a config decides where the
-/// caller's credentials go, so the one in a repository just cloned must not
-/// apply unless it is named.
-pub fn find_config(
-    flag: Option<&str>,
-    env: &impl Env,
-    exists: impl Fn(&Path) -> bool,
-) -> Result<PathBuf, String> {
-    if let Some(path) = flag.map(str::to_owned).or_else(|| env.var("WYE_CONFIG")) {
-        return Ok(path.into());
+impl Found {
+    /// The config `-c` names, else the one in the home directory, else the
+    /// defaults.
+    ///
+    /// Never one found in the working directory: a config decides where the
+    /// caller's credentials go, so the one in a repository just cloned must
+    /// not apply unless it is named. A message then says so.
+    pub fn new(parsed: &Parsed<'_>, env: &impl Env) -> Result<Self, String> {
+        let path = match parsed.value("config") {
+            Some(path) => path.into(),
+            None => in_home(CONFIG_FILE, "pass -c <path>", env)?,
+        };
+        // A link to a file that is gone is a config that can't be read.
+        let written = parsed.value("config").is_some() || path.symlink_metadata().is_ok();
+        if !written && Path::new(CONFIG_FILE).exists() {
+            super::tell("wye: ./wye.toml is read only when you name it: -c wye.toml\n");
+        }
+        let config = if written {
+            load(&path)?
+        } else {
+            named(&path, Config::from_toml_str(""))?
+        };
+        Ok(Self {
+            config,
+            path,
+            written,
+        })
     }
-    let home = home(env).map(|home| home.join(CONFIG_FILE));
-    if let Some(path) = home.as_ref().filter(|path| exists(path)) {
-        return Ok(path.clone());
+
+    /// The config, if it is written: some commands have no use for the
+    /// defaults.
+    pub fn only_written(self, env: &impl Env) -> Result<Self, String> {
+        if self.written {
+            return Ok(self);
+        }
+        Err(format!(
+            "no config at {}: write one with `wye init`, or pass -c <path>",
+            tilde(&self.path, env)
+        ))
     }
-    let shown = home.map_or_else(|| "~/.wye/wye.toml".to_owned(), |p| tilde(&p, env));
-    let here = Path::new(CONFIG_FILE);
-    Err(if exists(here) {
-        format!("no config at {shown}, and ./wye.toml is read only when named: -c wye.toml")
-    } else {
-        format!("no config at {shown}: write one with `wye init`, or pass -c <path>")
-    })
+
+    /// The directory its relative paths start from.
+    pub fn dir(&self) -> &Path {
+        config_dir(&self.path)
+    }
+
+    /// `result`, its error naming this config.
+    pub fn named<T>(&self, result: Result<T, impl std::fmt::Display>) -> Result<T, String> {
+        named(&self.path, result)
+    }
+
+    /// `report`, headed by the config it is about.
+    pub(super) fn about(&self, env: &impl Env, report: &str) -> String {
+        let path = tilde(&self.path, env);
+        if self.written {
+            format!("config: {path}\n{report}")
+        } else {
+            format!("config: none at {path}, so the defaults\n{report}")
+        }
+    }
 }
 
 /// `path` with the home directory shown as `~`.
@@ -77,18 +114,6 @@ pub fn in_home(name: &str, flag: &str, env: &impl Env) -> Result<PathBuf, String
     home(env)
         .map(|home| home.join(name))
         .ok_or_else(|| format!("no home directory: {flag}"))
-}
-
-/// The config a command was given or finds.
-pub fn config_path(parsed: &Parsed<'_>, env: &impl Env) -> Result<PathBuf, String> {
-    find_config(parsed.value("config"), env, Path::exists)
-}
-
-/// The config a command was given or finds, and where it is.
-pub fn load_config(parsed: &Parsed<'_>, env: &impl Env) -> Result<(PathBuf, Config), String> {
-    let path = config_path(parsed, env)?;
-    let config = load(&path)?;
-    Ok((path, config))
 }
 
 /// The config in the file `path`; errors name the file, which may not be the
@@ -138,57 +163,84 @@ fn read_token(path: &str) -> Result<String, String> {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use super::*;
+    use wye_testkit::TempDir;
 
-    #[test]
-    fn the_config_is_found_in_order_and_never_in_the_working_directory() {
-        let env = |vars: &'static [(&str, &str)]| {
-            move |name: &str| {
-                vars.iter()
-                    .find(|(n, _)| *n == name)
-                    .map(|(_, v)| (*v).to_owned())
-            }
-        };
-        let none = |_: &Path| false;
-        let named = env(&[("HOME", "/u"), ("WYE_CONFIG", "/etc/wye.toml")]);
-        assert_eq!(
-            find_config(Some("x.toml"), &named, none).unwrap(),
-            PathBuf::from("x.toml")
-        );
-        assert_eq!(
-            find_config(None, &named, none).unwrap(),
-            PathBuf::from("/etc/wye.toml")
-        );
-        let user = env(&[("HOME", "/u")]);
-        // Both exist: the user's own, not the one in the working directory.
-        assert_eq!(
-            find_config(None, &user, |_| true).unwrap(),
-            PathBuf::from("/u/.wye/wye.toml")
-        );
-        // Only the working directory's: not read, and the error says how.
-        let here = find_config(None, &user, |p| p == Path::new("wye.toml")).unwrap_err();
-        assert_eq!(
-            here,
-            "no config at ~/.wye/wye.toml, and ./wye.toml is read only when named: -c wye.toml"
-        );
-        assert_eq!(
-            find_config(None, &user, none).unwrap_err(),
-            "no config at ~/.wye/wye.toml: write one with `wye init`, or pass -c <path>"
-        );
-        let moved = env(&[("HOME", "/u"), ("WYE_HOME", "/data/wye")]);
-        assert_eq!(home_of(&moved), "/data/wye");
-        assert_eq!(
-            find_config(None, &moved, |_| true).unwrap(),
-            PathBuf::from("/data/wye/wye.toml")
-        );
-        assert_eq!(
-            tilde(Path::new("/u/.wye/usage.jsonl"), &moved),
-            "~/.wye/usage.jsonl"
-        );
-        assert_eq!(tilde(Path::new("/elsewhere"), &moved), "/elsewhere");
+    use super::*;
+    use crate::cli::args::Command;
+
+    /// What `wye serve <line>` finds with `env`.
+    fn find(line: &[&str], env: &impl Env) -> Result<Found, String> {
+        let (serve, _) = Command::find(&["serve"]).unwrap();
+        Found::new(&serve.parse(line).unwrap(), env)
     }
 
-    fn home_of(env: &impl Fn(&str) -> Option<String>) -> String {
-        home(env).unwrap().display().to_string()
+    /// An environment of these variables.
+    fn env(vars: &[(&'static str, &Path)]) -> impl Env + use<> {
+        let vars: Vec<_> = vars
+            .iter()
+            .map(|(name, path)| (*name, path.display().to_string()))
+            .collect();
+        move |name: &str| {
+            let (_, value) = vars.iter().find(|(n, _)| *n == name)?;
+            Some(value.clone())
+        }
+    }
+
+    #[test]
+    fn a_config_is_the_named_one_or_the_homes_and_without_one_the_defaults_apply() {
+        let dir = TempDir::new("found");
+        let user = env(&[("HOME", &dir)]);
+        let none = find(&[], &user).unwrap();
+        assert!(!none.written);
+        assert_eq!(none.config.routes.upstreams().count(), 2);
+        assert_eq!(
+            none.about(&user, "a line\n"),
+            "config: none at ~/.wye/wye.toml, so the defaults\na line\n"
+        );
+        let required = none.only_written(&user).err().unwrap();
+        assert_eq!(
+            required,
+            "no config at ~/.wye/wye.toml: write one with `wye init`, or pass -c <path>"
+        );
+
+        let listen = |port: u16| format!("[server]\nlisten = \"127.0.0.1:{port}\"\n");
+        let home = dir.join(".wye");
+        std::fs::create_dir(&home).unwrap();
+        std::fs::write(home.join("wye.toml"), listen(1)).unwrap();
+        let own = find(&[], &user).unwrap();
+        assert_eq!(own.config.server.listen.port(), 1);
+        assert_eq!(own.about(&user, ""), "config: ~/.wye/wye.toml\n");
+
+        let other = dir.join("other");
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(other.join("wye.toml"), listen(2)).unwrap();
+        let moved = env(&[("HOME", &dir), ("WYE_HOME", &other)]);
+        assert_eq!(find(&[], &moved).unwrap().config.server.listen.port(), 2);
+        let named = other.join("wye.toml").display().to_string();
+        let named = find(&["-c", &named], &user).unwrap();
+        assert_eq!(named.config.server.listen.port(), 2);
+        assert_eq!(named.dir(), other);
+        assert_eq!(tilde(&other, &user), "~/other");
+        assert_eq!(tilde(Path::new("/elsewhere"), &user), "/elsewhere");
+    }
+
+    /// The defaults would send logins where the config that is meant may not.
+    #[test]
+    fn a_config_that_is_named_or_linked_but_gone_is_not_the_defaults() {
+        let dir = TempDir::new("gone");
+        let user = env(&[("WYE_HOME", &dir)]);
+        let gone = dir.join("gone.toml").display().to_string();
+        let error = find(&["-c", &gone], &user).err().unwrap();
+        assert!(error.starts_with("cannot read "), "{error}");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&gone, dir.join("wye.toml")).unwrap();
+            let error = find(&[], &user).err().unwrap();
+            assert!(error.starts_with("cannot read "), "{error}");
+        }
+        assert_eq!(
+            find(&[], &|_: &str| None).err().unwrap(),
+            "no home directory: pass -c <path>"
+        );
     }
 }

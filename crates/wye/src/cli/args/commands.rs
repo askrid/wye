@@ -12,7 +12,7 @@ const CONFIG: Opt = Opt {
     ..Opt::value(
         "config",
         "path",
-        "The config (default: $WYE_CONFIG, else $WYE_HOME/wye.toml)",
+        "The config (default: $WYE_HOME/wye.toml, or without one the defaults)",
     )
 };
 
@@ -20,11 +20,7 @@ const CONFIG: Opt = Opt {
 const URL: Opt = Opt::value(
     "url",
     "url",
-    concat!(
-        "The gateway (default: $WYE_URL, else http://",
-        gateway_core::default_listen!(),
-        ")"
-    ),
+    "The gateway (default: $WYE_URL, else the one on this machine)",
 );
 
 /// `--token-file <path>`: the gateway token a client presents.

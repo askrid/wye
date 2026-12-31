@@ -62,7 +62,7 @@ async fn forwards_request_unchanged_and_replaces_credential() {
 }
 
 #[tokio::test]
-async fn forward_caller_credential_keeps_caller_headers() {
+async fn the_callers_own_login_goes_on_as_it_came() {
     let (handler, mut rx) = recording(|seen| seen.headers);
     let h = Harness::passthrough(handler).await;
     let res = h

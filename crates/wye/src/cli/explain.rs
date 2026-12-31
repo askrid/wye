@@ -24,7 +24,7 @@ use gateway_core::{
 use super::{
     Env, Error, Exit,
     args::Parsed,
-    files,
+    files::{self, Found},
     paint::{FORWARD, REFUSE},
     text::{model_list, plural, size},
 };
@@ -48,11 +48,9 @@ pub enum CallerToken<'a> {
 /// `wye explain`: the steps for one request, printed under the config it
 /// read; `ActOn` when the request would be refused.
 pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
-    let (path, config) = files::load_config(parsed, env)?;
-    let verifier = files::named(
-        &path,
-        crate::startup::verifier(&config, files::config_dir(&path)),
-    )?;
+    let found = Found::new(parsed, env)?;
+    let config = &found.config;
+    let verifier = found.named(crate::startup::verifier(config, found.dir()))?;
     let endpoint = parsed.value("endpoint").unwrap_or("/v1/messages");
     let headers =
         request_headers(parsed.value("session"), &parsed.values("header")).map_err(Error::Usage)?;
@@ -83,7 +81,7 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
         None => {
             return Err(Error::Usage(missing_request(
                 parsed.value("config"),
-                &path,
+                &found.path,
                 env,
             )));
         }
@@ -96,7 +94,7 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
         _ => CallerToken::None,
     };
     let explanation = explain(
-        &config,
+        config,
         endpoint,
         caller,
         &headers,
@@ -105,7 +103,7 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
         &targets,
     );
     Ok(super::act_on(
-        &super::about(&path, env, &explanation.report()),
+        &found.about(env, &explanation.report()),
         explanation.refused.is_some(),
     ))
 }

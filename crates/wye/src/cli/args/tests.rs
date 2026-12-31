@@ -133,7 +133,9 @@ fn help_shows_options_with_their_values() {
     let help = command("serve").help();
     assert!(help.starts_with("Run the gateway in the foreground.\n\nUsage: wye serve [options]\n"));
     assert!(
-        help.contains("  -c, --config <path>       The config (default: $WYE_CONFIG, else\n"),
+        help.contains(
+            "  -c, --config <path>       The config (default: $WYE_HOME/wye.toml, or without\n"
+        ),
         "{help}"
     );
     assert!(

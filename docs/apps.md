@@ -20,7 +20,7 @@ Wye belongs behind your backend. It knows your services but not your users, so s
 
 ## Beside one app
 
-With [`wye init --provider-key`](start.md#choosing-a-setup), the gateway runs on the same host or in the same pod and holds the provider's key. The app reaches it at `http://127.0.0.1:8080` and can send any text as its key, since the SDKs insist on one. Except for `localhost`, a request to any host name is refused, which keeps web pages out.
+With [`wye init --provider-key`](start.md#choosing-a-setup), the gateway runs on the same host or in the same pod and holds the provider's key. The app reaches it at `http://127.0.0.1:9930` (in Wye 0.2, the port is 8080) and can send any text as its key, since the SDKs insist on one. Except for `localhost`, a request to any host name is refused, which keeps web pages out.
 
 There are no tokens here, so the log can't say which service sent a request, and every service may use every model.
 

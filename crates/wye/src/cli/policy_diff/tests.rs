@@ -457,7 +457,7 @@ fn exposure_and_new_routes_widen() {
 /// Whoever calls spends the operator's money, whatever the entry is called.
 #[test]
 fn the_gateways_key_where_callers_brought_their_own_widens() {
-    let forwarded = "provider = \"anthropic\"\nid = \"a\"\nforward_caller_credential = true";
+    let forwarded = "provider = \"anthropic\"\nid = \"a\"\nprovider_key = \"caller\"";
     assert_eq!(
         between(&[forwarded], &[A]),
         [

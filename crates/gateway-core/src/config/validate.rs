@@ -79,18 +79,7 @@ struct RawServer {
 /// checked against each other.
 pub(super) fn config(raw: RawConfig) -> Result<Config, ConfigError> {
     let auth = raw.auth.map(validate_auth).transpose()?;
-    let routes = validate_routes(raw.upstreams)?;
-    if auth.is_some()
-        && routes
-            .upstreams()
-            .any(|u| u.provider_key == ProviderKey::ForwardCaller)
-    {
-        return Err(ConfigError::Auth(
-            "cannot be combined with forward_caller_credential: the caller's \
-             credential would be the gateway token, not a provider key"
-                .into(),
-        ));
-    }
+    let routes = validate_routes(raw.upstreams, auth.is_some())?;
     let telemetry = raw.telemetry.map(validate_telemetry).transpose()?;
     let discovery = raw.discovery.map(validate_discovery).transpose()?;
     let aliases = validate_aliases(raw.aliases)?;
@@ -121,10 +110,10 @@ pub(super) fn config(raw: RawConfig) -> Result<Config, ConfigError> {
 }
 
 fn validate_server(raw: RawServer, authenticated: bool) -> Result<Server, ConfigError> {
-    let listen = raw.listen.as_deref().unwrap_or(DEFAULT_LISTEN);
-    let listen: SocketAddr = listen
-        .parse()
-        .map_err(|_| ConfigError::InvalidListen(listen.to_owned()))?;
+    let listen = match raw.listen {
+        Some(text) => text.parse().map_err(|_| ConfigError::InvalidListen(text))?,
+        None => DEFAULT_LISTEN,
+    };
     if !listen.ip().is_loopback() && !authenticated {
         return Err(ConfigError::NonLoopbackListen(listen));
     }

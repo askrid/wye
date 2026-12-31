@@ -101,7 +101,7 @@ fn serve_by(
         &config,
         format!(
             "[server]\nlisten = \"127.0.0.1:0\"\n\
-             [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"http://{upstream}\"\nforward_caller_credential = true\n\
+             [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"http://{upstream}\"\nprovider_key = \"caller\"\n\
              {sections}"
         ),
     )
@@ -175,7 +175,7 @@ impl Setup {
         std::fs::write(
             setup.home.join(".wye/wye.toml"),
             "[server]\nlisten = \"127.0.0.1:0\"\n\
-             [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"http://127.0.0.1:1\"\nforward_caller_credential = true\n",
+             [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"http://127.0.0.1:1\"\nprovider_key = \"caller\"\n",
         )
         .unwrap();
         setup
@@ -189,7 +189,6 @@ impl Setup {
             .current_dir(&self.repo)
             .env("HOME", &*self.home)
             .env_remove("WYE_HOME")
-            .env_remove("WYE_CONFIG")
             .env_remove("WYE_TEST_UNSET");
         command
     }
@@ -233,8 +232,8 @@ async fn probe_succeeds_only_for_a_2xx_answer() {
     );
 }
 
-/// Port 8080 is a popular one, and many development servers have a page for
-/// every path. An agent would send its login there.
+/// A port can be another program's, and many development servers have a page
+/// for every path. An agent would send its login there.
 #[tokio::test]
 async fn another_program_at_the_address_is_no_gateway() {
     let page =
@@ -295,7 +294,6 @@ async fn wye_run_becomes_the_program() {
                 .current_dir(home.parent().unwrap())
                 .env("HOME", &home)
                 .env_remove("WYE_HOME")
-                .env_remove("WYE_CONFIG")
                 .env("ANTHROPIC_API_KEY", "sk-should-be-removed")
                 .env_remove("CLAUDE_CODE_GATEWAY_HINT_HEADERS")
                 .env_remove("CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING")
@@ -715,7 +713,7 @@ fn checks_exit_1_on_problems_and_3_on_what_to_act_on() {
     let loopback = write(
         "loopback.toml",
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
-         [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"http://127.0.0.1:1\"\nforward_caller_credential = true\n",
+         [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"http://127.0.0.1:1\"\nprovider_key = \"caller\"\n",
     );
     let keyed = write(
         "keyed.toml",
@@ -841,10 +839,8 @@ fn the_defaults_work_on_a_fresh_home() {
     );
     assert!(out(&init).is_empty(), "{}", out(&init));
     let config = std::fs::read_to_string(setup.home.join(".wye/wye.toml")).unwrap();
-    assert!(
-        config.contains("forward_caller_credential = true"),
-        "{config}"
-    );
+    // What the defaults give isn't written.
+    assert!(!config.contains("\nprovider_key"), "{config}");
     assert!(
         config.contains(&format!(
             "# {}/examples/wye.toml\n",
