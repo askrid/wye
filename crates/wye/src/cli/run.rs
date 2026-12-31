@@ -310,7 +310,7 @@ fn offer_to_start(why: &str, env: &impl Env) -> Result<(), Error> {
         .into());
     }
     // What would keep it from starting comes before the question.
-    let start = Start::new(env)?;
+    let start = Start::new(env, false)?;
     let question = "Wye isn't running. Start it in the background, now and at every login?";
     if !ask(&mut input.lock(), question)? {
         return Err(

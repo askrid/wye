@@ -11,7 +11,7 @@ service_name = "wye"                      # the default
 
 Wye adds `/v1/logs`, `/v1/metrics` and `/v1/traces` to the endpoint and sends JSON, so a backend that takes only protobuf or gRPC needs a collector in between. Plain HTTP works only for a collector on the same machine.
 
-Headers are written as `name=value`, with commas between them. If a value has a space or a comma in it, write `%20` or `%2C`, as in `Authorization=Basic%20abc`. That is the format of `OTEL_EXPORTER_OTLP_HEADERS`, so you can copy the line your backend shows you. When Wye runs as a service, keep them in a file, with `{ file = "otlp-headers" }`.
+Headers are written as `name=value`, with commas between them. If a value has a space or a comma in it, write `%20` or `%2C`, as in `Authorization=Basic%20abc`. That is the format of `OTEL_EXPORTER_OTLP_HEADERS`, so you can copy the line your backend shows you. When Wye runs as a service, keep them in a file, with `{ file = "otlp-headers" }`, or let [a command](providers.md#a-key-from-a-command) print them.
 
 No prompt or answer is ever sent, and neither is a key. If the backend is down or refuses them, requests go on as usual and those records are lost. The gateway's messages say why.
 

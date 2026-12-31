@@ -22,7 +22,7 @@ The command opens the port only to the server itself, because Wye speaks plain H
 
 In a container, Wye has to listen on `0.0.0.0:8080`, as the config from `wye init --shared` does. It refuses to do that without `[auth]`, so nobody opens a gateway to the network by accident.
 
-A key can also come from a file, as in `provider_key = { file = "/run/secrets/anthropic" }`.
+A key can also come from a file, as in `provider_key = { file = "/run/secrets/anthropic" }`. The image has no shell, so it can't come from [a command](providers.md#a-key-from-a-command) here.
 
 The image holds the released program for x86_64 and arm64, and runs it without root. The tag `0.2` moves with every fix to 0.2, and `0.2.0` always stays the same.
 

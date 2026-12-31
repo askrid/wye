@@ -116,3 +116,73 @@ async fn a_saved_config_applies_within_seconds() {
         said[1]
     );
 }
+
+/// Keys that end, and the commands that print the next ones.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_command_prints_the_next_key_while_the_gateway_runs() {
+    let exported_with = Arc::new(std::sync::Mutex::new(Vec::new()));
+    // A provider that answers with the key it got, and the collector.
+    let collector = Arc::clone(&exported_with);
+    let services: Handler = Arc::new(move |seen| {
+        let key = |name| seen.headers.get(name).map(|key| key.as_bytes().to_vec());
+        let answer = key("x-api-key").unwrap_or_else(|| {
+            *collector.lock().unwrap() = key("api-key").unwrap();
+            Vec::new()
+        });
+        Box::pin(async { full(StatusCode::OK, answer) })
+    });
+    let (services, _) = spawn_counted(services).await;
+    let dir = TempDir::new("live-key");
+    let save = |key: &str| std::fs::write(dir.join("key"), key).unwrap();
+    save("one\n");
+    let provider = upstream(services, "").replace(
+        "{ env = \"UNUSED\" }",
+        "{ command = \"cat key\", every = \"1s\" }",
+    );
+    let telemetry = format!(
+        "[telemetry]\notlp_endpoint = \"http://{services}\"\n\
+         otlp_headers = {{ command = \"key=$(cat key) && echo api-key=$key\", every = \"1s\" }}\n"
+    );
+    let sections = format!("{provider}{telemetry}");
+    std::fs::write(dir.join("wye.toml"), config("", &sections)).unwrap();
+    let mut serve = wye();
+    serve.arg("serve").env("WYE_HOME", &*dir);
+    let mut running = Running::spawn(serve);
+    // The runtime goes on, since it serves the provider.
+    tokio::task::block_in_place(|| {
+        let mut said = running.stderr_lines();
+        let addr = listens_on(&said.next().unwrap());
+        let key = || {
+            let mut answer = String::new();
+            std::io::Read::read_to_string(&mut post(addr), &mut answer).unwrap();
+            answer.rsplit_once("\r\n\r\n").unwrap().1.to_owned()
+        };
+        assert_eq!(key(), "one");
+        save("two\n");
+        let both = || key() == "two" && *exported_with.lock().unwrap() == b"two";
+        let deadline = std::time::Instant::now() + 6 * WAIT;
+        while !both() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        std::fs::remove_file(dir.join("key")).unwrap();
+        let why = said.next().unwrap();
+        let expected = "wye: no new key, so the old one stays in use: upstreams \"anthropic\": \
+                        provider_key: the command failed (exit status: 1): cat: key: ";
+        assert!(why.starts_with(expected), "{why}");
+        let why = said.next().unwrap();
+        let expected = "wye: no new key, so the old one stays in use: telemetry: otlp_headers: ";
+        assert!(why.starts_with(expected), "{why}");
+        assert_eq!(key(), "two");
+        save("three\n");
+        assert_eq!(
+            [said.next().unwrap(), said.next().unwrap()],
+            [
+                "wye: there is a new key again: upstreams \"anthropic\"",
+                "wye: there is a new key again: telemetry",
+            ]
+        );
+        assert_eq!(key(), "three");
+    });
+}

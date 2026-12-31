@@ -17,6 +17,11 @@ use http::{HeaderMap, HeaderValue};
 
 use crate::proxy::Proxy;
 
+mod command;
+mod secret;
+
+pub(crate) use secret::Renewable;
+
 /// Failures that prevent the gateway from starting.
 #[derive(Debug)]
 pub enum StartupError {
@@ -33,8 +38,11 @@ pub enum StartupError {
         path: PathBuf,
         reason: String,
     },
-    /// The OTLP headers, from this source, are not `key=value,...`.
-    InvalidOtlpHeaders(Secret),
+    /// A command the configuration names printed no secret, by the setting
+    /// that names it.
+    Command { what: &'static str, reason: String },
+    /// The OTLP headers are not `key=value,...`.
+    InvalidOtlpHeaders,
     /// An identity provider's key set could not be used.
     KeySet(KeySetError),
     /// The TLS client could not be set up.
@@ -61,15 +69,15 @@ impl fmt::Display for StartupError {
             Self::InvalidHeader(what) => write!(
                 f,
                 "{what} contains characters not allowed in an HTTP header \
-                 (a trailing newline, for example)"
+                 (a line break, for example)"
             ),
-            Self::InvalidOtlpHeaders(source) => write!(
-                f,
-                "otlp_headers {source} must hold key=value pairs separated by commas"
-            ),
+            Self::InvalidOtlpHeaders => {
+                f.write_str("otlp_headers must hold key=value pairs separated by commas")
+            }
             Self::File { what, path, reason } => {
                 write!(f, "{what} {}: {reason}", path.display())
             }
+            Self::Command { what, reason } => write!(f, "{what}: {reason}"),
             Self::KeySet(e) => write!(f, "auth: {e}"),
             Self::Tls(msg) => write!(f, "TLS setup failed: {msg}"),
             Self::BodyLimitTooLarge => {
@@ -110,7 +118,7 @@ pub struct Resources {
     /// Gateway credential checks, when `[auth]` is configured.
     pub verifier: Option<Verifier>,
     /// Extra headers for OTLP export requests, from `telemetry.otlp_headers`.
-    pub otlp_headers: HeaderMap,
+    pub otlp_headers: Renewable<HeaderMap>,
     /// The proxy that leads to the providers and the collector, if any.
     pub proxy: Option<Arc<Proxy>>,
 }
@@ -119,7 +127,7 @@ pub struct Resources {
 #[derive(Debug)]
 pub struct UpstreamResources {
     /// The credential Wye presents upstream.
-    pub auth: UpstreamAuth,
+    pub auth: Renewable<UpstreamAuth>,
     /// Root certificates trusted in addition to the built-in roots.
     pub extra_roots: Vec<CertificateDer<'static>>,
 }
@@ -128,7 +136,7 @@ impl UpstreamResources {
     /// No extra roots.
     pub fn new(auth: UpstreamAuth) -> Self {
         Self {
-            auth,
+            auth: auth.into(),
             extra_roots: Vec::new(),
         }
     }
@@ -154,7 +162,7 @@ impl Resources {
             .and_then(|t| t.otlp_headers.as_ref())
         {
             Some(source) => otlp_headers(source, config_dir).map_err(|e| e.within("telemetry"))?,
-            None => HeaderMap::new(),
+            None => HeaderMap::new().into(),
         };
         Ok(Self {
             upstreams,
@@ -231,7 +239,7 @@ pub(crate) fn files(config: &Config, config_dir: &Path) -> Vec<PathBuf> {
     let secrets = secrets(config);
     let secrets = secrets.iter().filter_map(|(_, secret)| match secret {
         Secret::File(path) => Some(path),
-        Secret::Env(_) => None,
+        Secret::Env(_) | Secret::Command { .. } => None,
     });
     let issuers = config.auth.iter().flat_map(|auth| &auth.identity_providers);
     let roots = config.routes.upstreams().filter_map(|u| u.ca_file.as_ref());
@@ -250,7 +258,7 @@ pub(crate) fn env_secrets(config: &Config) -> Vec<String> {
         .into_iter()
         .filter_map(|(_, secret)| match secret {
             Secret::Env(name) => Some(name.clone()),
-            Secret::File(_) => None,
+            Secret::File(_) | Secret::Command { .. } => None,
         })
         .collect();
     names.sort();
@@ -261,62 +269,43 @@ pub(crate) fn env_secrets(config: &Config) -> Vec<String> {
 // One resolver per secret, so `wye check` checks exactly what `serve`
 // will do with it.
 
-/// The credential Wye presents to `upstream`: its key from the environment
-/// or a file (relative to `config_dir`), or the caller's own. A file error
-/// names the setting relative to the upstream.
+/// The credential Wye presents to `upstream`: its key, which a file or a
+/// command (in `config_dir`) may give, or the caller's own. An error names
+/// the setting relative to the upstream.
 pub(crate) fn upstream_auth(
     upstream: &Upstream,
     config_dir: &Path,
-) -> Result<UpstreamAuth, StartupError> {
+) -> Result<Renewable<UpstreamAuth>, StartupError> {
     match &upstream.provider_key {
         ProviderKey::Secret(secret) => {
-            let key = read_secret(secret, config_dir, "provider_key")?;
-            if upstream.provider.bearer_key() {
-                UpstreamAuth::bearer(&key)
+            let auth = if upstream.provider.bearer_key() {
+                UpstreamAuth::bearer
             } else {
-                UpstreamAuth::api_key(&key)
-            }
+                UpstreamAuth::api_key
+            };
+            Renewable::read(secret, config_dir, "provider_key", auth)
         }
-        ProviderKey::ForwardCaller => Ok(UpstreamAuth::ForwardCaller),
-        ProviderKey::None => Ok(UpstreamAuth::None),
+        ProviderKey::ForwardCaller => Ok(UpstreamAuth::ForwardCaller.into()),
+        ProviderKey::None => Ok(UpstreamAuth::None.into()),
     }
 }
 
 /// Extra OTLP export headers.
-pub(crate) fn otlp_headers(source: &Secret, config_dir: &Path) -> Result<HeaderMap, StartupError> {
-    let spec = read_secret(source, config_dir, "otlp_headers")?;
-    parse_headers(&spec).ok_or_else(|| StartupError::InvalidOtlpHeaders(source.clone()))
+pub(crate) fn otlp_headers(
+    source: &Secret,
+    config_dir: &Path,
+) -> Result<Renewable<HeaderMap>, StartupError> {
+    Renewable::read(source, config_dir, "otlp_headers", |spec| {
+        parse_headers(spec).ok_or(StartupError::InvalidOtlpHeaders)
+    })
 }
 
-/// A secret's value: an environment variable, set and not blank, or a
-/// file's contents (relative to `config_dir`) without surrounding
-/// whitespace, since mounted secrets often end in a newline. A blank key
-/// would start the server and fail every request upstream. `what` names
-/// the setting in a file error.
-fn read_secret(
-    secret: &Secret,
-    config_dir: &Path,
-    what: &'static str,
-) -> Result<String, StartupError> {
-    match secret {
-        Secret::Env(name) => {
-            let value = env(name)?;
-            if value.trim().is_empty() {
-                return Err(StartupError::EmptyEnv(name.clone()));
-            }
-            Ok(value)
-        }
-        Secret::File(path) => {
-            let path = config_dir.join(path);
-            let error = file_error(what, &path);
-            let contents = std::fs::read_to_string(&path).map_err(|e| error(e.to_string()))?;
-            let secret = contents.trim();
-            if secret.is_empty() {
-                return Err(error("file is empty".into()));
-            }
-            Ok(secret.to_owned())
-        }
-    }
+/// Whether the configuration names a command, which `wye status` doesn't run:
+/// it could ask for a password.
+pub(crate) fn runs_a_command(config: &Config) -> bool {
+    let secrets = secrets(config);
+    let mut secrets = secrets.iter().map(|(_, secret)| secret);
+    secrets.any(|secret| matches!(secret, Secret::Command { .. }))
 }
 
 /// Why the secret file `path` is open to more than its owner, with the
@@ -360,14 +349,10 @@ pub(crate) fn key_file_warnings(config: &Config, config_dir: &Path) -> Vec<Strin
         .into_iter()
         .filter_map(|(what, secret)| match secret {
             Secret::File(path) => open_to_others(&config_dir.join(path)).map(|why| (what, why)),
-            Secret::Env(_) => None,
+            Secret::Env(_) | Secret::Command { .. } => None,
         })
         .map(|(what, why)| format!("{what} {why}"))
         .collect()
-}
-
-fn env(name: &str) -> Result<String, StartupError> {
-    std::env::var(name).map_err(|_| StartupError::MissingEnv(name.to_owned()))
 }
 
 /// The root certificates `upstream` trusts besides the built-in ones.
@@ -401,6 +386,7 @@ fn file_error(what: &'static str, path: &Path) -> impl Fn(String) -> StartupErro
 }
 
 /// Credential Wye presents upstream.
+#[derive(Clone)]
 pub enum UpstreamAuth {
     /// Replace the caller's credential headers with this `x-api-key` value
     /// (Anthropic, Bedrock).
@@ -544,7 +530,7 @@ mod tests {
         .unwrap();
         std::fs::write(dir.join("otlp.headers"), "api-key=secret\n").unwrap();
         let resources = Resources::resolve(&config, &dir, None).unwrap();
-        assert_eq!(resources.otlp_headers["api-key"], "secret");
+        assert_eq!(resources.otlp_headers.get()["api-key"], "secret");
 
         std::fs::remove_file(dir.join("otlp.headers")).unwrap();
         let missing = Resources::resolve(&config, &dir, None)

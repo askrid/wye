@@ -1,11 +1,11 @@
 //! The files that a gateway's config is read from. The gateway follows them
-//! while it runs.
+//! while it runs, and the commands that print its keys.
 
 use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use tokio::sync::watch;
@@ -85,7 +85,8 @@ impl ConfigFiles {
 
     /// Makes a gateway of each change, and puts it in the place of the one in
     /// `gateways`, which listens at `listen`, for as long as that one is
-    /// served. A change that no gateway can be made of leaves the old one.
+    /// served. A change that no gateway can be made of leaves the old one,
+    /// which gets its new keys here too.
     pub(super) fn follow(
         mut self,
         listen: SocketAddr,
@@ -94,6 +95,8 @@ impl ConfigFiles {
     ) {
         while !gateways.is_closed() {
             std::thread::sleep(LOOK_EVERY);
+            let old = Arc::clone(&gateways.borrow());
+            old.renew_keys(SystemTime::now());
             let changed = self.changed();
             if changed.is_empty() {
                 continue;
@@ -102,8 +105,7 @@ impl ConfigFiles {
             let shown = shown.join(" and ");
             match self.again(listen) {
                 Ok(gateway) => {
-                    let gateway = gateway.after(&gateways.borrow());
-                    gateways.send_replace(Arc::new(gateway));
+                    gateways.send_replace(Arc::new(gateway.after(&old)));
                     message(format_args!("the change to {shown} applies from now on"));
                 }
                 Err(why) => message(format_args!(

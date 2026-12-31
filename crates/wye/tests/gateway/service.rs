@@ -296,6 +296,34 @@ fn a_gateway_in_the_background_goes_through_the_shells_proxy() {
     assert!(!restarted.contains("Proxy"), "{restarted}");
 }
 
+/// A command that prints a key may ask its owner for a password.
+#[test]
+fn only_a_start_runs_the_command_that_prints_the_key() {
+    let machine = Machine::new();
+    let folder = machine.setup.home.join(".wye");
+    let config = std::fs::read_to_string(folder.join("wye.toml")).unwrap();
+    let save = |line: &str| {
+        let entry = format!(
+            "[[upstreams]]\nprovider = \"anthropic\"\nprovider_key = {{ command = \"{line}\" }}\n"
+        );
+        std::fs::write(folder.join("wye.toml"), format!("{config}{entry}")).unwrap();
+    };
+    save("exit 7");
+    let failed = machine.says(&["start"], 1);
+    assert!(
+        failed.contains("provider_key: the command failed (exit status: 7)"),
+        "{failed}"
+    );
+    assert_eq!(machine.asked(), [""; 0]);
+
+    save("echo ran >> runs; echo sk-test");
+    let runs = || std::fs::read_to_string(folder.join("runs")).map(|runs| runs.lines().count());
+    machine.says(&["start"], 0);
+    assert_eq!(runs().unwrap(), 2, "before the start, and by the gateway");
+    machine.says(&["status"], 0);
+    assert_eq!(runs().unwrap(), 2);
+}
+
 /// A `wye serve` in a terminal, or any other program, may have the address.
 #[test]
 fn what_wye_did_not_start_is_left_alone() {

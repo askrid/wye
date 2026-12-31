@@ -44,7 +44,9 @@ impl<'de> Deserialize<'de> for RawProviderKey {
             type Value = RawProviderKey;
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("{ env = \"NAME\" }, { file = \"path\" } or \"caller\"")
+                f.write_str(
+                    "{ env = \"NAME\" }, { file = \"path\" }, { command = \"...\" } or \"caller\"",
+                )
             }
 
             fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {

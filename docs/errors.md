@@ -20,6 +20,7 @@ jq -r 'select(.outcome != "completed")
 |---|---|
 | `the port is in use` | Another program has the port, or another gateway. Stop it, or change `listen` in the config |
 | `environment variable … is not set` | Set it where the gateway starts. In the background it doesn't get the keys in your shell's variables, so put yours in a file and write `provider_key = { file = "anthropic.key" }` |
+| `the command failed …`, `the command printed nothing` | It's the [command that prints a key](providers.md#a-key-from-a-command), and the rest of the message is what it said. If it works in your shell, it may need the whole path of a program here, or a variable that the gateway doesn't have |
 | `unknown field` | A name in the config is misspelt. The message has the line, and the names that exist |
 | `… is not a loopback address` | Only a gateway with [tokens](tokens.md) may listen beyond its own machine |
 

@@ -58,11 +58,13 @@ struct RawTelemetry {
 #[derive(Deserialize)]
 #[serde(
     deny_unknown_fields,
-    expecting = "{ env = \"NAME\" } or { file = \"path\" }"
+    expecting = "{ env = \"NAME\" }, { file = \"path\" } or { command = \"...\" }"
 )]
 struct RawSecret {
     env: Option<String>,
     file: Option<PathBuf>,
+    command: Option<String>,
+    every: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -146,12 +148,25 @@ fn validate_server(raw: RawServer, authenticated: bool) -> Result<Server, Config
 }
 
 /// A secret named by exactly one source: a valid environment variable name,
-/// or a file path. `field` names it in errors.
+/// a file path, or a command. `field` names it in errors.
 fn validate_secret(raw: RawSecret, field: &'static str) -> Result<Secret, ConfigError> {
-    match (raw.env, raw.file) {
-        (Some(name), None) => env_name(name, field).map(Secret::Env),
-        (None, Some(path)) if path.as_os_str().is_empty() => Err(ConfigError::Empty(field)),
-        (None, Some(path)) => Ok(Secret::File(path)),
+    if raw.every.is_some() && raw.command.is_none() {
+        return Err(ConfigError::Invalid(
+            "every goes with a command; a file is read again whenever it changes",
+        ));
+    }
+    match (raw.env, raw.file, raw.command) {
+        (Some(name), None, None) => env_name(name, field).map(Secret::Env),
+        (None, Some(path), None) if path.as_os_str().is_empty() => Err(ConfigError::Empty(field)),
+        (None, Some(path), None) => Ok(Secret::File(path)),
+        (None, None, Some(line)) if line.trim().is_empty() => Err(ConfigError::Empty(field)),
+        (None, None, Some(line)) => Ok(Secret::Command {
+            line,
+            every: match raw.every {
+                None => None,
+                some => Some(running(some, Duration::ZERO, Duration::MAX, "every")?),
+            },
+        }),
         _ => Err(ConfigError::Secret(field)),
     }
 }

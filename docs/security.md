@@ -8,7 +8,7 @@ If you find a hole, please [tell me privately on GitHub](https://github.com/askr
 
 Prompts and answers pass through memory and are never written down. The [usage log](records.md) says when a request came, which model it went to, how many tokens it took and which tools were called. It also has the name that belongs to the caller's token, which can be an email address. Only you can read the file. A gateway in the background also keeps its own messages in `~/.wye/wye.log`.
 
-The provider's key is read from an environment variable or a file, and goes only to that provider. With the setup that passes on your own login, Wye holds no key at all.
+The provider's key comes from an environment variable, a file or [a command](providers.md#a-key-from-a-command), and goes only to that provider. With the setup that passes on your own login, Wye holds no key at all.
 
 There is no database and no admin page. Someone who takes over the machine gets the keys and the usage log, and sees the requests from then on, but no earlier prompt or answer.
 
@@ -34,6 +34,7 @@ Everything else is passed on unchanged. If your proxy adds other headers that sa
 
 - Other users of your machine can use a gateway [without tokens](tokens.md#without-tokens), because it serves everyone who is logged in there.
 - A stolen token works until you [delete its entry](tokens.md#ending-a-token) from the config. The commands that Claude Code runs can read the token, because they get its environment. With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, Claude Code [removes it there](https://code.claude.com/docs/en/env-vars#what-the-subprocess-environment-scrub-removes).
+- Whoever can write to the config can run programs as you, because a key can come from a command. `wye start` and `wye check` run it as well. If a config isn't yours, read it before you use it, or look at it with `wye check --offline`, which runs nothing from it.
 - Wye checks the request's own `model`, but [not one named further inside](tokens.md#models), such as for a tool.
 - Wye can limit [the output of each request](tokens.md#output-tokens), but not the number of requests. For that, you can set [a monthly limit](teams.md#limits) at the provider.
 - The usage log isn't an audit trail. If a line can't be written, such as on a full disk, the request goes on without it, and [the log says how many are missing](records.md#what-isnt-recorded) only when the gateway stops. In Wye 0.2, nothing more is written after such a line until a restart.

@@ -76,8 +76,21 @@ says 0 "Proxy      http://127.0.0.1:9" start
 got=$(ps eww -o command= -p "$(pid)")
 [[ $got == *"HTTPS_PROXY=$HTTPS_PROXY"* ]] || { echo "It got another one: $got"; exit 1; }
 unset HTTPS_PROXY
-
 says 0 "Wye is stopped" stop
+
+echo "A key that a command prints, on a Mac from the keychain."
+if [[ $(uname) == Darwin ]]; then
+    security add-generic-password -a "$USER" -s wye-smoke -w sk-none
+    command="security find-generic-password -s wye-smoke -w"
+else
+    echo sk-none >"$HOME/.wye/smoke.key"
+    command="cat smoke.key"
+fi
+cat >"$HOME/.wye/wye.toml" <<END
+[[upstreams]]
+provider = "anthropic"
+provider_key = { command = "$command" }
+END
 says 0 "Wye runs at $url now" start
 says 0 "Wye is stopped" stop
 says 3 "Wye isn't running" status

@@ -24,7 +24,7 @@ use super::{
 };
 use crate::{
     Gateway, Proxy, Resources, proxy,
-    startup::{cannot_listen, env_secrets},
+    startup::{cannot_listen, env_secrets, runs_a_command},
     utc,
 };
 
@@ -110,16 +110,21 @@ pub struct Start<'a, E> {
     /// How long the service that is there now may take to stop, if there is
     /// one.
     stopping: Option<Duration>,
+    /// How long the new one may take to answer.
+    wait: Duration,
 }
 
 impl<'a, E: Env> Start<'a, E> {
     /// Checks everything that would keep the gateway from starting, while the
-    /// old one still runs.
-    pub fn new(env: &'a E) -> Result<Self, String> {
+    /// old one still runs. Only looking, it runs no command of the config.
+    pub fn new(env: &'a E, only_look: bool) -> Result<Self, String> {
         let service = Service::new(env)?;
         let installed = service.installed()?;
         let found = Found::home(env)?;
-        check(&found, Proxy::from_env(env)?)?;
+        let begun = Instant::now();
+        check(&found, Proxy::from_env(env)?, only_look)?;
+        // The gateway runs the config's commands too before it listens.
+        let wait = START_WAIT + 2 * begun.elapsed();
         let server = &found.config.server;
         let program = std::env::current_exe()
             .and_then(|path| path.canonicalize())
@@ -161,6 +166,7 @@ impl<'a, E: Env> Start<'a, E> {
             runs,
             current,
             stopping,
+            wait,
         })
     }
 
@@ -188,7 +194,7 @@ impl<'a, E: Env> Start<'a, E> {
             }
             format!("{why}\n`wye serve` runs the gateway without a service, in a terminal")
         })?;
-        let deadline = Instant::now() + START_WAIT;
+        let deadline = Instant::now() + self.wait;
         while answers(&self.url, service.env).is_err() {
             if Instant::now() > deadline {
                 let log = messages::tail(&service.messages);
@@ -211,8 +217,10 @@ impl<'a, E: Env> Start<'a, E> {
 
 /// Whether the gateway can start in the background with this config, as far
 /// as that can be told before it listens: every file is usable, no secret
-/// comes from the environment, and this machine has the address.
-fn check(found: &Found, proxy: Option<Arc<Proxy>>) -> Result<(), String> {
+/// comes from the environment, and this machine has the address. With
+/// `only_look`, the files and keys of a config that names a command aren't
+/// tried, since it may take a while, or ask its owner for a password.
+fn check(found: &Found, proxy: Option<Arc<Proxy>>, only_look: bool) -> Result<(), String> {
     let config = &found.config;
     let variables = env_secrets(config);
     if !variables.is_empty() {
@@ -224,8 +232,10 @@ fn check(found: &Found, proxy: Option<Arc<Proxy>>) -> Result<(), String> {
             names.join(" and ")
         )));
     }
-    let resources = found.named(Resources::resolve(config, found.dir(), proxy))?;
-    found.named(Gateway::new(config, resources))?;
+    if !(only_look && runs_a_command(config)) {
+        let resources = found.named(Resources::resolve(config, found.dir(), proxy))?;
+        found.named(Gateway::new(config, resources))?;
+    }
     // On any port, since a gateway that runs has the config's.
     let ip = config.server.listen.ip();
     found.named(TcpListener::bind((ip, 0)).map_err(|e| cannot_listen(ip, &e)))?;
@@ -251,7 +261,7 @@ fn changed(path: &Path) -> u64 {
 /// `wye start`: the gateway in the background, now and at every login. It
 /// asks nothing, because `wye stop` undoes all of it.
 pub fn start(env: &impl Env) -> Result<Exit, Error> {
-    let start = Start::new(env)?;
+    let start = Start::new(env, false)?;
     if start.current {
         say!("Wye runs at {} already.", start.url);
         return Ok(Exit::Done);
@@ -340,7 +350,7 @@ pub fn status(env: &impl Env) -> Result<Exit, Error> {
     }
     say!("\n{}", places(env).trim_end());
     if installed {
-        match Start::new(env) {
+        match Start::new(env, true) {
             Ok(start) if start.runs && !start.current => {
                 say!(
                     "\nThe program has changed, or the proxy that your shell names, or how long \
@@ -419,7 +429,7 @@ mod tests {
             std::fs::write(dir.join("wye.toml"), text).unwrap();
             let home = dir.display().to_string();
             let found = Found::home(&|name: &str| (name == "WYE_HOME").then(|| home.clone()))?;
-            check(&found, None)
+            check(&found, None, false)
         };
         let key = "provider_key = { file = \"anthropic.key\" }";
         let headers = "otlp_headers = { file = \"otlp.headers\" }";
@@ -449,5 +459,28 @@ mod tests {
             let why = checked(server, upstream, telemetry).unwrap_err();
             assert!(why.contains(expected), "{why}");
         }
+    }
+
+    /// It may ask for a password, or take a while.
+    #[test]
+    fn a_command_runs_before_a_start_and_not_for_a_look() {
+        let dir = wye_testkit::TempDir::new("service-command");
+        let checked = |command: &str, only_look| {
+            let path = dir.join("wye.toml");
+            let text = format!(
+                "[[upstreams]]\nprovider = \"anthropic\"\n\
+                 provider_key = {{ command = \"{command}\" }}\n"
+            );
+            std::fs::write(&path, text).unwrap();
+            check(&Found::at(path)?, None, only_look)
+        };
+        assert_eq!(checked("touch ran; echo sk-test", true), Ok(()));
+        assert!(!dir.join("ran").exists());
+        assert_eq!(checked("touch ran; echo sk-test", false), Ok(()));
+        assert!(dir.join("ran").exists());
+        let why = checked("exit 4", false).unwrap_err();
+        let expected = "wye.toml: upstreams \"anthropic\": provider_key: the command failed \
+                        (exit status: 4)";
+        assert!(why.ends_with(expected), "{why}");
     }
 }

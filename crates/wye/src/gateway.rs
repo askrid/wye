@@ -3,6 +3,7 @@
 use std::{
     collections::HashMap,
     convert::Infallible,
+    fmt,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -31,6 +32,7 @@ use crate::{
     discovery::ModelCatalog,
     failover::Bounds,
     gauge::Gauge,
+    message,
     upstream::{PoolClock, Upstream, UpstreamBody, watch_for_sleep},
     usage_log::{AgentHeaders, Observed, OtlpTarget, RequestInfo, Sinks, UsageLog, session_id},
 };
@@ -209,6 +211,29 @@ impl Gateway {
     #[doc(hidden)]
     pub fn with_wall_clock(self, wall_clock: fn() -> SystemTime) -> Self {
         Self { wall_clock, ..self }
+    }
+
+    /// Runs each command again that has printed a key, if its `every` has
+    /// passed by `now`, and waits for it. Requests go on with the old key
+    /// until there is a new one.
+    pub(crate) fn renew_keys(&self, now: SystemTime) {
+        let say = |whose: fmt::Arguments<'_>, renewed| match renewed {
+            Some(Err::<(), StartupError>(why)) => message(format_args!(
+                "no new key, so the old one stays in use: {whose}: {why}"
+            )),
+            Some(Ok(())) => message(format_args!("there is a new key again: {whose}")),
+            None => {}
+        };
+        let routes = self.routes.iter().map(|(_, route)| route);
+        for upstream in routes.flat_map(|route| route.upstreams.iter()) {
+            say(
+                format_args!("upstreams {:?}", upstream.id),
+                upstream.auth.renew(now),
+            );
+        }
+        if let Some(otlp) = &self.otlp {
+            say(format_args!("telemetry"), otlp.headers.renew(now));
+        }
     }
 
     /// Watches for the host's sleeps, which age the upstreams' pooled

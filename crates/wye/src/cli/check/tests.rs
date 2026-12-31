@@ -232,6 +232,34 @@ async fn a_key_file_open_to_others_is_a_problem() {
     }
 }
 
+/// The command runs, since that alone shows whether it prints a key.
+#[tokio::test]
+async fn a_command_is_tried() {
+    let dir = wye_testkit::TempDir::new("check-command");
+    let entry = |id: &str, line: &str| {
+        format!(
+            "[[upstreams]]\nprovider = \"anthropic\"\nid = \"{id}\"\n\
+             base_url = \"http://127.0.0.1:1\"\nprovider_key = {{ command = \"{line}\" }}\n"
+        )
+    };
+    let config = Config::from_toml_str(&format!(
+        "{}{}[telemetry]\notlp_endpoint = \"http://127.0.0.1:1\"\n\
+         otlp_headers = {{ command = \"echo api-key=x\", every = \"1h\" }}\n",
+        entry("works", "touch ran; echo sk-test"),
+        entry("fails", "echo sk-secret; exit 44"),
+    ))
+    .unwrap();
+    let (report, _) = services(&config, &dir).await;
+    assert!(dir.join("ran").exists());
+    for line in [
+        "ok    upstream works: provider key from a command (sent as x-api-key)\n",
+        "FAIL  upstream fails: provider_key: the command failed (exit status: 44)\n",
+        "ok    telemetry: OTLP headers from a command\n",
+    ] {
+        assert!(report.contains(line), "{line}{report}");
+    }
+}
+
 /// A key is read as `wye serve` reads it: a file whose contents cannot be an
 /// HTTP header fails here, and not first at the start.
 #[tokio::test]

@@ -37,6 +37,7 @@ use super::Line;
 use crate::{
     StartupError, error_chain, message,
     proxy::{Proxy, ViaProxy},
+    startup::Renewable,
 };
 use encode::{Hex, write_log_record, write_record_attributes, write_span};
 pub(super) use encode::{Value, write_attributes};
@@ -56,7 +57,7 @@ pub(crate) struct OtlpTarget {
     metrics_uri: Uri,
     traces_uri: Uri,
     /// Extra headers, sensitive values marked as such.
-    headers: HeaderMap,
+    pub(crate) headers: Renewable<HeaderMap>,
     client: ExportClient,
     /// The `Resource` object shared by every signal.
     pub(super) resource: Box<[u8]>,
@@ -73,7 +74,7 @@ impl OtlpTarget {
         telemetry: &Telemetry,
         extra_roots: &[CertificateDer<'static>],
         proxy: Option<Arc<Proxy>>,
-        headers: HeaderMap,
+        headers: Renewable<HeaderMap>,
     ) -> Result<Self, StartupError> {
         // Without a name of its own, a backend takes the counters of several
         // gateways for one that jumps back and forth.
@@ -127,7 +128,7 @@ impl OtlpTarget {
         *req.uri_mut() = uri.clone();
         let headers = req.headers_mut();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        headers.extend(self.headers.clone());
+        headers.extend(self.headers.get());
         let res = self.client.request(req).await;
         let res = res.map_err(|e| error_chain(&e))?;
         let status = res.status();

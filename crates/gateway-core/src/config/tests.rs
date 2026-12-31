@@ -133,7 +133,8 @@ fn an_error_does_not_repeat_what_may_be_a_secret() {
         (
             upstream("provider_key = \"sk-SECRET\""),
             "invalid configuration: line 3: invalid type: string, expected \
-             { env = \"NAME\" }, { file = \"path\" } or \"caller\" in `upstreams.provider_key`",
+             { env = \"NAME\" }, { file = \"path\" }, { command = \"...\" } or \"caller\" \
+             in `upstreams.provider_key`",
         ),
         (
             upstream("provider_key = { env = \"sk-SECRET\" }"),
@@ -488,7 +489,7 @@ fn telemetry_endpoint_gets_the_logs_path() {
 }
 
 #[test]
-fn a_provider_key_comes_from_the_environment_or_a_file() {
+fn a_provider_key_comes_from_the_environment_a_file_or_a_command() {
     let config =
         parse("provider = \"anthropic\"\nprovider_key = { file = \"secrets/key\" }").unwrap();
     assert_eq!(
@@ -504,20 +505,67 @@ fn a_provider_key_comes_from_the_environment_or_a_file() {
             .unwrap_err()
             .to_string()
     };
-    for none_or_both in ["{}", "{ file = \"k\", env = \"K\" }"] {
+    for none_or_several in [
+        "{}",
+        "{ file = \"k\", env = \"K\" }",
+        "{ file = \"k\", command = \"cat k\" }",
+        "{ env = \"K\", command = \"cat k\", every = \"1h\" }",
+    ] {
         assert_eq!(
-            error(&format!("provider_key = {none_or_both}")),
+            error(&format!("provider_key = {none_or_several}")),
             "upstreams \"anthropic\": provider_key must name one source: \
-             { env = \"NAME\" } or { file = \"path\" }"
+             { env = \"NAME\" }, { file = \"path\" } or { command = \"...\" }"
         );
     }
     assert!(
         error("provider_key = { env = \"K\", vault = \"x\" }").contains("unknown field `vault`")
     );
+    for empty in ["{ file = \"\" }", "{ command = \" \" }"] {
+        assert_eq!(
+            parse(&format!("provider = \"anthropic\"\nprovider_key = {empty}")).unwrap_err(),
+            in_upstream(ConfigError::Empty("provider_key"))
+        );
+    }
     assert_eq!(
-        parse("provider = \"anthropic\"\nprovider_key = { file = \"\" }").unwrap_err(),
-        in_upstream(ConfigError::Empty("provider_key"))
+        error("provider_key = { file = \"k\", every = \"1h\" }"),
+        "upstreams \"anthropic\": every goes with a command; a file is read again whenever it \
+         changes"
     );
+}
+
+#[test]
+fn a_command_runs_again_only_with_every() {
+    let key = |every: &str| {
+        parse(&format!(
+            "provider = \"anthropic\"\nprovider_key = {{ command = \"op read x\"{every} }}"
+        ))
+    };
+    for (written, every) in [
+        ("", None),
+        (", every = \"45m\"", Some(Duration::from_secs(2700))),
+    ] {
+        let config = key(written).unwrap();
+        let ProviderKey::Secret(secret) = &anthropic(&config).upstreams()[0].provider_key else {
+            panic!("{written}");
+        };
+        let line = "op read x".to_owned();
+        assert_eq!(secret, &Secret::Command { line, every });
+        assert_eq!(secret.every(), every);
+        // A key may be part of the line.
+        assert_eq!(secret.to_string(), "a command");
+    }
+    for (written, why) in [
+        (", every = \"0s\"", "every must be greater than zero"),
+        (
+            ", every = \"45\"",
+            "every must be a duration such as 30s, 10m, 8h, 7d",
+        ),
+    ] {
+        assert_eq!(
+            key(written).unwrap_err().to_string(),
+            format!("upstreams \"anthropic\": {why}")
+        );
+    }
 }
 
 #[test]

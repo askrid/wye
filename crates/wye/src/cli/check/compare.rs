@@ -456,7 +456,14 @@ fn upstreams(diff: &mut Comparison, old: &Routes, new: &Routes) {
             ));
         }
         match old.upstreams().find(|was| was.id == u.id) {
-            Some(was) => diff.settings(&format!("{at} "), settings(was), settings(u)),
+            Some(was) => {
+                diff.settings(&format!("{at} "), settings(was), settings(u));
+                let (from, to) = (&was.provider_key, &u.provider_key);
+                // Commands look the same, as a key may be part of one.
+                if from != to && from.to_string() == to.to_string() {
+                    diff.change(format!("{at} provider_key: {from} -> another command"));
+                }
+            }
             None => diff.change(format!("{at} added ({})", u.api_url())),
         }
     }

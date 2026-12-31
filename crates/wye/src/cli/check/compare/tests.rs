@@ -304,6 +304,15 @@ fn every_setting_that_differs_is_listed() {
             [format!("changes: upstreams \"a\" provider_key: {change}")]
         );
     }
+    let command = |line: &str| A.replace("env = \"A\"", &format!("command = \"{line}\""));
+    assert_eq!(
+        between(&[&command("echo one")], &[&command("echo two")]),
+        ["changes: upstreams \"a\" provider_key: a command -> another command"]
+    );
+    assert_eq!(
+        between(&[&command("echo one")], &[&command("echo one")]),
+        [""; 0]
+    );
 
     let with =
         |section: &str| Config::from_toml_str(&format!("{section}\n[[upstreams]]\n{A}\n")).unwrap();

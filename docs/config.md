@@ -14,7 +14,7 @@ provider_key = { env = "ANTHROPIC_API_KEY" }
 - The values shown below for `[server]` and `[[upstreams]]` are the defaults. The other sections are off until you add them, and show examples.
 - Durations are a whole number and a unit, such as `30s`, `10m`, `8h` or `7d`.
 - Paths start from the folder the config is in.
-- Keys and other secrets don't go into the config. You name an environment variable, as `{ env = "NAME" }`, or a file that only you can read, as `{ file = "path" }`.
+- Keys and other secrets don't go into the config. You name an environment variable, as `{ env = "NAME" }`, or a file that only you can read, as `{ file = "path" }`. A key can also come from [a command](providers.md#a-key-from-a-command), such as one that asks your keychain.
 
 When you save the config, the gateway that runs uses it within two seconds. The same is true of the files that it names, such as a key. Answers in progress go on as they began. If there is a mistake, such as a setting that Wye doesn't know, the gateway keeps the old config, and `wye status` and the gateway's messages say what is wrong. Only a new `listen` and new values of environment variables need a restart. Wye 0.2 reads its config only when it starts.
 

@@ -257,7 +257,7 @@ pub enum ConfigError {
     },
     /// A secret's `env` that is not an environment variable name.
     InvalidEnvName(&'static str),
-    /// A secret naming no source, or both.
+    /// A secret naming no source, or several.
     Secret(&'static str),
     /// An empty string or path.
     Empty(&'static str),
@@ -315,7 +315,8 @@ impl fmt::Display for ConfigError {
             ),
             Self::Secret(field) => write!(
                 f,
-                "{field} must name one source: {{ env = \"NAME\" }} or {{ file = \"path\" }}"
+                "{field} must name one source: {{ env = \"NAME\" }}, {{ file = \"path\" }} or \
+                 {{ command = \"...\" }}"
             ),
             Self::Empty(field) => write!(f, "{field} must not be empty"),
             Self::Zero(field) => write!(f, "{field} must be greater than zero"),

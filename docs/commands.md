@@ -45,7 +45,7 @@ A session started with `--bg` doesn't get the gateway token either. If your gate
 
 The gateway in the background is a service of your own, a LaunchAgent on macOS and a systemd user unit on Linux. It needs no `sudo`, and `wye stop` removes it again.
 
-The service is `wye serve` without any option, so it has the config in `~/.wye`, if you wrote one. Of your shell's variables it gets only those for [a proxy](providers.md#behind-a-company-proxy), so an API key goes in a file next to the config, as in `provider_key = { file = "anthropic.key" }`.
+The service is `wye serve` without any option, so it has the config in `~/.wye`, if you wrote one. Of your shell's variables it gets only those for [a proxy](providers.md#behind-a-company-proxy), so an API key goes in a file next to the config, as in `provider_key = { file = "anthropic.key" }`, or [in your keychain](providers.md#a-key-from-a-command).
 
 After an update of Wye, or when the config has a new `listen` or your shell another proxy, run `wye start` again. It checks the config before it touches the gateway that runs, and then restarts it. Answers in progress have 30 seconds to finish, or the `shutdown_grace` in your config. Any other change to the config [applies by itself](config.md).
 

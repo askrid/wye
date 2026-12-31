@@ -63,7 +63,7 @@ use crate::{
     proxy::{Proxy, ViaProxy},
     request_body::{ClientBody, RequestBody},
     scanned_body::{ScannedBody, UpgradeSlot},
-    startup::UpstreamAuth,
+    startup::{Renewable, UpstreamAuth},
 };
 
 /// The client's request body, checked for permissions and kept for failover.
@@ -171,7 +171,7 @@ pub(crate) struct Upstream {
     scheme: Scheme,
     authority: Authority,
     path_prefix: Box<str>,
-    auth: UpstreamAuth,
+    pub(crate) auth: Renewable<UpstreamAuth>,
     response_header_timeout: Duration,
     stream_idle_timeout: Duration,
     /// TLS ALPN may pick HTTP/2, whose client drops request-body errors.
@@ -184,7 +184,7 @@ impl Upstream {
     /// there; its pooled connections age by `clock`.
     pub(crate) fn new(
         config: &config::Upstream,
-        auth: UpstreamAuth,
+        auth: Renewable<UpstreamAuth>,
         extra_roots: &[CertificateDer<'static>],
         proxy: Option<Arc<Proxy>>,
         clock: &PoolClock,
@@ -257,7 +257,8 @@ impl Upstream {
         // The caller's headers carried the gateway token, in either
         // header: neither may reach the provider. With the operator's key,
         // the caller does not choose what it bills either.
-        let forwards_caller = matches!(self.auth, UpstreamAuth::ForwardCaller);
+        let auth = self.auth.get();
+        let forwards_caller = matches!(auth, UpstreamAuth::ForwardCaller);
         if !forwards_caller {
             for name in [
                 AUTHORIZATION,
@@ -273,12 +274,12 @@ impl Upstream {
                 parts.headers.remove(name);
             }
         }
-        match &self.auth {
+        match auth {
             UpstreamAuth::ApiKey(key) => {
-                parts.headers.insert(X_API_KEY, key.clone());
+                parts.headers.insert(X_API_KEY, key);
             }
             UpstreamAuth::Bearer(value) => {
-                parts.headers.insert(AUTHORIZATION, value.clone());
+                parts.headers.insert(AUTHORIZATION, value);
             }
             UpstreamAuth::ForwardCaller | UpstreamAuth::None => {}
         }

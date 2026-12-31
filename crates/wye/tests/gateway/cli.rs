@@ -711,6 +711,19 @@ fn checks_exit_1_on_problems_and_3_on_what_to_act_on() {
         |path: &str| status(&["explain", "--config", &keyed, "--endpoint", path, &request]);
     assert_eq!(explain("/v1/messages"), Some(0));
     assert_eq!(explain("/v1/unknown"), Some(3));
+    // Neither runs a command that would print the key.
+    let command = write(
+        "command.toml",
+        "[[upstreams]]\nprovider = \"anthropic\"\n\
+         provider_key = { command = \"touch ran; echo sk\" }\n",
+    );
+    assert_eq!(status(&["check", "--offline", "-c", &command]), Some(0));
+    let (_, explained) = run(&["explain", "-c", &command, &request]);
+    assert!(
+        explained.contains("x-api-key from a command"),
+        "{explained}"
+    );
+    assert!(!dir.join("ran").exists());
     // A key that isn't set, and nothing at the provider's address.
     let (code, report) = run(&["check", "-c", &keyed]);
     assert_eq!(code, Some(1));

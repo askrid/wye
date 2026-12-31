@@ -104,6 +104,44 @@ wye explain -H 'x-session-id: <id>' request.json
 
 When you add or remove a provider, or change its `id`, `models` or `weight`, some sessions move to another one, and each pays for its whole context again. For 400,000 tokens of Opus 5.6 that's $2.00 to $3.20, where reading them from the cache costs $0.08.
 
+## A key from a command
+
+A key doesn't have to be in a file. Wye can run a command that prints it, such as one that asks the keychain of your Mac. Copy the key, and this puts it into the keychain:
+
+```bash
+security add-generic-password -a "$USER" -s wye-claude -w "$(pbpaste)"
+```
+
+```toml ~/.wye/wye.toml
+[[upstreams]]
+provider = "anthropic"
+provider_key = { command = "security find-generic-password -s wye-claude -w" }
+```
+
+With `-w` alone, the first command asks for the key instead, but keeps only 128 characters of it, and OpenAI's keys are longer. On Linux, [`secret-tool`](https://manpages.debian.org/bookworm/libsecret-tools/secret-tool.1.en.html) reads the keyring of your desktop, though I haven't tried it with Wye.
+
+Some keys end after a while. For those, `every` says how often Wye runs the command again, and the gateway goes on with the new key. AWS has [a Python package](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys-generate.html#api-keys-generate-short-term) that makes a key for Bedrock from your AWS credentials. I've tried this with made-up credentials and a stand-in for Bedrock, not with a real account yet:
+
+```toml wye.toml
+[[upstreams]]
+provider = "bedrock"
+base_url = "https://bedrock-runtime.us-west-2.amazonaws.com/anthropic"
+model_prefix = "us.anthropic."
+provider_key = { command = "/opt/venv/bin/python key.py", every = "4m" }
+```
+
+```python key.py
+from aws_bedrock_token_generator import provide_token
+
+print(provide_token(region="us-west-2"))
+```
+
+[Another package](https://github.com/aws/token-generator-for-aws-external-anthropic-python) makes keys for Claude Platform on AWS. Such a key ends together with the credentials it was made from. AWS gives a machine its next credentials [at least five minutes](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instance-metadata-security-credentials.html) before the old ones end, so a new key every four minutes is always in time.
+
+The command runs in `sh`, in the folder of the config, and has a minute to end. Wye looks for programs in `/usr/local/bin`, `/opt/homebrew/bin` and the system's own folders, so any other needs its whole path, like the Python above. A gateway in the background doesn't have your shell's variables, so write those that the command needs in front of it, as in `AWS_PROFILE=work`. The container image has no shell, so a key there comes from a variable or a file.
+
+If the command fails while the gateway runs, the old key stays in use and Wye tries again after a minute. The gateway's messages say why. `wye check` runs the command too, and tells you whether it printed a key. Wye 0.2 takes a key only from a variable or a file.
+
 ## Behind a company proxy
 
 If `HTTPS_PROXY` names a proxy, the gateway uses it for every connection to another machine, except to the hosts in `NO_PROXY`. curl and many agents read the same variables, so in a company your shell may have them already. Wye 0.2 ignores them.
@@ -127,9 +165,9 @@ I tried this with [mitmproxy](https://mitmproxy.org), but I don't work behind a 
 
 - `anthropic` is Anthropic, or with a `base_url` any service that has its API. Wye sends the key as `x-api-key`. If your key isn't tied to a workspace, set `workspace_id`, which Wye 0.2 doesn't have here. In 0.2, an entry without `provider` is this one.
 - `openai` is OpenAI, or with a `base_url` any service that has its Responses or Chat Completions API. Wye sends the key as `Authorization: Bearer`.
-- `claude-platform-aws` needs the address with your region, a workspace id, and an API key from the AWS Console. AWS also has short-term keys, which end after 12 hours at most. Keep yours in a file and write the next one there in time, and the gateway uses it within two seconds. Wye 0.2 reads a key only when it starts.
-- `bedrock` takes a Bedrock API key and one of two addresses. AWS [recommends](https://docs.aws.amazon.com/bedrock/latest/userguide/endpoints.html) `https://bedrock-runtime.<region>.amazonaws.com/anthropic`. A model's name says there where it may run, so set `model_prefix = "us.anthropic."` for the US, or `"global.anthropic."` for anywhere. `https://bedrock-mantle.<region>.api.aws/anthropic` needs no `model_prefix`, but [doesn't have](https://docs.aws.amazon.com/bedrock/latest/userguide/models-endpoint-availability.html) Opus 5.6, Sonnet 5.6 and Fable 5.2. Wye 0.2 can use only this address. [Neither has](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-5.html) web search, web fetch or code execution.
+- `claude-platform-aws` needs the address with your region, a workspace id, and an API key from the AWS Console. AWS also has short-term keys, which end after 12 hours at most. [A command](#a-key-from-a-command) can make them from your AWS credentials.
+- `bedrock` takes a Bedrock API key, which can also [come from your AWS credentials](#a-key-from-a-command), and one of two addresses. AWS [recommends](https://docs.aws.amazon.com/bedrock/latest/userguide/endpoints.html) `https://bedrock-runtime.<region>.amazonaws.com/anthropic`. A model's name says there where it may run, so set `model_prefix = "us.anthropic."` for the US, or `"global.anthropic."` for anywhere. `https://bedrock-mantle.<region>.api.aws/anthropic` needs no `model_prefix`, but [doesn't have](https://docs.aws.amazon.com/bedrock/latest/userguide/models-endpoint-availability.html) Opus 5.6, Sonnet 5.6 and Fable 5.2. Wye 0.2 can use only this address. [Neither has](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-5.html) web search, web fetch or code execution.
 
 I haven't yet run Claude Platform on AWS or Bedrock against the real services, and I haven't tried Microsoft Foundry on Azure at all. With Ollama, I've had answers from a small model in Claude Code, Codex, Goose and Aider. At OpenRouter, Groq, Google's Gemini API and ten more I've only run `wye check`, which found the address right. Google's Vertex AI is [planned](roadmap.md#next).
 
-A provider that gets your own login can't share a model with another. If `wye init` set you up that way, a second provider for the same models means giving Wye an API key for the first as well. When Wye runs as a service, put the keys in files, as in `provider_key = { file = "anthropic.key" }`, since a service doesn't get the keys in your shell's variables.
+A provider that gets your own login can't share a model with another. If `wye init` set you up that way, a second provider for the same models means giving Wye an API key for the first as well. When Wye runs as a service, put the keys in files, as in `provider_key = { file = "anthropic.key" }`, or in your keychain, since a service doesn't get the keys in your shell's variables.
