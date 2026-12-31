@@ -23,8 +23,10 @@ pub(crate) use std::{
 };
 
 pub(crate) use bytes::Bytes;
-pub(crate) use gateway_core::token::{self, NewToken};
-pub(crate) use gateway_core::{config::Config, prompt::HashKey};
+pub(crate) use gateway_core::{
+    config::Config,
+    token::{self, NewToken},
+};
 pub(crate) use http::{HeaderMap, Method, Request, Response, StatusCode, Uri, Version};
 pub(crate) use http_body_util::{BodyExt, Either, Full};
 pub(crate) use hyper::body::{Body, Frame, Incoming};
@@ -129,22 +131,6 @@ impl Harness {
     /// [`Self::provider_key`], with extra `[server]` lines.
     pub(crate) async fn with_server_config(handler: Handler, server_extra: &str) -> Self {
         Self::keyed_with(handler, server_extra, "", keyed_resources()).await
-    }
-
-    /// Provider-key gateway with cache diagnostics on, keyed with `key`, with extra
-    /// `[cache_diagnostics]` lines.
-    pub(crate) async fn with_cache_diagnostics(
-        handler: Handler,
-        key: &[u8],
-        diagnostics_extra: &str,
-    ) -> Self {
-        let resources = Resources {
-            prompt_key: Some(HashKey::new(key).unwrap()),
-            ..keyed_resources()
-        };
-        let extra =
-            format!("[cache_diagnostics]\nhash_key = {{ env = \"UNUSED\" }}\n{diagnostics_extra}");
-        Self::keyed_with(handler, "", &extra, resources).await
     }
 
     /// Gateway in front of a TLS mock upstream; `trusted` adds the mock's CA to Wye's roots.
@@ -379,7 +365,6 @@ pub(crate) fn with_upstreams(upstreams: Vec<UpstreamResources>) -> Resources {
     Resources {
         upstreams,
         verifier: None,
-        prompt_key: None,
         otlp_headers: HeaderMap::new(),
     }
 }

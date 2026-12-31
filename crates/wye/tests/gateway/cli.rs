@@ -567,12 +567,9 @@ async fn prompts_answers_and_keys_are_written_nowhere() {
     let dir = TempDir::new("private");
     let sections = format!(
         "[telemetry]\notlp_endpoint = \"http://{collector}\"\n\
-         [cache_diagnostics]\nhash_key = {{ env = \"HASH_KEY\" }}\n\
          [upgrade_check]\ntargets = [\"claude-sonnet-5-5\"]\n"
     );
-    let mut command = wye();
-    command.env("HASH_KEY", "SECRET".repeat(6));
-    let mut running = serve_by(command, &dir, upstream, &sections, &[]);
+    let mut running = serve_by(wye(), &dir, upstream, &sections, &[]);
     let written = tokio::task::spawn_blocking(move || {
         let mut said = running.stderr_lines();
         let first = said.next().unwrap();
@@ -602,7 +599,6 @@ async fn prompts_answers_and_keys_are_written_nowhere() {
         named("4321") >= 3,
         "a record, a log and a metric: {written:?}"
     );
-    assert!(named("prompt_hashes") >= 2, "{written:?}");
     assert!(named("upgrade_issues") >= 2, "{written:?}");
     assert_eq!(named("SECRET"), 0, "{written:?}");
 }

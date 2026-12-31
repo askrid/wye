@@ -1,8 +1,6 @@
-//! A request body that feeds the bytes hyper sends upstream to a scanner,
-//! without changing or delaying them, and stores the scanner's result in a
-//! [`Slot`] when the body ends: prompt hashes for cache diagnostics and
-//! upgrade-check findings, which the usage record reads when the response
-//! ends.
+//! A request body that feeds the bytes hyper sends upstream to the upgrade
+//! check's scanner, without changing or delaying them, and leaves what it
+//! found in a [`Slot`] when the body ends, for the usage record.
 
 use std::{
     pin::Pin,
@@ -10,63 +8,23 @@ use std::{
 };
 
 use bytes::Bytes;
-use gateway_core::{
-    prompt::{PromptHashes, PromptScanner},
-    upgrade::{Findings, UpgradeScanner},
-};
+use gateway_core::upgrade::{Findings, UpgradeScanner};
 use hyper::body::{Body, Frame, SizeHint};
 
 use crate::Slot;
 
-/// Prompt hashes of one request body, for cache diagnostics.
-pub(crate) type PromptSlot = Slot<PromptHashes>;
-
 /// Upgrade-check findings of one request body.
 pub(crate) type UpgradeSlot = Slot<Findings>;
 
-/// What [`ScannedBody`] feeds.
-pub(crate) trait BodyScanner: Default {
-    type Output;
-
-    fn feed(&mut self, chunk: &[u8]);
-
-    /// `None` when the scanner could not follow the body.
-    fn finish(self) -> Option<Self::Output>;
-}
-
-impl BodyScanner for PromptScanner {
-    type Output = PromptHashes;
-
-    fn feed(&mut self, chunk: &[u8]) {
-        PromptScanner::feed(self, chunk);
-    }
-
-    fn finish(self) -> Option<PromptHashes> {
-        PromptScanner::finish(self)
-    }
-}
-
-impl BodyScanner for UpgradeScanner {
-    type Output = Findings;
-
-    fn feed(&mut self, chunk: &[u8]) {
-        UpgradeScanner::feed(self, chunk);
-    }
-
-    fn finish(self) -> Option<Findings> {
-        Some(self.findings())
-    }
-}
-
-/// `inner`, scanned by `S` when a slot is given.
-pub(crate) struct ScannedBody<B, S: BodyScanner> {
+/// `inner`, scanned when a slot is given.
+pub(crate) struct ScannedBody<B> {
     inner: B,
     /// Boxed so the wrapper stays small when the scan is off.
-    scan: Option<(Box<S>, Slot<S::Output>)>,
+    scan: Option<(Box<UpgradeScanner>, UpgradeSlot)>,
 }
 
-impl<B, S: BodyScanner> ScannedBody<B, S> {
-    pub(crate) fn new(inner: B, slot: Option<Slot<S::Output>>) -> Self {
+impl<B> ScannedBody<B> {
+    pub(crate) fn new(inner: B, slot: Option<UpgradeSlot>) -> Self {
         Self {
             inner,
             scan: slot.map(|slot| (Box::default(), slot)),
@@ -74,18 +32,15 @@ impl<B, S: BodyScanner> ScannedBody<B, S> {
     }
 
     fn finish(&mut self) {
-        if let Some((scanner, slot)) = self.scan.take()
-            && let Some(output) = (*scanner).finish()
-        {
-            let _ = slot.set(output);
+        if let Some((scanner, slot)) = self.scan.take() {
+            let _ = slot.set(scanner.findings());
         }
     }
 }
 
-impl<B, S> Body for ScannedBody<B, S>
+impl<B> Body for ScannedBody<B>
 where
     B: Body<Data = Bytes> + Unpin,
-    S: BodyScanner,
 {
     type Data = Bytes;
     type Error = B::Error;

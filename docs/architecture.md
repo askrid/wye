@@ -191,12 +191,9 @@ Bedrock has two endpoints, `bedrock-mantle` and `bedrock-runtime`, and both spea
 
 Vertex AI isn't built. It wants the model in the URL and `anthropic_version` in the body, so Wye would have to cut one field and add another.
 
-## Optional checks
+## The upgrade check
 
-Two checks can read Claude requests on their way through. They read all of them, unless `sample_percent` limits a check to a share of the sessions. A hash of the session id decides which, so copies of the gateway choose the same ones.
-
-- **The upgrade check** (`upgrade.rs`) has a table of what each model rejects, with the page of Anthropic's docs that says so. It reads the few fields the table names, and only reports.
-- **Cache diagnostics** (`prompt.rs`) hash the tools, the system prompt and the last eight prefixes of the messages. Two records of a session then show which part changed. The hashes are keyed, so nobody can guess a prompt from them. Cache markers are left out, because Claude Code moves them every turn.
+`upgrade.rs` has a table of what each Claude model rejects, with the page of Anthropic's docs that says so. If the config asks for it, Wye reads the few fields that the table names while a request passes through, and only reports. `sample_percent` limits this to a share of the sessions. A hash of the session id decides which, so copies of the gateway choose the same ones.
 
 ## Limits
 
@@ -235,7 +232,7 @@ These didn't:
 
 - **mimalloc** took more memory and more CPU per MB.
 - **Copying a request's kept pieces into one buffer** saved allocations and cost CPU and memory.
-- **A SIMD scanner for cache diagnostics** would put `unsafe` code on the way of every request and still cost more than 10%. `sample_percent` came of it instead.
+- **Hashing the parts of a prompt**, to say later which one broke the cache, was an option in 0.1 and 0.2. It took a request like Claude Code's from 0.52 to 1.19 ms of CPU per MB, and nothing read the hashes.
 - **Thin LTO** saved a few percent of CPU, made rebuilds slower and the binary no smaller.
 - **Opening connections ahead of time** helps little. The first requests of a new process take 2.3 ms longer, mostly because the code runs for the first time.
 

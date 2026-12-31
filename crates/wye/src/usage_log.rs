@@ -15,7 +15,6 @@ mod line;
 mod metrics;
 mod observed;
 mod otlp;
-mod prompt_hashes;
 mod upgrade_issues;
 mod writer;
 
@@ -28,8 +27,8 @@ use std::{
 };
 
 use gateway_core::{
-    api::Endpoint, config::Provider, pricing::Pricing, prompt::HashKey, route::FailoverReason,
-    token::Identity, upgrade::Target, usage::Scanned,
+    api::Endpoint, config::Provider, pricing::Pricing, route::FailoverReason, token::Identity,
+    upgrade::Target, usage::Scanned,
 };
 use http::{HeaderValue, Response, StatusCode};
 use tokio::{
@@ -38,11 +37,7 @@ use tokio::{
     task::JoinHandle,
 };
 
-use crate::{
-    gauge::Gauge,
-    scanned_body::{PromptSlot, UpgradeSlot},
-    upstream::UpstreamError,
-};
+use crate::{gauge::Gauge, scanned_body::UpgradeSlot, upstream::UpstreamError};
 
 pub(crate) use agent::{AgentHeaders, CLAUDE_CODE_SESSION_ID, session_id};
 pub use file::UsageFile;
@@ -112,8 +107,6 @@ pub(crate) struct RequestInfo {
     pub agent: AgentHeaders,
     /// Verified gateway token, when tokens are configured.
     pub identity: Option<Arc<Identity>>,
-    /// Filled with the request body's prompt hashes when cache diagnostics are on.
-    pub prompt: Option<PromptSlot>,
     /// The alias the request named, when one was resolved.
     pub requested_model: Option<Arc<str>>,
     /// Filled with the request body's upgrade-check findings when sampled.
@@ -157,8 +150,6 @@ struct Seen {
 
 /// What the writer task writes besides the stdout log.
 pub(crate) struct Sinks {
-    /// Keys the prompt hashes of records that carry them.
-    pub(crate) prompt_key: Option<Arc<HashKey>>,
     /// Exports records as OTLP logs and spans and aggregates them into OTLP metrics.
     pub(crate) otlp: Option<Arc<OtlpTarget>>,
     /// Requests in flight, reported as `wye.requests.active`.

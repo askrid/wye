@@ -51,7 +51,7 @@ None of these is a promise. They'd all run beside the request or offline, and ch
 
 - **What a prompt cost.** One line for each thing you typed, with everything it set off.
 - **`wye statusline`**, which puts the same in Claude Code's status line.
-- **Why the cache broke.** Records can already hold hashes of the tools, the system prompt and the messages. Comparing two requests would show which of them changed.
+- **Why the cache broke.** Comparing two requests of a session would show whether its tools, its system prompt or a message changed.
 - **The same file read twice**, found by hashing pieces of a request.
 - **Keys sent to a model by accident.** A count per kind, never the key. It would only report. Blocking would end the session.
 - **Signed records**, each with the hash of the one before, so that a missing one shows.

@@ -339,10 +339,6 @@ fn every_setting_that_differs_is_listed() {
             "changes: [discovery]",
         ),
         (
-            "[cache_diagnostics]\nhash_key = { env = \"H\" }",
-            "changes: [cache_diagnostics]",
-        ),
-        (
             "[upgrade_check]\ntargets = [\"claude-opus-5-5\"]",
             "changes: [upgrade_check]",
         ),

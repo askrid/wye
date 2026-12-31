@@ -25,9 +25,7 @@ use super::{
     paint::verdict,
     probe::Checker,
 };
-use crate::startup::{
-    open_to_others, otlp_headers, prompt_key, upstream_auth, upstream_roots, verifier,
-};
+use crate::startup::{open_to_others, otlp_headers, upstream_auth, upstream_roots, verifier};
 
 /// Which address a provider has.
 const PROVIDERS_PAGE: &str = "https://askrid.github.io/wye/docs/providers/";
@@ -74,16 +72,6 @@ pub async fn doctor(
             Ok(_) => checks.push(Ok("auth: identity providers' key sets read".to_owned())),
             Err(e) => checks.push(Err(format!("auth: {e}"))),
         }
-    }
-    if let Some(diagnostics) = &config.cache_diagnostics {
-        let source = &diagnostics.hash_key;
-        checks.push(
-            prompt_key(source, config_dir)
-                .map_err(|e| e.to_string())
-                .and_then(|_| found(source, config_dir).map_err(|why| format!("hash_key {why}")))
-                .map(|found| format!("cache_diagnostics: hash key {found}"))
-                .map_err(|e| format!("cache_diagnostics: {e}")),
-        );
     }
     // It signs gateway tokens: anyone who can read it can mint one.
     checks.extend(

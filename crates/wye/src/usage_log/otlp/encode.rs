@@ -89,11 +89,10 @@ pub(super) fn write_record_attributes(buf: &mut Vec<u8>, line: &Line<'_>) {
         let cached = cached.into_iter().flatten();
         cached.fold(rest, u64::saturating_add)
     });
+    // Nested and variable-length: one JSON string the backend can parse.
     let tool_calls = line.tool_calls.as_ref().map(json);
     let upgrade_issues = line.upgrade_issues.as_ref().map(json);
     let failovers = (!line.failovers.is_empty()).then(|| json(&line.failovers));
-    // Nested and variable-length: one JSON string the backend can parse.
-    let prompt_hashes = line.prompt_hashes.as_ref().map(json);
     write_attributes(
         buf,
         &[
@@ -150,10 +149,6 @@ pub(super) fn write_record_attributes(buf: &mut Vec<u8>, line: &Line<'_>) {
             (
                 attr::CACHE_MISS,
                 line.cache_miss.map(|m| Value::Str(m.as_str())),
-            ),
-            (
-                "wye.prompt_hashes",
-                prompt_hashes.as_deref().map(Value::Str),
             ),
         ],
     );

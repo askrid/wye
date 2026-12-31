@@ -15,8 +15,8 @@ pub(crate) const UPLOAD_BYTES: usize = 1024 * 1024;
 pub(crate) const UPLOAD_CONCURRENCY: usize = 16;
 pub(super) const UPLOAD_REQUESTS: usize = 256;
 /// The upload scenario's body is one long string; the agent upload sends a
-/// Claude Code-shaped body of the same size, which costs the cache diagnostics
-/// scanner more (`mock::agent_json`).
+/// Claude Code-shaped body of the same size, which costs a scanner more
+/// (`mock::agent_json`).
 pub(super) const AGENT_UPLOAD_REQUESTS: usize = 128;
 
 /// Added latency and CPU per MB of the upload scenario, and of the agent

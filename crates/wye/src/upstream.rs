@@ -3,8 +3,8 @@
 //! Request and response bodies stream through without buffering. The one
 //! change a request body can carry is the allowlisted `model` rewrite (an
 //! alias, or the upstream's prefix), made before forwarding; the body is read
-//! in passing for model permissions and output-token ceilings, cache
-//! diagnostics, and upgrade checks, when those are on.
+//! in passing for model permissions, output-token ceilings, and upgrade
+//! checks, when those are on.
 //!
 //! Headers change only where listed. On the request:
 //!
@@ -57,24 +57,21 @@ use pool::ClientPool;
 pub(crate) use refusal::BodyRefusal;
 use refusal::{RefusalSlot, Refusing, body_refusal};
 
-use gateway_core::{prompt::PromptScanner, upgrade::UpgradeScanner};
-
 use crate::{
     StartupError, X_API_KEY,
     failover::FailoverBody,
     request_body::{ClientBody, RequestBody},
-    scanned_body::{PromptSlot, ScannedBody, UpgradeSlot},
+    scanned_body::{ScannedBody, UpgradeSlot},
     startup::UpstreamAuth,
 };
 
 /// The client's request body, checked for permissions and kept for failover.
 pub(crate) type SendBody = FailoverBody<RequestBody<ClientBody>>;
 
-/// Sends a [`SendBody`], read for upgrade checks and prompt hashes in
-/// passing.
+/// Sends a [`SendBody`], read for upgrade checks in passing.
 type UpstreamClient = Client<
     ConnectTimeout<HttpsConnector<HttpConnector<Resolver>>>,
-    ScannedBody<ScannedBody<Refusing<SendBody>, UpgradeScanner>, PromptScanner>,
+    ScannedBody<Refusing<SendBody>>,
 >;
 
 /// These choose what a key bills, when it could bill more than one workspace,
@@ -236,14 +233,12 @@ impl Upstream {
     }
 
     /// Forwards `req` to the endpoint at `path` and returns the upstream
-    /// response with a streaming body. With a `prompt` slot, the request
-    /// body's prompt hashes land there; with an `upgrade` slot, its
-    /// upgrade-check findings.
+    /// response with a streaming body. With an `upgrade` slot, the request
+    /// body's upgrade-check findings land there.
     pub(crate) async fn forward(
         &self,
         path: &'static str,
         req: Request<SendBody>,
-        prompt: Option<PromptSlot>,
         upgrade: Option<UpgradeSlot>,
     ) -> Result<Response<UpstreamBody<Incoming>>, ForwardError> {
         let (mut parts, body) = req.into_parts();
@@ -288,10 +283,7 @@ impl Upstream {
             parts.headers.insert(WORKSPACE_ID, workspace.clone());
         }
         let refused = self.may_use_http2.then(RefusalSlot::default);
-        let body = ScannedBody::new(
-            ScannedBody::new(Refusing::new(body, refused.clone()), upgrade),
-            prompt,
-        );
+        let body = ScannedBody::new(Refusing::new(body, refused.clone()), upgrade);
         let req = Request::from_parts(parts, body);
 
         let (client, slot) = self.clients.acquire();

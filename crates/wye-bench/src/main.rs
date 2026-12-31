@@ -29,7 +29,6 @@
 //!
 //! - `auth_`: gateway tokens
 //! - `models_`: model permissions
-//! - `diag_`: cache diagnostics
 //! - `otlp_`: OpenTelemetry export
 //! - `openai_`: OpenAI as the provider
 //! - `bedrock_`: Bedrock as the provider, which needs each request's model

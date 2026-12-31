@@ -27,7 +27,7 @@ use super::{
 use crate::{
     failover::{FailoverBody, Handback, Resend},
     request_body::{ClientBody, RequestBody},
-    scanned_body::{PromptSlot, UpgradeSlot},
+    scanned_body::UpgradeSlot,
     upstream::{ForwardError, Upstream, UpstreamBody, UpstreamError},
     usage_log::{Observed, RejectedAttempt, RequestInfo, Unanswered, UsageLog},
 };
@@ -168,13 +168,12 @@ impl Gateway {
             }
             info.upstream = Some(upstream.id.clone());
             info.provider = upstream.provider;
-            // Prompt hashes and upgrade checks read the body once: on the first
-            // attempt that sends it whole (a resend replays it from the start).
+            // The upgrade check reads the body once: on the first attempt that
+            // sends it whole (a resend replays it from the start).
             let result = upstream
                 .forward(
                     info.endpoint.path,
                     Request::from_parts(attempt, body),
-                    info.prompt.clone().filter(|slot| slot.get().is_none()),
                     info.upgrade.clone().filter(|slot| slot.get().is_none()),
                 )
                 .await;
@@ -204,20 +203,17 @@ impl Gateway {
         }
     }
 
-    /// Whether this request's body is hashed for cache diagnostics and
-    /// scanned by upgrade checks: both read Anthropic request bodies, sampled
-    /// by session (upgrade checks: by client for SDK callers without one).
+    /// Whether the upgrade check reads this request's body: an Anthropic
+    /// request of a sampled session, or of a sampled client when it names no
+    /// session.
     fn sample(&self, info: &mut RequestInfo) {
-        if info.endpoint.api != Api::Messages {
-            return;
-        }
-        let session = info.session_id.as_ref().map(HeaderValue::as_bytes);
-        if self.prompt_key.is_some() && sampled(session, self.prompt_sample_percent) {
-            info.prompt = Some(PromptSlot::default());
-        }
         if let Some(check) = &self.upgrade_check
+            && info.endpoint.api == Api::Messages
             && sampled(
-                affinity_key(session, info.identity.as_ref().map(|i| &*i.subject)),
+                affinity_key(
+                    info.session_id.as_ref().map(HeaderValue::as_bytes),
+                    info.identity.as_ref().map(|i| &*i.subject),
+                ),
                 check.sample_percent,
             )
         {

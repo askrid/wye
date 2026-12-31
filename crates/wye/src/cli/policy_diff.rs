@@ -175,7 +175,6 @@ pub fn policy_diff(old: &Config, new: &Config) -> PolicyDiff {
         server,
         routes,
         auth: new_auth,
-        cache_diagnostics,
         telemetry,
         discovery,
         aliases,
@@ -221,11 +220,6 @@ pub fn policy_diff(old: &Config, new: &Config) -> PolicyDiff {
     diff.section("[[aliases]]", &old.aliases, aliases);
     diff.section("[pricing]", &old.pricing, pricing);
     diff.section("[discovery]", &old.discovery, discovery);
-    diff.section(
-        "[cache_diagnostics]",
-        &old.cache_diagnostics,
-        cache_diagnostics,
-    );
     diff.section("[upgrade_check]", &old.upgrade_check, upgrade_check);
     diff
 }

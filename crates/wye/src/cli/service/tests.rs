@@ -216,10 +216,10 @@ fn secrets_from_the_environment_are_named() {
     let config = Config::from_toml_str(
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
          [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nprovider_key = { env = \"ANTHROPIC_API_KEY\" }\n\
-         [cache_diagnostics]\nhash_key = { env = \"WYE_HASH_KEY\" }\n",
+         [telemetry]\notlp_endpoint = \"http://127.0.0.1:4318\"\notlp_headers = { env = \"OTLP_HEADERS\" }\n",
     )
     .unwrap();
-    assert_eq!(env_secrets(&config), ["ANTHROPIC_API_KEY", "WYE_HASH_KEY"]);
+    assert_eq!(env_secrets(&config), ["ANTHROPIC_API_KEY", "OTLP_HEADERS"]);
     let file = Config::from_toml_str(
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
          [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nprovider_key = { file = \"anthropic.key\" }\n",
@@ -235,28 +235,24 @@ fn a_service_reads_its_secrets_from_files() {
     let dir = wye_testkit::TempDir::new("service-secrets");
     let upstream =
         "[[upstreams]]\nprovider = \"anthropic\"\nprovider_key = { file = \"anthropic.key\" }\n";
-    let files = format!(
-        "{upstream}[cache_diagnostics]\nhash_key = {{ file = \"hash.key\" }}\n\
-         [telemetry]\notlp_endpoint = \"http://127.0.0.1:4318\"\n\
-         otlp_headers = {{ file = \"otlp.headers\" }}\n"
-    );
+    let with_headers = |source: &str| {
+        format!(
+            "{upstream}[telemetry]\notlp_endpoint = \"http://127.0.0.1:4318\"\n\
+             otlp_headers = {source}\n"
+        )
+    };
     std::fs::write(dir.join("anthropic.key"), "sk-test\n").unwrap();
-    std::fs::write(dir.join("hash.key"), format!("{}\n", "k".repeat(32))).unwrap();
     std::fs::write(dir.join("otlp.headers"), "api-key=secret\n").unwrap();
     let show = |path: &Path| path.display().to_string();
     let config = dir.join("files.toml");
-    std::fs::write(&config, &files).unwrap();
+    std::fs::write(&config, with_headers("{ file = \"otlp.headers\" }")).unwrap();
     let checked = check(&config, &show).unwrap();
     assert!(env_secrets(&checked).is_empty());
 
     let config = dir.join("env.toml");
-    std::fs::write(
-        &config,
-        format!("{upstream}[cache_diagnostics]\nhash_key = {{ env = \"WYE_HASH_KEY\" }}\n"),
-    )
-    .unwrap();
+    std::fs::write(&config, with_headers("{ env = \"OTLP_HEADERS\" }")).unwrap();
     let refused = check(&config, &show).unwrap_err();
-    assert!(refused.contains("would not see $WYE_HASH_KEY"), "{refused}");
+    assert!(refused.contains("would not see $OTLP_HEADERS"), "{refused}");
     assert!(
         refused.contains("provider_key = { file = \"anthropic.key\" }"),
         "{refused}"

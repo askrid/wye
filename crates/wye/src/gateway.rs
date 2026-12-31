@@ -14,13 +14,9 @@ use gateway_core::{
     admission::{self, Refusal},
     alias::Aliases,
     api::{self, Api},
-    config::{
-        CLIENT_WRITE_TIMEOUT, Config, DEFAULT_SAMPLE_PERCENT, MAX_TOTAL_KEPT_BYTES, Provider,
-        Routes, UpgradeCheck,
-    },
+    config::{CLIENT_WRITE_TIMEOUT, Config, MAX_TOTAL_KEPT_BYTES, Provider, Routes, UpgradeCheck},
     policy::ModelPattern,
     pricing::Pricing,
-    prompt::HashKey,
     route::{FAILOVER_MAX_BODY_BYTES, Route},
     token::{Identity, Verifier},
 };
@@ -80,10 +76,6 @@ pub struct Gateway {
     /// What a body kept for failover stays within: the per-request bound
     /// and the process-wide one.
     failover_bounds: Bounds,
-    /// Keys prompt hashes in the usage log; `None` when cache diagnostics are off.
-    prompt_key: Option<Arc<HashKey>>,
-    /// Percentage of sessions whose requests are diagnosed.
-    prompt_sample_percent: u8,
     /// OTLP export of usage records, when `[telemetry]` is configured.
     otlp: Option<Arc<OtlpTarget>>,
     /// Prices usage records in the writer task, when `[pricing]` is configured.
@@ -170,13 +162,8 @@ impl Gateway {
                 .map(|telemetry| OtlpTarget::new(telemetry, &otlp_roots, resources.otlp_headers))
                 .transpose()?
                 .map(Arc::new),
-            prompt_key: resources.prompt_key.map(Arc::new),
             pricing: config.pricing.clone().map(Arc::new),
             upgrade_check: config.upgrade_check.clone(),
-            prompt_sample_percent: config
-                .cache_diagnostics
-                .as_ref()
-                .map_or(DEFAULT_SAMPLE_PERCENT, |d| d.sample_percent),
             max_request_body_bytes: usize::try_from(config.server.max_request_body_bytes)
                 .map_err(|_| StartupError::BodyLimitTooLarge)?,
             in_flight: Gauge::default(),
@@ -254,7 +241,6 @@ impl Gateway {
     /// What the usage log writes besides stdout.
     pub(crate) fn sinks(&self) -> Sinks {
         Sinks {
-            prompt_key: self.prompt_key.clone(),
             otlp: self.otlp.clone(),
             active: self.in_flight.clone(),
             pricing: self.pricing.clone(),
@@ -301,7 +287,6 @@ impl Gateway {
             traceparent: req.headers().get(TRACEPARENT).cloned(),
             agent: AgentHeaders::from_headers(req.headers()),
             identity: None,
-            prompt: None,
             requested_model: None,
             upgrade: None,
             upstream: None,

@@ -67,8 +67,7 @@ pub const MAX_TOTAL_KEPT_BYTES: u64 = 256 * 1024 * 1024;
 /// cancels its upstream request: a client that stops reading would
 /// otherwise hold its stream and buffers indefinitely.
 pub const CLIENT_WRITE_TIMEOUT: Duration = Duration::from_secs(60);
-/// Default `sample_percent` of cache diagnostics and upgrade checks: every
-/// session.
+/// Default `sample_percent` of upgrade checks: every session.
 pub const DEFAULT_SAMPLE_PERCENT: u8 = 100;
 
 /// Validated gateway configuration.
@@ -82,8 +81,6 @@ pub struct Config {
     /// Gateway tokens callers must present. Without it, Wye listens on
     /// loopback only.
     pub auth: Option<Auth>,
-    /// Prompt hashes in the usage log, to explain prompt-cache misses.
-    pub cache_diagnostics: Option<CacheDiagnostics>,
     /// OTLP export of usage records.
     pub telemetry: Option<Telemetry>,
     /// Models listed at `GET /v1/models`; without it the endpoint is absent.
@@ -200,18 +197,6 @@ pub struct Telemetry {
     pub otlp_headers: Option<Secret>,
     /// `service.name` resource attribute.
     pub service_name: String,
-}
-
-/// Cache-miss diagnostics (see [`crate::prompt`]).
-#[derive(Debug, Clone)]
-pub struct CacheDiagnostics {
-    /// The secret that keys the exported hashes (at least
-    /// [`crate::prompt::HashKey::MIN_LEN`] bytes). Required: an unkeyed hash
-    /// could be matched against guessed prompts.
-    pub hash_key: Secret,
-    /// Percentage of Claude Code sessions diagnosed, 1-100 (see
-    /// [`crate::route::sampled`]).
-    pub sample_percent: u8,
 }
 
 /// The listener and its limits (`[server]`).

@@ -87,25 +87,18 @@ const GATES: &[(&str, f64, f64)] = &[
     ("tls_paced_event_added_p99_us", 0.50, 2_000.0),
     ("tls_paced_cpu_us_per_event", 0.25, 2.0),
     ("tls_paced_rss_kb_per_stream", 0.15, 1.0),
-    // The agent-shaped upload (plain path), and the variants whose cost grows
+    // The agent-shaped upload (plain path), and the variant whose cost grows
     // with the request body: model permissions (`models_`, the repeated-key
-    // check) and cache diagnostics (`diag_`, the prompt scanner).
+    // check).
     ("agent_upload_cpu_ms_per_mb", 0.20, 0.1),
     ("models_unary_cpu_us_per_request", 0.20, 10.0),
     ("models_unary_added_p50_us", 0.20, 40.0),
     ("models_agent_upload_cpu_ms_per_mb", 0.25, 0.1),
     ("alloc_models_unary_per_request", 0.0, 0.5),
-    ("diag_unary_cpu_us_per_request", 0.20, 10.0),
-    ("diag_agent_upload_cpu_ms_per_mb", 0.25, 0.1),
-    ("alloc_diag_unary_per_request", 0.0, 0.5),
-    ("alloc_diag_unary_bytes_per_request", 0.02, 256.0),
     ("agent_upload_failed_requests", 0.0, 0.0),
     ("models_unary_failed_requests", 0.0, 0.0),
     ("models_upload_failed_requests", 0.0, 0.0),
     ("models_agent_upload_failed_requests", 0.0, 0.0),
-    ("diag_unary_failed_requests", 0.0, 0.0),
-    ("diag_upload_failed_requests", 0.0, 0.0),
-    ("diag_agent_upload_failed_requests", 0.0, 0.0),
     // CPU per token-sized event, unpaced (plain path): the Messages usage
     // scanner, and Wye on an OpenAI upstream with the mock framing OpenAI
     // Responses streams and JSON (the Responses scanners).
@@ -123,7 +116,7 @@ const GATES: &[(&str, f64, f64)] = &[
     ("alloc_bedrock_unary_per_request", 0.0, 0.5),
     ("alloc_bedrock_unary_bytes_per_request", 0.02, 256.0),
     // Two upstreams, which fail over: every request body kept (shared chunks,
-    // not copies) until the response arrives. Gated like diag_, whose cost
+    // not copies) until the response arrives. Gated like models_, whose cost
     // also grows with the body.
     ("failover_unary_cpu_us_per_request", 0.20, 10.0),
     ("failover_unary_added_p50_us", 0.20, 40.0),
@@ -170,7 +163,6 @@ const GATES: &[(&str, f64, f64)] = &[
     ("tls_sse_failed_streams", 0.0, 0.0),
     ("auth_sse_failed_streams", 0.0, 0.0),
     ("models_sse_failed_streams", 0.0, 0.0),
-    ("diag_sse_failed_streams", 0.0, 0.0),
     ("otlp_sse_failed_streams", 0.0, 0.0),
     ("openai_sse_failed_streams", 0.0, 0.0),
     ("bedrock_sse_failed_streams", 0.0, 0.0),

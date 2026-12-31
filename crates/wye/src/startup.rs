@@ -8,7 +8,6 @@ use std::{
 
 use gateway_core::{
     config::{Config, IdentityProvider, ProviderKey, Secret, Upstream},
-    prompt::HashKey,
     token::{IssuerKeys, KeySetError, Verifier},
 };
 use rustls::pki_types::{CertificateDer, pem::PemObject};
@@ -25,8 +24,6 @@ pub enum StartupError {
     /// A header value from config, by the setting it comes from, holds
     /// characters no HTTP header allows.
     InvalidHeader(&'static str),
-    /// The cache diagnostics key, from this source, is too short.
-    HashKeyTooShort(Secret),
     /// A file the configuration names, by the setting that names it.
     File {
         what: &'static str,
@@ -62,12 +59,6 @@ impl fmt::Display for StartupError {
                 f,
                 "{what} contains characters not allowed in an HTTP header \
                  (a trailing newline, for example)"
-            ),
-            Self::HashKeyTooShort(source) => write!(
-                f,
-                "hash_key {source} must hold at least {} bytes (for example \
-                 `openssl rand -hex 32`)",
-                HashKey::MIN_LEN
             ),
             Self::InvalidOtlpHeaders(source) => write!(
                 f,
@@ -114,8 +105,6 @@ pub struct Resources {
     pub upstreams: Vec<UpstreamResources>,
     /// Gateway credential checks, when `[auth]` is configured.
     pub verifier: Option<Verifier>,
-    /// Keys the prompt hashes in the usage log; present when cache diagnostics are on.
-    pub prompt_key: Option<HashKey>,
     /// Extra headers for OTLP export requests, from `telemetry.otlp_headers`.
     pub otlp_headers: HeaderMap,
 }
@@ -149,12 +138,6 @@ impl Resources {
             let extra_roots = upstream_roots(upstream, config_dir).map_err(located)?;
             upstreams.push(UpstreamResources { auth, extra_roots });
         }
-        let prompt_key = config
-            .cache_diagnostics
-            .as_ref()
-            .map(|diagnostics| prompt_key(&diagnostics.hash_key, config_dir))
-            .transpose()
-            .map_err(|e| e.within("cache_diagnostics"))?;
         let otlp_headers = match config
             .telemetry
             .as_ref()
@@ -166,7 +149,6 @@ impl Resources {
         Ok(Self {
             upstreams,
             verifier: verifier(config, config_dir)?,
-            prompt_key,
             otlp_headers,
         })
     }
@@ -213,8 +195,7 @@ pub(crate) fn key_set(
 }
 
 /// Every secret the configuration names, with the setting that names it:
-/// each upstream's provider key, the cache diagnostics key, and the OTLP
-/// headers.
+/// each upstream's provider key, and the OTLP headers.
 pub(crate) fn secrets(config: &Config) -> Vec<(&'static str, &Secret)> {
     let mut secrets: Vec<(&'static str, &Secret)> = config
         .routes
@@ -224,12 +205,6 @@ pub(crate) fn secrets(config: &Config) -> Vec<(&'static str, &Secret)> {
             ProviderKey::ForwardCaller | ProviderKey::None => None,
         })
         .collect();
-    secrets.extend(
-        config
-            .cache_diagnostics
-            .as_ref()
-            .map(|d| ("cache_diagnostics.hash_key", &d.hash_key)),
-    );
     secrets.extend(
         config
             .telemetry
@@ -278,12 +253,6 @@ pub(crate) fn upstream_auth(
         ProviderKey::ForwardCaller => Ok(UpstreamAuth::ForwardCaller),
         ProviderKey::None => Ok(UpstreamAuth::None),
     }
-}
-
-/// The key prompt hashes are made with.
-pub(crate) fn prompt_key(source: &Secret, config_dir: &Path) -> Result<HashKey, StartupError> {
-    let key = read_secret(source, config_dir, "hash_key")?;
-    HashKey::new(key.as_bytes()).ok_or_else(|| StartupError::HashKeyTooShort(source.clone()))
 }
 
 /// Extra OTLP export headers.
@@ -534,33 +503,24 @@ mod tests {
     /// Every secret takes either source; a file is read relative to the
     /// config and trimmed, as a provider key's is.
     #[test]
-    fn the_hash_key_and_otlp_headers_come_from_files_too() {
+    fn the_otlp_headers_come_from_a_file_too() {
         let dir = wye_testkit::TempDir::new("secret-files");
         let config = Config::from_toml_str(
             "[[upstreams]]\nprovider = \"anthropic\"\nforward_caller_credential = true\n\
-             [cache_diagnostics]\nhash_key = { file = \"hash.key\" }\n\
              [telemetry]\notlp_endpoint = \"http://127.0.0.1:4318\"\n\
              otlp_headers = { file = \"otlp.headers\" }\n",
         )
         .unwrap();
-        std::fs::write(dir.join("hash.key"), format!("{}\n", "k".repeat(32))).unwrap();
         std::fs::write(dir.join("otlp.headers"), "api-key=secret\n").unwrap();
         let resources = Resources::resolve(&config, &dir).unwrap();
-        assert!(resources.prompt_key.is_some());
         assert_eq!(resources.otlp_headers["api-key"], "secret");
 
-        std::fs::write(dir.join("hash.key"), "short\n").unwrap();
-        assert_eq!(
-            Resources::resolve(&config, &dir).unwrap_err().to_string(),
-            "cache_diagnostics: hash_key hash.key must hold at least 32 bytes (for example \
-             `openssl rand -hex 32`)"
-        );
-        std::fs::remove_file(dir.join("hash.key")).unwrap();
+        std::fs::remove_file(dir.join("otlp.headers")).unwrap();
         let missing = Resources::resolve(&config, &dir).unwrap_err().to_string();
         assert!(
             missing.starts_with(&format!(
-                "cache_diagnostics: hash_key {}: ",
-                dir.join("hash.key").display()
+                "telemetry: otlp_headers {}: ",
+                dir.join("otlp.headers").display()
             )),
             "{missing}"
         );

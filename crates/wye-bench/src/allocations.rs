@@ -198,8 +198,7 @@ pub async fn measure(
         uploads(t, body),
     )
     .await;
-    // The same size shaped like Claude Code's, for comparison with the
-    // cache-diagnostics variant below.
+    // The same size shaped like Claude Code's.
     per_request(
         t,
         &mut out,
@@ -246,7 +245,6 @@ pub async fn measure(
         (Variant::Models, false, false),
         (Variant::Bedrock, true, false),
         (Variant::Failover, true, true),
-        (Variant::Diag, true, true),
     ] {
         let gateway = Gateway::Wye(binary, variant);
         let process =

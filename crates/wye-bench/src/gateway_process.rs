@@ -29,8 +29,6 @@ pub enum Variant {
     Plain,
     /// `[auth]`: every request carries a gateway token to verify.
     Auth,
-    /// `[cache_diagnostics]`: every request body is scanned and hashed.
-    Diag,
     /// `[telemetry]`: every usage record is also exported as OTLP.
     Otlp,
     /// `[auth]` and model permissions in config and token: every request
@@ -53,10 +51,9 @@ pub enum Variant {
 
 impl Variant {
     /// Every variant but [`Self::Plain`], in the order a run measures them.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 7] = [
         Self::Auth,
         Self::Models,
-        Self::Diag,
         Self::Otlp,
         Self::Openai,
         Self::Bedrock,
@@ -72,7 +69,6 @@ impl Gateway<'_> {
         match self {
             Self::Wye(_, Variant::Plain) => ("wye", ""),
             Self::Wye(_, Variant::Auth) => ("wye-auth", "auth_"),
-            Self::Wye(_, Variant::Diag) => ("wye-diag", "diag_"),
             Self::Wye(_, Variant::Otlp) => ("wye-otlp", "otlp_"),
             Self::Wye(_, Variant::Models) => ("wye-models", "models_"),
             Self::Wye(_, Variant::Openai) => ("wye-openai", "openai_"),

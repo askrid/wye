@@ -166,8 +166,8 @@ pub fn message_json(size: usize) -> Bytes {
 /// A Messages request shaped like Claude Code's, of at least `size` bytes:
 /// tool definitions with JSON schemas, a cached system prompt, then turns of
 /// tool calls and code-carrying tool results (quotes, backslashes, newlines),
-/// the last one marked with `cache_control`. Exercises the cache diagnostics
-/// scanner on realistic structure, where one long string would be its best case.
+/// the last one marked with `cache_control`. A scanner of request bodies has
+/// its best case in one long string, and this is what it meets instead.
 pub fn agent_json(size: usize) -> Bytes {
     // Claude Code streams; but upload scenarios get a unary reply, which a
     // gateway that parses requests would reject for `"stream":true`.

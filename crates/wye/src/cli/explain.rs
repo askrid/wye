@@ -492,27 +492,9 @@ impl Explanation {
         }
     }
 
-    /// Cache diagnostics and upgrade checks, which read Anthropic request
-    /// bodies. Upgrade checks run against `targets`, else `[upgrade_check]`'s.
-    fn body_scans(
-        &mut self,
-        config: &Config,
-        session: Option<&[u8]>,
-        body: &[u8],
-        targets: &[Target],
-    ) {
-        if let Some(diagnostics) = &config.cache_diagnostics {
-            let sampled = route::sampled(session, diagnostics.sample_percent);
-            self.step(format!(
-                "cache diagnostics: {} (sample_percent {})",
-                if sampled {
-                    "this request is hashed"
-                } else {
-                    "this session is not sampled"
-                },
-                diagnostics.sample_percent
-            ));
-        }
+    /// The upgrade check, which reads Anthropic request bodies, against
+    /// `targets`, else `[upgrade_check]`'s.
+    fn upgrade_check(&mut self, config: &Config, body: &[u8], targets: &[Target]) {
         let targets = match &config.upgrade_check {
             Some(check) if targets.is_empty() => &check.targets,
             _ => targets,
@@ -582,7 +564,7 @@ pub fn explain(
         out.upstream(upstream, endpoint.path);
         out.model_and_price(config, upstream, api, checks.output_ceiling, body);
         if api == Api::Messages {
-            out.body_scans(config, session, body, targets);
+            out.upgrade_check(config, body, targets);
         }
         out.step(FORWARD.into());
         Ok(())

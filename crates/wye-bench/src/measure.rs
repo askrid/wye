@@ -132,7 +132,7 @@ pub(crate) struct Scope {
     /// whose cost is per request, such as gateway-token verification.
     pub(crate) per_request_only: bool,
     /// The upload scenarios even with `per_request_only`: for variants whose
-    /// cost grows with the request body, such as cache diagnostics.
+    /// cost grows with the request body, such as model permissions.
     pub(crate) uploads: bool,
     /// CPU per streamed event even with `per_request_only`: for variants
     /// whose cost is per event, such as another API's usage scanner.
@@ -153,7 +153,7 @@ impl Scope {
             per_request_only: variant.is_some_and(|v| v != Variant::Plain),
             uploads: matches!(
                 variant,
-                Some(Variant::Models | Variant::Diag | Variant::Failover | Variant::Refused)
+                Some(Variant::Models | Variant::Failover | Variant::Refused)
             ),
             event_cpu: variant == Some(Variant::Openai),
         }

@@ -24,8 +24,7 @@ fn config(key: &ring::signature::Ed25519KeyPair, extra_auth: &str) -> Config {
     Config::from_toml_str(&format!(
         "[server]\nlisten = \"127.0.0.1:8080\"\nmax_request_body_bytes = 200\n\
          [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nprovider_key = {{ env = \"ANTHROPIC_API_KEY\" }}\n\
-         [auth]\naudience = \"wye-prod\"\nsigning_keys = [\"{}\"]\n{extra_auth}\n\
-         [cache_diagnostics]\nhash_key = {{ env = \"K\" }}",
+         [auth]\naudience = \"wye-prod\"\nsigning_keys = [\"{}\"]\n{extra_auth}",
         token::encode_public_key(key.public_key().as_ref())
     ))
     .unwrap()

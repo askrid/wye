@@ -122,13 +122,12 @@ pub fn affinity_key<'k>(session: Option<&'k [u8]>, subject: Option<&'k str>) -> 
     session.or(subject.map(str::as_bytes))
 }
 
-/// Whether requests with affinity `key` are sampled when `percent` are: by
-/// session for cache diagnostics, by [`affinity_key`] for upgrade checks.
+/// Whether requests with [`affinity_key`] `key` are sampled when `percent`
+/// are.
 ///
-/// A pure function of the key, so every replica decides alike and a sampled
-/// session keeps its complete request sequence, which explaining a cache
-/// miss needs. Requests without a key have nothing to be compared with and
-/// are sampled only at 100%.
+/// A pure function of the key, so every replica decides alike and a session
+/// is checked whole or not at all. Requests without a key are sampled only
+/// at 100%.
 pub fn sampled(key: Option<&[u8]>, percent: u8) -> bool {
     match key {
         _ if percent >= 100 => true,

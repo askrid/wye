@@ -44,7 +44,6 @@ pub(super) async fn write_records<W>(
 {
     let mut buf = Vec::with_capacity(4096);
     let context = line::Context {
-        prompt_key: sinks.prompt_key.as_deref(),
         pricing: sinks.pricing.as_deref(),
         upgrade_targets: sinks.upgrade_targets.as_deref(),
     };

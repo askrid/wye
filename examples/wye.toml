@@ -205,12 +205,3 @@ http_version = "auto"
 #targets = ["claude-sonnet-5-5"]
 # How many of the sessions to check, in percent. The default is all of them.
 #sample_percent = 100
-
-# Puts hashes of a prompt's parts into the records, to find out which part
-# changed when the prompt cache wasn't used. No command of Wye reads them yet.
-#[cache_diagnostics]
-# A secret of at least 32 bytes, such as `openssl rand -hex 32` makes. If you
-# run several gateways, give them the same secret.
-#hash_key = { env = "WYE_CACHE_HASH_KEY" }
-# How many of the sessions to cover, in percent. The default is all of them.
-#sample_percent = 100

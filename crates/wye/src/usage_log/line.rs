@@ -5,7 +5,6 @@ use std::time::Duration;
 use gateway_core::{
     agent::{self, CacheMiss, RequestClass},
     pricing::{CostStatus, Pico, Pricing, Usd},
-    prompt::HashKey,
     upgrade::Target,
     usage::{Scanned, ToolCalls, UsageStatus},
 };
@@ -14,7 +13,7 @@ use serde::{Serialize, Serializer};
 
 use super::{
     Outcome, Record, RejectedAttempt, UpstreamError, agent::ToolDurations,
-    prompt_hashes::PromptRecord, upgrade_issues::UpgradeIssues,
+    upgrade_issues::UpgradeIssues,
 };
 
 /// The `usage_status` of a response that carries no usage: an error,
@@ -28,9 +27,8 @@ pub(crate) const NO_USAGE: &str = "none";
 /// `reset` split), and `truncated` records carry it too.
 pub(super) const RECORD_VERSION: u8 = 3;
 
-/// What the writer adds to every record: keys, prices, upgrade targets.
+/// What the writer adds to every record: prices, upgrade targets.
 pub(super) struct Context<'a> {
-    pub(super) prompt_key: Option<&'a HashKey>,
     pub(super) pricing: Option<&'a Pricing>,
     pub(super) upgrade_targets: Option<&'a [Target]>,
 }
@@ -133,8 +131,6 @@ pub(super) struct Line<'a> {
     /// Why the request wrote the prompt cache without reading it.
     #[serde(skip_serializing_if = "Option::is_none", serialize_with = "cache_miss")]
     pub(super) cache_miss: Option<CacheMiss>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) prompt_hashes: Option<PromptRecord>,
     /// For a checked request, the target models that would reject it and why.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) upgrade_issues: Option<UpgradeIssues<'a>>,
@@ -185,7 +181,6 @@ impl Line<'_> {
             pricing_version: None,
             tool_calls: None,
             cache_miss: None,
-            prompt_hashes: None,
             upgrade_issues: None,
             failovers: &[],
         }
@@ -337,12 +332,6 @@ pub(super) fn line<'a>(r: &'a Record, context: &Context<'a>) -> Line<'a> {
             headers.compaction.is_some() || headers.request_class == Some(RequestClass::Compaction),
             headers.after_compaction.is_some(),
         ),
-        prompt_hashes: r
-            .info
-            .prompt
-            .as_ref()
-            .zip(context.prompt_key)
-            .map(|(slot, key)| PromptRecord::new(slot, key)),
         upgrade_issues: r
             .info
             .upgrade

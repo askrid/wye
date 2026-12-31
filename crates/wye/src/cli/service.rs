@@ -60,7 +60,7 @@ fn check(path: &Path, show: &dyn Fn(&Path) -> String) -> Result<Config, String> 
             "a service starts outside your shell, so it would not see {list}. Read \
              each secret from a file instead, next to the config and readable only by \
              you: provider_key = {{ file = \"anthropic.key\" }}, and the same \
-             {{ file = \"...\" }} for hash_key and otlp_headers. Another config: -c <path>"
+             {{ file = \"...\" }} for otlp_headers. Another config: -c <path>"
         )));
     }
     Resources::resolve(&config, files::config_dir(path))

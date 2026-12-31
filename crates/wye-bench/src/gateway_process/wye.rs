@@ -15,8 +15,6 @@ use crate::client::Target;
 
 /// Provider key variable for the variants whose upstream holds a key.
 const BENCH_PROVIDER_KEY_ENV: &str = "WYE_BENCH_PROVIDER_KEY";
-/// Hash key variable for the cache-diagnostics variant.
-const BENCH_HASH_KEY_ENV: &str = "WYE_BENCH_HASH_KEY";
 /// [`Variant::Refused`]'s first upstream rejects one request in this many.
 const REFUSE_EVERY: u64 = 4;
 
@@ -57,7 +55,7 @@ impl Variant {
     /// caller's credential: `[auth]` excludes passthrough, and the other
     /// providers' routes and failover take a key.
     fn provider_key(self) -> bool {
-        !matches!(self, Self::Plain | Self::Diag | Self::Otlp)
+        !matches!(self, Self::Plain | Self::Otlp)
     }
 }
 
@@ -80,9 +78,6 @@ impl Launch {
         if variant.provider_key() {
             // The mock ignores the key.
             env.push((BENCH_PROVIDER_KEY_ENV, "sk-bench-provider".to_owned()));
-        }
-        if variant == Variant::Diag {
-            env.push((BENCH_HASH_KEY_ENV, "b".repeat(64)));
         }
         let config = wye_config(
             setup.port,
@@ -172,11 +167,6 @@ fn wye_config(
         };
         config.push_str(&format!(
             "\n[auth]\naudience = \"wye-bench\"\nsigning_keys = [\"{key}\"]\n{models}\n"
-        ));
-    }
-    if variant == Variant::Diag {
-        config.push_str(&format!(
-            "\n[cache_diagnostics]\nhash_key = {{ env = \"{BENCH_HASH_KEY_ENV}\" }}\n"
         ));
     }
     if variant == Variant::Otlp {

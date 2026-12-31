@@ -24,7 +24,6 @@ pub(super) struct RawConfig {
     #[serde(default)]
     upstreams: Vec<RawUpstream>,
     auth: Option<RawAuth>,
-    cache_diagnostics: Option<RawCacheDiagnostics>,
     telemetry: Option<RawTelemetry>,
     discovery: Option<RawDiscovery>,
     #[serde(default)]
@@ -53,13 +52,6 @@ struct RawTelemetry {
     otlp_endpoint: String,
     otlp_headers: Option<RawSecret>,
     service_name: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawCacheDiagnostics {
-    hash_key: RawSecret,
-    sample_percent: Option<u8>,
 }
 
 /// A secret's source.
@@ -99,10 +91,6 @@ pub(super) fn config(raw: RawConfig) -> Result<Config, ConfigError> {
                 .into(),
         ));
     }
-    let cache_diagnostics = raw
-        .cache_diagnostics
-        .map(validate_cache_diagnostics)
-        .transpose()?;
     let telemetry = raw.telemetry.map(validate_telemetry).transpose()?;
     let discovery = raw.discovery.map(validate_discovery).transpose()?;
     let aliases = validate_aliases(raw.aliases)?;
@@ -124,7 +112,6 @@ pub(super) fn config(raw: RawConfig) -> Result<Config, ConfigError> {
         server: validate_server(raw.server, auth.is_some())?,
         routes,
         auth,
-        cache_diagnostics,
         telemetry,
         discovery,
         aliases,
@@ -243,13 +230,6 @@ fn validate_telemetry(raw: RawTelemetry) -> Result<Telemetry, ConfigError> {
             }
             name => name.unwrap_or_else(|| "wye".to_owned()),
         },
-    })
-}
-
-fn validate_cache_diagnostics(raw: RawCacheDiagnostics) -> Result<CacheDiagnostics, ConfigError> {
-    Ok(CacheDiagnostics {
-        sample_percent: sample_percent(raw.sample_percent, "cache_diagnostics.sample_percent")?,
-        hash_key: validate_secret(raw.hash_key, "cache_diagnostics.hash_key")?,
     })
 }
 

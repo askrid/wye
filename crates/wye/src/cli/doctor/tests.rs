@@ -165,14 +165,14 @@ async fn a_key_file_open_to_others_is_a_problem() {
     let dir = wye_testkit::TempDir::new("doctor-modes");
     let key = dir.join("key");
     std::fs::write(&key, "sk-test\n").unwrap();
-    let hash_key = dir.join("hash.key");
-    std::fs::write(&hash_key, format!("{}\n", "k".repeat(32))).unwrap();
+    let headers = dir.join("otlp.headers");
+    std::fs::write(&headers, "api-key=secret\n").unwrap();
     let signing = dir.join("signing.key");
     std::fs::write(&signing, "not checked for its contents\n").unwrap();
     let config = Config::from_toml_str(
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
          [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"http://127.0.0.1:1\"\nprovider_key = { file = \"key\" }\n\
-         [cache_diagnostics]\nhash_key = { file = \"hash.key\" }\n",
+         [telemetry]\notlp_endpoint = \"http://127.0.0.1:1\"\notlp_headers = { file = \"otlp.headers\" }\n",
     )
     .unwrap();
     let chmod = |path: &Path, mode| {
@@ -180,12 +180,12 @@ async fn a_key_file_open_to_others_is_a_problem() {
     };
     for mode in [0o644, 0o640, 0o604, 0o620] {
         chmod(&key, mode);
-        chmod(&hash_key, mode);
+        chmod(&headers, mode);
         chmod(&signing, mode);
         let (report, ok) = doctor(&config, &dir, Some(&signing)).await;
         assert!(!ok, "{report}");
         let key = key.display();
-        let hash_key = hash_key.display();
+        let headers = headers.display();
         assert!(
             report.contains(&format!(
                 "FAIL  upstream anthropic: provider_key {key} is open to group \
@@ -195,8 +195,8 @@ async fn a_key_file_open_to_others_is_a_problem() {
         );
         assert!(
             report.contains(&format!(
-                "FAIL  cache_diagnostics: hash_key {hash_key} is open to group or others \
-                 (mode {mode:o}): chmod 600 {hash_key}"
+                "FAIL  telemetry: otlp_headers {headers} is open to group or others \
+                 (mode {mode:o}): chmod 600 {headers}"
             )),
             "{report}"
         );
@@ -216,15 +216,15 @@ async fn a_key_file_open_to_others_is_a_problem() {
                      chmod 600 {key}"
                 ),
                 format!(
-                    "cache_diagnostics.hash_key {hash_key} is open to group or others \
-                     (mode {mode:o}): chmod 600 {hash_key}"
+                    "telemetry.otlp_headers {headers} is open to group or others \
+                     (mode {mode:o}): chmod 600 {headers}"
                 ),
             ]
         );
     }
     for mode in [0o600, 0o400] {
         chmod(&key, mode);
-        chmod(&hash_key, mode);
+        chmod(&headers, mode);
         chmod(&signing, mode);
         let (report, _) = doctor(&config, &dir, Some(&signing)).await;
         assert!(
@@ -232,7 +232,7 @@ async fn a_key_file_open_to_others_is_a_problem() {
             "{report}"
         );
         assert!(
-            report.contains("ok    cache_diagnostics: hash key hash.key read"),
+            report.contains("ok    telemetry: OTLP headers otlp.headers read"),
             "{report}"
         );
         assert!(!report.contains("signing key"), "{report}");

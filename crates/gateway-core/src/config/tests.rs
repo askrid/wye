@@ -133,8 +133,8 @@ fn an_error_does_not_repeat_what_may_be_a_secret() {
             "telemetry.otlp_endpoint: credentials",
         ),
         (
-            section("[cache_diagnostics]\nhash_key = \"SECRET\""),
-            "line 5: invalid type: string",
+            section("[telemetry]\notlp_endpoint = \"http://[::1]\"\notlp_headers = \"SECRET\""),
+            "line 6: invalid type: string",
         ),
         (
             section("[auth]\naudience = \"a\"\nsigning_keys = [\"MC4SECRET\"]"),
@@ -278,69 +278,6 @@ fn internal_bounds_are_derived_not_configured() {
 }
 
 #[test]
-fn cache_diagnostics_require_a_key() {
-    assert!(config("").unwrap().cache_diagnostics.is_none());
-    let with = |lines: &str| config(&format!("[cache_diagnostics]\n{lines}"));
-    let diagnostics = with("hash_key = { env = \"WYE_CACHE_HASH_KEY\" }")
-        .unwrap()
-        .cache_diagnostics
-        .unwrap();
-    assert_eq!(
-        diagnostics.hash_key,
-        Secret::Env("WYE_CACHE_HASH_KEY".into())
-    );
-    assert_eq!(diagnostics.sample_percent, 100);
-    assert_eq!(
-        with("hash_key = { file = \"cache-hash.key\" }")
-            .unwrap()
-            .cache_diagnostics
-            .unwrap()
-            .hash_key,
-        Secret::File("cache-hash.key".into())
-    );
-    let with_percent = |p: &str| {
-        with(&format!(
-            "hash_key = {{ env = \"K\" }}\nsample_percent = {p}"
-        ))
-    };
-    assert_eq!(
-        with_percent("10")
-            .unwrap()
-            .cache_diagnostics
-            .unwrap()
-            .sample_percent,
-        10
-    );
-    for bad in ["0", "101"] {
-        assert_eq!(
-            with_percent(bad).unwrap_err(),
-            ConfigError::Percent("cache_diagnostics.sample_percent")
-        );
-    }
-    assert!(matches!(with(""), Err(ConfigError::Parse(_))));
-    assert_eq!(
-        with("hash_key = { env = \"a-b\" }").unwrap_err(),
-        ConfigError::InvalidEnvName("cache_diagnostics.hash_key")
-    );
-    for none_or_both in ["hash_key = {}", "hash_key = { env = \"K\", file = \"k\" }"] {
-        assert_eq!(
-            with(none_or_both).unwrap_err().to_string(),
-            "cache_diagnostics.hash_key must name one source: { env = \"NAME\" } or \
-             { file = \"path\" }",
-            "{none_or_both}"
-        );
-    }
-    assert!(matches!(
-        with("hash_key = { env = \"K\", vault = \"x\" }"),
-        Err(ConfigError::Parse(_))
-    ));
-    assert_eq!(
-        with("hash_key = { file = \"\" }").unwrap_err(),
-        ConfigError::Empty("cache_diagnostics.hash_key")
-    );
-}
-
-#[test]
 fn rejects_zero_timeouts_and_timers_past_a_day() {
     let upstream = |lines: &str| parse(&format!("{FORWARDING}{lines}"));
     let config = upstream(
@@ -478,10 +415,15 @@ fn a_provider_key_comes_from_the_environment_or_a_file() {
             .unwrap_err()
             .to_string()
     };
-    assert_eq!(
-        error("provider_key = { file = \"k\", env = \"K\" }"),
-        "upstreams \"anthropic\": provider_key must name one source: \
-         { env = \"NAME\" } or { file = \"path\" }"
+    for none_or_both in ["{}", "{ file = \"k\", env = \"K\" }"] {
+        assert_eq!(
+            error(&format!("provider_key = {none_or_both}")),
+            "upstreams \"anthropic\": provider_key must name one source: \
+             { env = \"NAME\" } or { file = \"path\" }"
+        );
+    }
+    assert!(
+        error("provider_key = { env = \"K\", vault = \"x\" }").contains("unknown field `vault`")
     );
     assert_eq!(
         parse("provider = \"anthropic\"\nprovider_key = { file = \"\" }").unwrap_err(),
