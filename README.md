@@ -23,7 +23,7 @@ wye init
 wye service install
 ```
 
-`wye claude` now starts Claude Code through Wye, and from version 0.3 on that is `wye run claude`. Your API key or Claude login goes on to the provider, and Wye doesn't keep it. The documentation has the settings for Codex, OpenCode, Copilot CLI, Goose and [eleven other agents](https://askrid.github.io/wye/docs/coding-agents/), and for [your own apps](https://askrid.github.io/wye/docs/apps/).
+After that, `wye claude` starts Claude Code through Wye. From version 0.3 on, the command is `wye run claude`. Your API key or Claude login goes on to the provider, and Wye doesn't keep it. The documentation has the settings for Codex, OpenCode, Copilot CLI, Goose and [eleven other agents](https://askrid.github.io/wye/docs/coding-agents/), and for [your own apps](https://askrid.github.io/wye/docs/apps/).
 
 ## Where the tokens go
 
@@ -41,7 +41,7 @@ By request class
 ...
 ```
 
-[102 of the 7,520 main requests](https://askrid.github.io/wye/docs/usage/#cache-misses) came after a break of more than an hour, when the cache had expired and the whole conversation had to be processed again. They account for 52M of the 90M tokens that `main` wrote to the cache.
+The class `main` is the conversation itself, without its subagents. [102 of its 7,520 requests](https://askrid.github.io/wye/docs/usage/#cache-misses) came after a break of more than an hour, when the cache had expired and the whole conversation had to be processed again. They account for 52M of the 90M tokens that `main` wrote to the cache.
 
 ## What else it does
 
@@ -62,7 +62,7 @@ I measured five gateways on the same kind of AWS machine, with a stand-in for th
 | [Bifrost](https://github.com/maximhq/bifrost) 2.3 (Go) | 3.2 ms | 506 µs | 5,400 MB |
 | [LiteLLM](https://github.com/BerriAI/litellm) 1.105 (Python) | 107 ms | 13,800 µs | 3,700 MB |
 
-KrakenD is faster with large answers, and agentgateway with its first requests. I know Wye better than the others, so if I set one of them up badly, please [tell me](https://github.com/askrid/wye/issues). [Benchmarks](https://askrid.github.io/wye/docs/benchmarks/) has all the numbers and the commands to repeat them.
+KrakenD is faster with large answers, and agentgateway with the first requests after it starts. I know Wye better than the others, so if I set one of them up badly, please [tell me](https://github.com/askrid/wye/issues). The [benchmarks page](https://askrid.github.io/wye/docs/benchmarks/) lists all the numbers and explains how to reproduce them.
 
 ## What it doesn't do
 
@@ -70,8 +70,8 @@ Wye doesn't translate between APIs, enforce budgets or rate limits, answer from 
 
 ## Status
 
-I have used Claude Code through Wye with a claude.ai login since October 30, 2026. The other agents, API keys, Bedrock and Claude Platform on AWS have only been tested against a stand-in for the provider so far. If you try one of them, I'd like to [hear how it went](https://github.com/askrid/wye/issues), even if it went badly.
+I have used Claude Code through Wye with a claude.ai login since October 30, 2026. The other agents, API keys, Bedrock and Claude Platform on AWS have only been tested against a stand-in for the provider so far. If you try one of them, I'd like to [hear how it went](https://github.com/askrid/wye/issues), most of all if it didn't work.
 
-The [roadmap](https://askrid.github.io/wye/docs/roadmap/) has what comes next and the bugs I know of. Help is welcome, and [CONTRIBUTING.md](CONTRIBUTING.md) is the place to start. Please report security problems [privately](SECURITY.md).
+The [roadmap](https://askrid.github.io/wye/docs/roadmap/) lists what comes next and the bugs I know of. Help is welcome, and [CONTRIBUTING.md](CONTRIBUTING.md) is the place to start. Please report security problems [privately](SECURITY.md).
 
 Most of the hard work is done by [hyper](https://hyper.rs), [tokio](https://tokio.rs) and [rustls](https://github.com/rustls/rustls). Thank you to everyone who works on them. Wye itself is under the [MIT license](LICENSE).

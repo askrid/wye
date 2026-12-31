@@ -124,7 +124,7 @@ Requests have to arrive as they were sent, and that comes before speed. After th
 
 Someone who has learned one command should be able to guess the next.
 
-- The result goes to stdout, everything about running the command to stderr. There's no `--json` or `--filter`, because `jq` exists.
+- The result goes to stdout, everything about running the command to stderr. There's no `--json` or `--filter`, because the usage log is JSON already and `jq` can read it.
 - What a command works on is an argument, and how it works is a flag. A flag means the same everywhere, with the same default.
 - A key or token never goes in a flag, because `ps` shows it to everyone. It comes from a file or an environment variable.
 - Wye writes a file itself only when the shell can't: to create one that only you can read (`--out`), or to rotate a log.
