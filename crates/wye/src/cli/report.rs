@@ -106,6 +106,9 @@ struct Record<'a> {
     tool_calls: HashMap<Text<'a>, u64>,
     #[serde(borrow, default)]
     failovers: Vec<FailoverRecord<'a>>,
+    /// How many records a `usage_log_dropped` event stands for.
+    #[serde(default)]
+    records: u64,
 }
 
 impl<'a> Record<'a> {
@@ -349,9 +352,12 @@ struct Summary {
     /// Records outside the window.
     outside: u64,
     total: Group,
-    /// Lines `wye serve` prints about itself (`wye: listening on ...`).
+    /// Lines `wye serve` writes about itself (`wye: listening on ...`, or
+    /// what OpenTelemetry missed).
     notices: u64,
     skipped: u64,
+    /// Records the gateway couldn't write.
+    lost: u64,
     outcomes: HashMap<String, u64>,
     /// Requests answered with a 4xx or 5xx status, by status.
     errors: HashMap<u16, u64>,
@@ -517,27 +523,38 @@ impl Summary {
     /// records (shutdown notices, other output) are skipped and counted.
     /// Records of every format version are read: those without `v` too.
     fn read(&mut self, mut input: impl BufRead) -> std::io::Result<()> {
-        // One buffer for every line, which each record borrows from.
-        let mut buffer = String::new();
+        // One buffer for every line, which each record borrows from. A line
+        // may hold any bytes: a crash can cut a character in half.
+        let mut line = Vec::new();
+        // An event has no time of its own, so it gets that of the last record.
+        let mut in_window = self.window == Window::default();
         loop {
-            buffer.clear();
-            if input.read_line(&mut buffer)? == 0 {
+            line.clear();
+            if input.read_until(b'\n', &mut line)? == 0 {
                 return Ok(());
             }
-            let line = match buffer.strip_suffix('\n') {
-                Some(line) => line.strip_suffix('\r').unwrap_or(line),
-                None => &buffer,
+            let Ok(r) = serde_json::from_slice::<Record<'_>>(&line) else {
+                if line.starts_with(b"wye: ") {
+                    self.notices += 1;
+                } else {
+                    self.skipped += 1;
+                }
+                continue;
             };
-            match serde_json::from_str::<Record<'_>>(line) {
-                Ok(r) if &*r.event == "request" => {
+            match &*r.event {
+                "request" => {
                     self.add_cache_use(&r);
-                    if self.window.contains(r.unix_ms) {
+                    in_window = self.window.contains(r.unix_ms);
+                    if in_window {
                         self.add(&r);
                     } else {
                         self.outside += 1;
                     }
                 }
-                _ if line.starts_with("wye: ") => self.notices += 1,
+                "usage_log_dropped" if in_window => {
+                    self.lost = self.lost.saturating_add(r.records);
+                }
+                "usage_log_dropped" | "otlp_dropped" => self.notices += 1,
                 _ => self.skipped += 1,
             }
         }

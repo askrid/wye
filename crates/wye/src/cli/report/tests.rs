@@ -36,8 +36,9 @@ fn summarizes_sessions_classes_and_cache_misses() {
     let out = report(LOG.as_bytes(), Paint::OFF).unwrap();
     assert!(
         flat(&out).starts_with(
-            "4 requests in 2 sessions (1 gateway notice and 2 other lines skipped); \
-             outcomes: completed 3, refused 1 error statuses: 529 1 "
+            "4 requests in 2 sessions (1 gateway notice and 1 other line skipped); \
+             outcomes: completed 3, refused 1 error statuses: 529 1 \
+             lost records: 3 could not be written, so the totals are too low "
         ),
         "{out}"
     );
@@ -618,7 +619,7 @@ fn records_before_the_window_are_left_out_and_counted() {
     assert!(
         out.starts_with(
             "3 requests in 2 sessions since 1970-01-01 00:00:02 UTC (1 record outside it, \
-             1 gateway notice and 2 other lines skipped); outcomes: completed 2, refused 1 "
+             1 gateway notice and 1 other line skipped); outcomes: completed 2, refused 1 "
         ),
         "{out}"
     );
@@ -630,11 +631,32 @@ fn records_before_the_window_are_left_out_and_counted() {
     let out = flat(&render(&empty, Paint::OFF));
     assert!(
         out.starts_with(
-            "No request records since 1970-01-01 00:00:09 UTC (4 records outside it, 1 \
-             gateway notice and 2 other lines skipped)."
+            "No request records since 1970-01-01 00:00:09 UTC (4 records outside it, 2 \
+             gateway notices and 1 other line skipped)."
         ),
         "{out}"
     );
+    // The records were lost before the window too.
+    assert!(!out.contains("lost records"), "{out}");
+}
+
+#[test]
+fn a_damaged_line_costs_only_itself() {
+    let mut log = LOG.as_bytes().to_vec();
+    log.extend(b"{\"event\":\"request\",\"subject\":\"al\xc3\n");
+    log.extend(b"\xff\xfe\r\n");
+    log.extend(b"{\"event\":\"request\",\"outcome\":\"completed\"}\r\n");
+    log.extend(b"{\"event\":\"otlp_dropped\",\"v\":3,\"records\":7}\n");
+    let out = report(log.as_slice(), Paint::OFF).unwrap();
+    assert!(
+        flat(&out).starts_with(
+            "5 requests in 2 sessions (2 gateway notices and 3 other lines skipped); \
+             outcomes: completed 4, refused 1 "
+        ),
+        "{out}"
+    );
+    // Only the usage log's own losses make the totals wrong.
+    assert!(out.contains("\nlost records: 3 could not "), "{out}");
 }
 
 /// Logs without `v`, and of versions 1 (`path`) and 2 (`endpoint`), add up
@@ -654,7 +676,7 @@ fn several_logs_add_up_whatever_their_format_version() {
     let out = flat(&render(&summary, Paint::OFF));
     assert!(
         out.starts_with(
-            "12 requests in 2 sessions (3 gateway notices and 6 other lines skipped); \
+            "12 requests in 2 sessions (3 gateway notices and 3 other lines skipped); \
              outcomes: completed 9, refused 3 "
         ),
         "{out}"
@@ -680,6 +702,7 @@ fn the_home_log_is_read_after_its_rotated_files() {
         &older,
         &home.join("wye.log"),
         &home.join("usage.jsonl.bak"),
+        &home.join("usage-backup.jsonl"),
     ] {
         std::fs::write(file, "").unwrap();
     }

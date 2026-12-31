@@ -22,6 +22,10 @@ pub(super) fn render(s: &Summary, paint: Paint) -> String {
     let mut out = String::new();
     // The window, when one was given: ` since 2026-11-01 00:00:00 UTC`.
     let window = s.window.show().map(|w| format!(" {w}")).unwrap_or_default();
+    let lost = match s.lost {
+        0 => String::new(),
+        n => format!("lost records: {n} could not be written, so the totals are too low\n"),
+    };
     if s.total.requests == 0 {
         out.push_str(&wrap(
             &format!(
@@ -32,6 +36,7 @@ pub(super) fn render(s: &Summary, paint: Paint) -> String {
             ),
             0,
         ));
+        out.push_str(&lost);
         return out;
     }
     // Without `[pricing]` nothing carries a cost; the column would read "-".
@@ -62,6 +67,7 @@ pub(super) fn render(s: &Summary, paint: Paint) -> String {
     if !s.upstream_errors.is_empty() {
         let _ = writeln!(out, "upstream errors: {}", pairs(&s.upstream_errors));
     }
+    out.push_str(&lost);
 
     let classified = s.classes.keys().any(|class| class != UNCLASSIFIED);
     let (title, first) = if classified {

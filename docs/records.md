@@ -109,6 +109,6 @@ A caller can put anything in these headers. Use them to look at your own usage, 
 
 A request that gets a 404 from Wye leaves no record, because Wye doesn't serve its path or the config has no provider for it. A request for `/v1/models` doesn't either.
 
-Records wait in memory until they are written, 4,096 at most. If the disk or a pipe is so slow that more pile up, the rest are lost. The same happens to the records of a write that fails, such as on a full disk. Wye says so in its messages and tries again with the next records. Requests never wait for the log. When the gateway stops, the log gets the number of records that are missing.
+Records wait in memory until they are written, 4,096 at most. If the disk or a pipe is so slow that more pile up, the rest are lost. The same happens to the records of a write that fails, such as on a full disk. Wye says so in its messages and tries again with the next records. Requests never wait for the log. When the gateway stops, the log gets the number of records that are missing, and `wye report` shows it.
 
 After a failed write, Wye 0.2 writes no more records until you restart it.

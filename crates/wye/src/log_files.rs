@@ -17,11 +17,21 @@ pub(crate) fn rotated(log: &Path, unix_secs: u64) -> PathBuf {
     log.with_file_name(format!("{prefix}{}{suffix}", compact(unix_secs)))
 }
 
-/// Whether the file `name`, beside `log`, is one of its rotated files:
-/// `usage-*.jsonl` for `usage.jsonl`.
+/// Whether the file `name`, beside `log`, is one that [`rotated`] named. A
+/// copy such as `usage-backup.jsonl` isn't.
 pub(crate) fn is_rotated(log: &Path, name: &str) -> bool {
     let (prefix, suffix) = affixes(log);
-    name.len() > prefix.len() + suffix.len() && name.starts_with(&prefix) && name.ends_with(&suffix)
+    let time = name
+        .strip_prefix(&prefix)
+        .and_then(|rest| rest.strip_suffix(&suffix));
+    time.is_some_and(|time| {
+        time.len() == "20261107T091500Z".len()
+            && time.bytes().enumerate().all(|(i, b)| match i {
+                8 => b == b'T',
+                15 => b == b'Z',
+                _ => b.is_ascii_digit(),
+            })
+    })
 }
 
 /// `<stem>-` and `.<extension>` (empty without one) of `log`'s file name.
@@ -165,6 +175,9 @@ mod tests {
             "wye.log",
             "usage-1.log",
             "usage.jsonl.1",
+            "usage-backup.jsonl",
+            "usage-20261107T091500Z-copy.jsonl",
+            "usage-20261107-091500Z.jsonl",
         ] {
             assert!(!is_rotated(log, other), "{other}");
         }
