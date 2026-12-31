@@ -36,6 +36,8 @@ Wye also takes tokens from an OpenID Connect provider, such as your company's si
 
 What such a caller may do is up to the grants in the config, and anything the token itself says about models is ignored. A token can match several grants and then gets the models of all of them. If there are grants and it matches none, it may use no model.
 
+Without any grant, every token of the issuer is let in. That's fine for your company's sign-in. At GitHub, GitLab.com, Buildkite and Google anyone can get a token, so there a grant has to say whose you accept. Wye 0.2 also starts without it.
+
 Two limits can surprise you. Wye refuses a token that was signed for longer than `max_gateway_token_ttl`, however little of that time is left. It also refuses a token over 8 KiB, which a long list of groups can cause.
 
 ## Models

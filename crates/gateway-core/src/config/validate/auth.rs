@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// Issuers that everyone with an account there shares, and where the caller
+/// picks the audience (their docs, read on 2026-12-31): GitHub Actions,
+/// GitLab.com, Buildkite and Google. A gateway that trusts one without a grant
+/// is open to all of them.
+const SHARED_ISSUERS: [&str; 4] = [
+    "https://token.actions.githubusercontent.com",
+    "https://gitlab.com",
+    "https://agent.buildkite.com",
+    "https://accounts.google.com",
+];
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RawAuth {
@@ -156,6 +167,13 @@ fn validate_identity_provider(
             claim: grant.claim,
             value: grant.value,
         });
+    }
+    if grants.is_empty() && SHARED_ISSUERS.contains(&&*raw.issuer) {
+        return Err(err(format!(
+            "anyone can get a token from {}; say whose to accept in \
+             [[auth.identity_providers.grants]]",
+            raw.issuer
+        )));
     }
     Ok(IdentityProvider {
         issuer: raw.issuer,

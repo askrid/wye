@@ -135,8 +135,8 @@ fn identity_provider_issuers_are_validated() {
              provider_key = {{ env = \"K\" }}\n[auth]\n{auth}"
         ))
     };
-    let idp = "[[auth.identity_providers]]\nissuer = \"https://token.actions.githubusercontent.com\"\n\
-               audience = \"wye-prod\"\nalgorithm = \"RS256\"\njwks_file = \"github.jwks\"\n";
+    let idp = "[[auth.identity_providers]]\nissuer = \"https://acme.okta.com\"\n\
+               audience = \"wye-prod\"\nalgorithm = \"RS256\"\njwks_file = \"okta.jwks\"\n";
     // Issuers alone are enough: Wye's own keys are optional.
     let auth = parse_auth(idp).unwrap().auth.unwrap();
     assert!(auth.own.is_none());
@@ -149,6 +149,23 @@ fn identity_provider_issuers_are_validated() {
         "{idp}subject_claim = \"repository\"\n[[auth.identity_providers.grants]]\nclaim = \"repository_owner\"\n\
          value = \"acme\"\nmodels = [\"claude-haiku-*\"]\n"
     );
+    // Where anyone can get a token, a grant says whose count.
+    for issuer in [
+        "https://token.actions.githubusercontent.com",
+        "https://gitlab.com",
+        "https://agent.buildkite.com",
+        "https://accounts.google.com",
+    ] {
+        let shared = |auth: &str| parse_auth(&auth.replace("https://acme.okta.com", issuer));
+        assert_eq!(
+            shared(idp).unwrap_err().to_string(),
+            format!(
+                "auth: identity_providers[0]: anyone can get a token from {issuer}; \
+                 say whose to accept in [[auth.identity_providers.grants]]"
+            )
+        );
+        assert!(shared(&grants).is_ok(), "{issuer}");
+    }
     let auth = parse_auth(&grants).unwrap().auth.unwrap();
     assert_eq!(auth.identity_providers[0].subject_claim, "repository");
     assert_eq!(
@@ -166,13 +183,10 @@ fn identity_provider_issuers_are_validated() {
         format!("signing_keys = [\"{PUBLIC_KEY}\"]\n"), // own keys without an audience
         idp.replace("RS256", "HS256"),          // HMAC is never accepted
         idp.replace("RS256", "none"),
-        idp.replace("github.jwks", ""),
+        idp.replace("okta.jwks", ""),
         format!("{idp}{idp}"), // duplicate issuer
         // Wye's own tokens name the issuer "wye".
-        format!(
-            "{own}{}",
-            idp.replace("https://token.actions.githubusercontent.com", "wye")
-        ),
+        format!("{own}{}", idp.replace("https://acme.okta.com", "wye")),
         format!("{idp}subject_claim = \"\"\n"),
         format!(
             "{idp}[[auth.identity_providers.grants]]\nclaim = \"groups\"\nvalue = \"x\"\nmodels = []\n"

@@ -119,7 +119,8 @@ http_version = "auto"
 
 # Gives models to the tokens that say a certain thing. A token that matches no
 # grant may use no model. **Without any grant, every token of this issuer is
-# let in, and at GitHub anyone can get one.**
+# let in, and at GitHub, GitLab.com, Buildkite or Google anyone can get one.**
+# From Wye 0.3 on, the gateway doesn't start without a grant for these four.
 #[[auth.identity_providers.grants]]
 # What the token has to say. If it has a list there, the value has to be in it.
 #claim = "repository_owner"

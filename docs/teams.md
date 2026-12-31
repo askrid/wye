@@ -108,7 +108,7 @@ value = "acme"
 models = ["claude-sonnet-*", "claude-haiku-*"]
 ```
 
-Never leave out the grant. GitHub signs such a token for any workflow in any repository, so without it all of GitHub could use your key.
+Never leave out the grant. GitHub signs such a token for any workflow in any repository, so without it all of GitHub could use your key. From Wye 0.3 on, the gateway doesn't start without it.
 
 Save GitHub's keys from `https://token.actions.githubusercontent.com/.well-known/jwks` as `github.jwks`. GitHub's own runners reach your gateway over the internet, so if it isn't open to that, use runners of your own.
 
