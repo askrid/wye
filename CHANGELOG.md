@@ -26,6 +26,7 @@
 - Costs need no prices in the config. Wye knows what Anthropic and OpenAI charged for their models on December 31, 2026, and uses the prices in `[pricing]` before these. Bedrock's prices still have to be in the config, since AWS sets them. An entry covers a model's dated versions too, such as `claude-haiku-4-5-20251001`. A request whose answer has no token counts, such as an error, no longer has a `cost_status`.
 - `wye report` has a table by model and one by caller, and names the list of prices it used.
 - `wye run` offers to start the gateway when none runs.
+- Breaking, installer: it's now short enough to read first. It leaves only the program, and a line in your shell's profile if your shell doesn't look in `~/.local/bin` yet. `XDG_BIN_HOME` picks another folder, in place of `WYE_INSTALL_DIR`. What the old one left in `~/.config/wye` can go.
 - Breaking, CLI: `--url` and `--token-file` are gone. The variables `WYE_URL` and `WYE_TOKEN` hold the address of another gateway and the token for it.
 - Breaking, CLI: `wye check` takes the place of `wye doctor`, `wye policy-test` and `wye policy-diff`. It checks the config, its keys and providers, and runs the policy tests in the folder next to it. `--offline` leaves out the keys and the providers, for CI, and `--against <old config>` lists what a change allows or forbids.
 - Breaking, CLI: `wye explain` has no `--session` any more. Give it the header that your client sends, as in `-H 'x-session-id: 7f2c4a10'`.

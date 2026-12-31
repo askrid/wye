@@ -38,7 +38,9 @@ In Wye 0.2, `wye init` has to write a config in every case. With `--provider-key
 
 ## Other ways to install
 
-The installer picks the archive for your machine (macOS or Linux, x86_64 or arm64) and puts `wye` in `~/.local/bin`, or in `$XDG_BIN_HOME` or `$XDG_DATA_HOME/../bin` if you use those. It adds that directory to your `PATH` in the shell's profile. `WYE_INSTALL_DIR` picks another directory, and `WYE_NO_MODIFY_PATH=1` leaves the profile alone. The Linux build needs glibc 2.35 or newer, as in Ubuntu 22.04 and Debian 12. There is no build for Windows.
+[The installer](../scripts/wye-installer.sh) is short, in case you'd like to read it before you run it. It downloads the archive for your machine (macOS or Linux, x86_64 or arm64) and puts `wye` in `~/.local/bin`. If your shell doesn't look there yet, it adds a line to the shell's profile. It leaves nothing else behind. For another folder, end the command with `XDG_BIN_HOME=<folder> sh` in place of `sh`. The Linux build needs glibc 2.35 or newer, as in Ubuntu 22.04 and Debian 12. There is no build for Windows.
+
+Wye 0.2 has a longer installer. It also leaves `~/.local/bin/env` and `~/.config/wye`, and `WYE_INSTALL_DIR` picks its folder.
 
 With Rust 1.99 or newer, Cargo builds the same release:
 

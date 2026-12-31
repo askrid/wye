@@ -59,6 +59,6 @@ gh attestation verify oci://ghcr.io/askrid/wye:0.2.0 \
   --signer-workflow askrid/wye/.github/workflows/image.yml
 ```
 
-The installer compares the archive with a checksum it carries, but only where the `sha256sum` command exists, which older versions of macOS lack. The installer itself isn't signed.
+[The installer](../scripts/wye-installer.sh) compares the archive with the checksum in the same release. That finds a download that went wrong, but not a release that somebody tampered with. The installer itself isn't signed. In Wye 0.2, it compares them only where the command `sha256sum` exists, which older versions of macOS lack.
 
 Wye's dependencies are pinned by checksum and looked up in the [Rust advisory database](https://rustsec.org) every week. None of this covers my GitHub account. I'm the only maintainer, and whoever took it over could publish a release.
