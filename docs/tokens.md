@@ -72,7 +72,7 @@ endpoint: POST /v1/messages
 decision: refuse 401 authentication_error: token is not in [[auth.tokens]]
 ```
 
-If `wye explain` accepts a token that the gateway refuses, the gateway still has an older config. Its messages say why, or it runs [in a container](server.md#docker) that doesn't see the new file.
+If `wye explain` accepts a token that the gateway refuses, the gateway still has an older config, and its messages say why.
 
 A valid token that asks for too much gets a 403 instead, which names the model or the limit.
 

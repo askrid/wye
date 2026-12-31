@@ -1,6 +1,12 @@
 # Apps
 
-The official Anthropic and OpenAI SDKs read their address and key from the environment, so putting an app behind Wye takes no code change. Anthropic's read these:
+The official Anthropic and OpenAI SDKs read their address and key from the environment, so putting an app behind Wye takes no code change. On your own machine, from Wye 0.3 on, [`wye run`](commands.md#wye-run) sets the address, and the app keeps its key:
+
+```bash
+wye run python app.py
+```
+
+On a server, set both yourself. Anthropic's SDKs read these:
 
 ```bash
 export ANTHROPIC_BASE_URL=https://wye.example.com
@@ -20,7 +26,7 @@ Wye belongs behind your backend. It knows your services but not your users, so s
 
 ## One gateway for one app
 
-Run `wye serve` on the same host or in the same pod, and give the app the address `http://127.0.0.1:9930` (in Wye 0.2, the port is 8080). The app keeps its API key, and Wye passes it on. From Wye 0.3 on, this needs no config.
+Run `wye serve` on the same host or in the same pod, and give the app the address `http://127.0.0.1:9930` (in Wye 0.2, the port is 8080). The app keeps its API key, and Wye passes it on. From Wye 0.3 on, this needs no config. In a pod, give [the image](server.md#docker) the arguments `serve --usage-log -`. Without them it insists on a config.
 
 If the key should be with the gateway and not with the app, write a config that names it, and start the gateway with `wye serve -c wye.toml`:
 
@@ -43,7 +49,7 @@ wye init --shared -c wye.toml
 wye token support-bot -c wye.toml
 ```
 
-The log then says which service sent a request, and `models` and `max_output_tokens` in the token's entry limit what it may ask for. Running the gateway is the same as [for a team](teams.md#starting-the-gateway).
+The log then says which service sent a request, and `models` and `max_output_tokens` in the token's entry limit what it may ask for. [On a server](server.md) explains how to run the gateway.
 
 In Wye 0.2, the second command is `wye token issue support-bot -c wye.toml --out bot.token`. Its tokens end after 30 days at the latest, so there you need a job that makes new ones.
 

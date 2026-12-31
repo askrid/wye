@@ -3,7 +3,7 @@
 # From source, in a clone (BINARY=source, the default):
 #
 #   docker build -t wye .
-#   docker run -p 8080:8080 -v ./wye.toml:/etc/wye/wye.toml:ro -e ANTHROPIC_API_KEY wye
+#   docker run -p 8080:8080 -v ./wye:/etc/wye:ro -e ANTHROPIC_API_KEY wye
 #
 # This builds with the release archives' `dist` profile (debug info stripped,
 # symbols kept). The release (.github/workflows/image.yml) builds the

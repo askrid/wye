@@ -15,17 +15,7 @@ I use Wye alone and on a subscription. The setup on this page has only run again
 
    The config has an entry for Anthropic and one for OpenAI. If you use only one of them, delete the other. The second command prints Alice's token, and [the config keeps only its hash](tokens.md#making-a-token). In Wye 0.2 it's `wye token issue alice -c wye.toml --out alice.token`, and the first command writes no entry for OpenAI unless you add `--openai`.
 
-2. On the server, next to `wye.toml` and with your API keys in `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`, start the gateway.
-
-   ```bash
-   docker run -d --name wye --restart unless-stopped \
-     -p 127.0.0.1:8080:8080 \
-     -v ./wye.toml:/etc/wye/wye.toml:ro \
-     -e ANTHROPIC_API_KEY -e OPENAI_API_KEY \
-     ghcr.io/askrid/wye:0.2
-   ```
-
-3. Put something with a certificate in front, such as [Caddy](server.md#https). Wye speaks plain HTTP, so the command above opens the port only to the server itself.
+2. [Run the gateway on a server](server.md) with this config. The server is also where your API keys go, and it needs something in front that holds a certificate, since Wye speaks plain HTTP.
 
 ## What each developer does
 
@@ -86,7 +76,7 @@ And put the address and the sign-in into Claude Code's managed settings on every
 
 Everyone then runs plain `claude`. Someone who loses their company account loses the gateway as well, once their last ID token runs out. [Okta](https://developer.okta.com/docs/api/openapi/okta-oauth/guides/overview) and [Entra ID](https://learn.microsoft.com/en-us/entra/identity-platform/configurable-token-lifetimes) make ID tokens for an hour unless you change that.
 
-The address of the public keys is the `jwks_uri` in the service's `/.well-known/openid-configuration`. Save them as `okta.jwks`, and in a container mount that file too, with `-v ./okta.jwks:/etc/wye/okta.jwks:ro`.
+The address of the public keys is the `jwks_uri` in the service's `/.well-known/openid-configuration`. Save them as `okta.jwks`, next to the config.
 
 Wye never fetches these keys. When the service signs with a new key, requests get a 401 until you save the file again, so have a scheduled job do that with `curl -fsS -o okta.jwks <jwks_uri>`. (Wye 0.2 also needs a restart then.) I have tested this with keys of my own, but not yet with a real sign-in service.
 
@@ -155,17 +145,18 @@ There is no budget per person. Wye keeps no running totals, since its replicas w
 
 ## Who used what
 
-The container prints a line per request, with the name from the token if Wye accepted it. [The report](usage.md) has a table by caller, with the tokens of each and what they cost:
+The usage log has a line for each request, with the name from the token if Wye accepted it. On the server, [`wye report`](usage.md) makes a table by caller from it, with the tokens of each and what they cost. A container prints the lines instead of keeping them in a file, so there the command is longer:
 
 ```bash
-docker logs wye 2>/dev/null | wye report -
+docker logs wye 2>/dev/null | docker exec -i wye wye report -
 ```
 
 This is the report on Alice alone:
 
 ```bash
 docker logs wye 2>/dev/null |
-  jq -c 'select(.subject == "alice")' | wye report -
+  jq -c 'select(.subject == "alice")' |
+  docker exec -i wye wye report -
 ```
 
 Wye 0.2 has no such table, and needs [prices in its config](usage.md#prices) to count costs.
@@ -192,6 +183,6 @@ wye check --offline -c wye.toml --against ../main/wye.toml
 
 Someone should still read every change to this file. A line that begins with `changes:` can matter too, though the exit status stays 0. Another `provider_key` or `workspace_id` decides who pays, and whoever made the certificates in a `ca_file` can read the traffic. For `[[aliases]]`, `[pricing]` and the other optional sections, `wye check` says that they differ, but not how.
 
-Once the new file is on the server, the gateway [uses it by itself](config.md), unless [a container](server.md#docker) keeps it from seeing the file.
+Once the new file is on the server, the gateway [uses it by itself](config.md).
 
 [examples/team/wye.toml](../examples/team/wye.toml) is a complete config with company sign-in and GitHub Actions, and its tests are next to it.

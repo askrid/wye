@@ -4,23 +4,27 @@ This page is about running a gateway that other machines use. [Teams](teams.md) 
 
 ## Docker
 
+On the server, put `wye.toml` into a folder called `wye`. Next to that folder, and with your API keys in `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`, start the gateway:
+
 ```bash
 docker run -d --name wye --restart unless-stopped \
   -p 127.0.0.1:8080:8080 \
-  -v ./wye.toml:/etc/wye/wye.toml:ro \
+  -v ./wye:/etc/wye:ro \
   -e ANTHROPIC_API_KEY -e OPENAI_API_KEY \
   ghcr.io/askrid/wye:0.2
 ```
 
-The image holds the released program for x86_64 and arm64, and runs it without root. The tag `0.2` moves with every fix to 0.2, and `0.2.0` always stays the same.
+`docker exec wye wye check` tells you whether the gateway reaches the providers (in Wye 0.2, that's `wye doctor`). `docker logs wye` shows its messages, and a line for each request.
+
+Mount the folder, as this command does, and not only the file. A change to the config [applies by itself](config.md), but Vim, `sed -i` and `rsync` put a new file in the old one's place, and a container that has only the file would go on with the old one. Wye 0.2 needs `docker restart wye` after every change.
 
 The command opens the port only to the server itself, because Wye speaks plain HTTP. If your load balancer runs on another machine, write `-p 8080:8080` and let nothing else reach that port.
 
 In a container, Wye has to listen on `0.0.0.0:8080`, as the config from `wye init --shared` does. It refuses to do that without `[auth]`, so nobody opens a gateway to the network by accident.
 
-A key can come from a mounted file instead of a variable, as in `provider_key = { file = "/run/secrets/anthropic" }`.
+A key can also come from a file, as in `provider_key = { file = "/run/secrets/anthropic" }`.
 
-A change to the config [applies by itself](config.md) here too, if it's written into the same file, as `wye token` and `cp` do. Vim, `sed -i` and `rsync` put a new file in its place, and the container sees that one only after `docker restart wye`. Wye 0.2 needs the restart every time.
+The image holds the released program for x86_64 and arm64, and runs it without root. The tag `0.2` moves with every fix to 0.2, and `0.2.0` always stays the same.
 
 ## HTTPS
 
@@ -44,9 +48,9 @@ A load balancer also answers with a 502 of its own [when it reuses a connection]
 
 ## Without a container
 
-Under a process manager of your own, run `wye serve -c <config>`. It writes its messages to stderr, and the usage log to `~/.wye/usage.jsonl` or to the file that `--usage-log` names. Each request in progress takes two open files, so raise the limit to 65536 with `ulimit -n` or its equivalent.
+[Install Wye](start.md) on the server and put the config there as `~/.wye/wye.toml`. [`wye start`](commands.md#wye-start) then runs the gateway as a systemd service that belongs to your user. The service can't see your shell's variables, so put each API key into a file next to the config, and name that file in `provider_key`.
 
-[`wye start`](commands.md#wye-start) makes the systemd unit for you, one that belongs to your user, and sets that limit by itself.
+If you have a service manager of your own, let it run `wye serve -c <config>`. The gateway writes its messages to stderr, and the usage log to `~/.wye/usage.jsonl` or to the file that `--usage-log` names. Each request in progress takes two open files, so raise the limit to 65536 with `ulimit -n` or its equivalent. `wye start` does that by itself.
 
 ## More than one
 

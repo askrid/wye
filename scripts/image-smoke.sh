@@ -2,8 +2,9 @@
 # Checks the OCI image: its wye runs without a warning from the dynamic
 # loader, and the gateway starts with an [auth] config, becomes healthy,
 # answers /readyz, rejects an unauthenticated request before any upstream
-# contact (no provider call is made), and follows a change to the mounted
-# config.
+# contact (no provider call is made), and follows a change to the config in
+# the mounted folder. Without a config it serves its own network alone, as in
+# a pod.
 #
 #   scripts/image-smoke.sh                     builds wye:smoke from this checkout
 #   WYE_IMAGE=<image> scripts/image-smoke.sh   checks that image, pulled if not
@@ -19,7 +20,7 @@ port=${WYE_SMOKE_PORT:-18080}
 mkdir -p target
 work=$(mktemp -d "$PWD/target/image-smoke.XXXXXX")
 name="wye-smoke-$$"
-cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; command rm -rf "$work"; }
+cleanup() { docker rm -f "$name" "$name-pod" >/dev/null 2>&1 || true; command rm -rf "$work"; }
 trap cleanup EXIT
 
 if [ -z "$image" ]; then
@@ -37,7 +38,8 @@ warnings=$(docker run --rm "$image" --version 2>&1 >/dev/null)
 [ -z "$warnings" ] || { echo "wye --version wrote to stderr: $warnings"; exit 1; }
 
 # The hash is of a token that nobody has.
-cat > "$work/wye.toml" <<TOML
+mkdir -m 755 "$work/wye"
+cat > "$work/wye/wye.toml" <<TOML
 [server]
 listen = "0.0.0.0:8080"
 
@@ -51,7 +53,7 @@ sha256 = "737ce7490c073a21cfaf7e2d43bbda5713e5d5de5e45aae527c3da8e9e8d5c31"
 TOML
 
 docker run -d --name "$name" -p "127.0.0.1:$port:8080" \
-    -v "$work/wye.toml:/etc/wye/wye.toml:ro" -e ANTHROPIC_API_KEY=sk-unused "$image" >/dev/null
+    -v "$work/wye:/etc/wye:ro" -e ANTHROPIC_API_KEY=sk-unused "$image" >/dev/null
 
 for _ in $(seq 1 30); do
     status=$(docker inspect -f '{{.State.Health.Status}}' "$name")
@@ -69,12 +71,25 @@ code=$(curl -s --max-time 10 -o /dev/null -w '%{http_code}' -X POST "http://127.
 models() { curl -s --max-time 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/v1/models"; }
 code=$(models)
 [ "$code" = 404 ] || { echo "model list before the change: $code"; exit 1; }
-printf '\n[[discovery.models]]\nid = "claude-opus-5-6"\n' >> "$work/wye.toml"
+# A new file in the old one's place, as many editors save it.
+cp "$work/wye/wye.toml" "$work/wye/new"
+printf '\n[[discovery.models]]\nid = "claude-opus-5-6"\n' >> "$work/wye/new"
+mv "$work/wye/new" "$work/wye/wye.toml"
 for _ in $(seq 1 10); do
     code=$(models)
     [ "$code" = 401 ] && break
     sleep 1
 done
 [ "$code" = 401 ] || { docker logs "$name"; echo "model list after the change: $code"; exit 1; }
+# The commands of the documentation find the config by themselves.
+docker exec "$name" wye check --offline
+docker logs "$name" 2>/dev/null | docker exec -i "$name" wye report - >/dev/null
 docker stop -t 10 "$name" >/dev/null
+
+docker run -d --name "$name-pod" "$image" serve --usage-log - >/dev/null
+for _ in $(seq 1 10); do
+    docker exec "$name-pod" wye status >/dev/null 2>&1 && break
+    sleep 1
+done
+docker exec "$name-pod" wye status || { docker logs "$name-pod"; exit 1; }
 echo "image smoke test passed"
