@@ -1,7 +1,7 @@
 use gateway_core::{admission::OutputCeilingError, api::Api};
 
 use super::*;
-use crate::test_body::Client;
+use crate::test_body::{Client, Stalling};
 
 async fn collect(body: RequestBody<Client>) -> Result<Bytes, BoxError> {
     body.collect().await.map(|c| c.to_bytes())
@@ -311,6 +311,25 @@ async fn responses_need_max_output_tokens_under_a_ceiling() {
             .await
             .is_err()
     );
+}
+
+/// Sent with a length, such a body would be complete at the provider before
+/// Wye reads its end and finds the field missing.
+#[tokio::test]
+async fn a_body_as_long_as_the_size_limit_has_no_length_before_its_end() {
+    let body = r#"{"input":[],"model":"m"}"#;
+    let mut client = Limited::new(Stalling(Client::of(&[body])), body.len());
+    let held = hold_under_ceiling(&mut client, Api::Responses).await;
+    assert_eq!(client.size_hint().exact(), Some(0));
+    let forwarded = RequestBody::after_hold(held, client);
+    assert_eq!(forwarded.size_hint().exact(), None);
+    assert_eq!(forwarded.size_hint().lower(), body.len() as u64);
+
+    // One that has ended keeps its length.
+    let mut client = Limited::new(Client::of(&[body]), body.len());
+    let held = hold_under_ceiling(&mut client, Api::Responses).await;
+    let forwarded = RequestBody::after_hold(held, client);
+    assert_eq!(forwarded.size_hint().exact(), Some(body.len() as u64));
 }
 
 #[tokio::test]

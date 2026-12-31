@@ -362,7 +362,21 @@ where
 
     fn size_hint(&self) -> SizeHint {
         let held = self.hold.as_ref().map_or(0, |h| h.chunks.bytes());
-        hint_after(held, self.inner.as_ref())
+        let hint = hint_after(held, self.inner.as_ref());
+        // A chunked body that used up the size limit has nothing left to
+        // come, by its limit. Its end was not read yet, though, and there a
+        // missing field is refused: with a length, hyper would not read on.
+        if hint.exact() == Some(held)
+            && self
+                .inner
+                .as_ref()
+                .is_some_and(|rest| !rest.is_end_stream())
+        {
+            let mut open = SizeHint::new();
+            open.set_lower(held);
+            return open;
+        }
+        hint
     }
 }
 
