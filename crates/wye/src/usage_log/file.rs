@@ -2,17 +2,19 @@
 //! created readable only by its owner, and rotated by the writer task at
 //! [`ROTATE_BYTES`]. A rotated file is renamed beside the log
 //! ([`log_files::rotated`]) and never deleted: what to keep is the
-//! operator's choice.
+//! operator's choice. A log that the operator moves or deletes is followed by
+//! a new one at its path, and one that failed a write is opened again for the
+//! next.
 
 use std::{
-    io,
+    io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
 };
 
 use tokio::io::AsyncWriteExt;
 
 use super::unix_nanos;
-use crate::log_files;
+use crate::{log_files, message};
 
 /// Size at which the log is rotated: the line that reaches it is finished
 /// first, so a record never spans two files.
@@ -21,7 +23,12 @@ pub(crate) const ROTATE_BYTES: u64 = 64 << 20;
 /// The usage log file, rotated at a size.
 pub struct UsageFile {
     path: PathBuf,
-    file: tokio::fs::File,
+    /// `None` after a failed write, until the next one opens the path again.
+    file: Option<tokio::fs::File>,
+    /// Which file that is.
+    id: FileId,
+    /// When `path` was last seen to name it, in Unix seconds.
+    checked: u64,
     /// Bytes in the current file.
     size: u64,
     /// The size each file is rotated at.
@@ -44,26 +51,39 @@ impl UsageFile {
     }
 
     pub(super) fn with_max(path: &Path, max: u64) -> io::Result<Self> {
-        let file = create(path)?;
-        let size = file.metadata()?.len();
-        Ok(Self {
+        let opened = open(path)?;
+        let mut log = Self {
             path: path.to_owned(),
-            file: tokio::fs::File::from_std(file),
-            size,
+            file: None,
+            id: opened.id,
+            checked: 0,
+            size: 0,
             max,
             limit: max,
             last: 0,
             reported: false,
-        })
+        };
+        log.go_on_in(opened);
+        Ok(log)
+    }
+
+    fn go_on_in(&mut self, opened: Opened) {
+        self.file = Some(tokio::fs::File::from_std(opened.file));
+        self.id = opened.id;
+        self.size = opened.size;
+        self.limit = self.max;
     }
 
     /// Writes `buf`, whole lines, rotating where a line reaches the limit.
     pub(super) async fn write_lines(&mut self, buf: &[u8]) -> io::Result<()> {
+        let mut file = self.current().await?;
         let mut rest = buf;
         loop {
             if self.size >= self.limit {
-                self.file.flush().await?;
+                file.flush().await?;
+                self.file = Some(file);
                 self.rotate().await;
+                file = self.current().await?;
             }
             if rest.is_empty() {
                 break;
@@ -71,21 +91,52 @@ impl UsageFile {
             let (now, later) = rest
                 .split_at_checked(cut(rest, self.limit.saturating_sub(self.size)))
                 .unwrap_or((rest, &[]));
-            self.file.write_all(now).await?;
+            file.write_all(now).await?;
             self.size = self.size.saturating_add(now.len() as u64);
             rest = later;
         }
-        self.file.flush().await
+        file.flush().await?;
+        self.file = Some(file);
+        Ok(())
+    }
+
+    /// The file to write to, taken out: one that failed a write is not put
+    /// back, and the next write opens the path again. Once a second at most,
+    /// the path is looked at first. When it names another file by then, or
+    /// none, the log goes on there.
+    async fn current(&mut self) -> io::Result<tokio::fs::File> {
+        let now = unix_secs();
+        if self.file.is_none() || self.checked != now {
+            self.checked = now;
+            let path = self.path.clone();
+            let held = self.file.is_some().then_some(self.id);
+            let found = blocking(move || {
+                let named = std::fs::metadata(&path).ok().map(|m| FileId::of(&m));
+                match held {
+                    Some(_) if held == named => Ok(None),
+                    _ => open(&path).map(Some),
+                }
+            });
+            match found.await {
+                Ok(Some(opened)) => self.go_on_in(opened),
+                Ok(None) => {}
+                // Better the moved file than nowhere.
+                Err(_) if self.file.is_some() => {}
+                Err(e) => return Err(e),
+            }
+        }
+        self.file
+            .take()
+            .ok_or_else(|| io::ErrorKind::NotFound.into())
     }
 
     /// Renames the log beside itself and opens a new one at its path. On
     /// failure the current file goes on taking records, and the first
     /// failure is reported.
     async fn rotate(&mut self) {
-        let now = unix_nanos() / 1_000_000_000;
-        let at = now.max(self.last.saturating_add(1));
+        let at = unix_secs().max(self.last.saturating_add(1));
         let path = self.path.clone();
-        let rotated = tokio::task::spawn_blocking(move || {
+        let rotated = blocking(move || {
             // A name already taken, by an earlier run, is never replaced.
             let mut at = at;
             let to = loop {
@@ -97,24 +148,20 @@ impl UsageFile {
                 }
             };
             std::fs::rename(&path, &to)?;
-            Ok((create(&path)?, at))
-        })
-        .await
-        .unwrap_or_else(|e| Err(io::Error::other(e)));
-        match rotated {
-            Ok((file, at)) => {
-                self.file = tokio::fs::File::from_std(file);
-                self.size = 0;
-                self.limit = self.max;
+            Ok((open(&path)?, at))
+        });
+        match rotated.await {
+            Ok((opened, at)) => {
+                self.go_on_in(opened);
                 self.last = at;
             }
             Err(e) => {
                 if !self.reported {
                     self.reported = true;
-                    eprintln!(
-                        "wye: cannot rotate the usage log {}: {e}; it keeps growing",
+                    message(format_args!(
+                        "cannot rotate the usage log {}: {e}; it keeps growing",
                         self.path.display()
-                    );
+                    ));
                 }
                 self.limit = self.size.saturating_add(self.max);
             }
@@ -122,13 +169,74 @@ impl UsageFile {
     }
 }
 
-/// Opens `path` for appending, creating it readable only by its owner.
-fn create(path: &Path) -> io::Result<std::fs::File> {
+/// The log just opened.
+struct Opened {
+    file: std::fs::File,
+    id: FileId,
+    size: u64,
+}
+
+/// Opens `path` for appending, creating it readable only by its owner. A line
+/// that a crash or a full disk cut short is ended first, so that the next
+/// record has a line of its own.
+fn open(path: &Path) -> io::Result<Opened> {
     let mut options = std::fs::OpenOptions::new();
     options.create(true).append(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)
+    let mut file = options.open(path)?;
+    let metadata = file.metadata()?;
+    let mut size = metadata.len();
+    if metadata.is_file() && size > 0 && last_byte(path).is_ok_and(|b| b != b'\n') {
+        file.write_all(b"\n")?;
+        size += 1;
+    }
+    Ok(Opened {
+        file,
+        id: FileId::of(&metadata),
+        size,
+    })
+}
+
+/// The last byte of the file at `path`.
+fn last_byte(path: &Path) -> io::Result<u8> {
+    let mut file = std::fs::File::open(path)?;
+    file.seek(io::SeekFrom::End(-1))?;
+    let mut last = [0];
+    file.read_exact(&mut last)?;
+    let [last] = last;
+    Ok(last)
+}
+
+/// What tells two files apart, whatever their names: device and inode. Not
+/// known on Windows, where an open log can't be moved.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileId(u64, u64);
+
+impl FileId {
+    #[cfg(unix)]
+    fn of(metadata: &std::fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        Self(metadata.dev(), metadata.ino())
+    }
+
+    #[cfg(not(unix))]
+    fn of(_: &std::fs::Metadata) -> Self {
+        Self(0, 0)
+    }
+}
+
+/// Runs `f`, which waits for the disk, off the runtime's own threads.
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .unwrap_or_else(|e| Err(io::Error::other(e)))
+}
+
+fn unix_secs() -> u64 {
+    unix_nanos() / 1_000_000_000
 }
 
 /// How much of `rest` (whole lines) to write when `room` bytes are left
@@ -248,6 +356,53 @@ mod tests {
             text,
             ["an old line past the limit\n", "a new line\n", "another\n"]
         );
+    }
+
+    /// A crash or a full disk leaves a line without its end.
+    #[tokio::test]
+    async fn a_line_cut_short_does_not_take_the_next_with_it() {
+        let dir = TempDir::new("log-torn");
+        let path = dir.join("usage.jsonl");
+        std::fs::write(&path, "{\"n\":1}\n{\"n\":").unwrap();
+        let mut log = UsageFile::open(&path).unwrap();
+        log.write_lines(b"{\"n\":2}\n").await.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "{\"n\":1}\n{\"n\":\n{\"n\":2}\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_write_loses_its_own_lines_only() {
+        let dir = TempDir::new("log-failed");
+        let path = dir.join("usage.jsonl");
+        let mut log = UsageFile::open(&path).unwrap();
+        log.write_lines(b"1\n").await.unwrap();
+        // Opened for reading only, so no write to it succeeds.
+        let read_only = std::fs::File::open(&path).unwrap();
+        log.file = Some(tokio::fs::File::from_std(read_only));
+        assert!(log.write_lines(b"2\n").await.is_err());
+        log.write_lines(b"3\n").await.unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "1\n3\n");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_log_that_was_moved_or_deleted_goes_on_at_its_path() {
+        let dir = TempDir::new("log-moved");
+        let (path, moved) = (dir.join("usage.jsonl"), dir.join("moved"));
+        let mut log = UsageFile::open(&path).unwrap();
+        log.write_lines(b"1\n").await.unwrap();
+        std::fs::rename(&path, &moved).unwrap();
+        // As if a second had passed.
+        log.checked = 0;
+        log.write_lines(b"2\n").await.unwrap();
+        std::fs::remove_file(&path).unwrap();
+        log.checked = 0;
+        log.write_lines(b"3\n").await.unwrap();
+        assert_eq!(std::fs::read_to_string(&moved).unwrap(), "1\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "3\n");
+        assert_eq!(log.size, 2);
     }
 
     #[cfg(unix)]

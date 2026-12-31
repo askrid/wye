@@ -344,7 +344,8 @@ fn stopped_cleanly(messages: &Path) -> bool {
 
 /// Whether `log`'s last non-empty line is [`crate::STOPPED`].
 fn ends_with_stop(log: &str) -> bool {
-    log.lines().rev().find(|l| !l.trim().is_empty()) == Some(crate::STOPPED)
+    let last = log.lines().rev().find(|l| !l.trim().is_empty());
+    last.and_then(|l| l.strip_prefix("wye: ")) == Some(crate::STOPPED)
 }
 
 /// `wye service restart`: the installed config, checked; then the service,

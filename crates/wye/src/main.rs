@@ -127,7 +127,7 @@ fn serve(config: Config, path: &Path, usage_log: Option<&Path>) -> Result<(), Bo
     let config_dir = files::config_dir(path);
     let resources = files::named(path, Resources::resolve(&config, config_dir))?;
     for warning in wye::key_file_warnings(&config, config_dir) {
-        eprintln!("wye: warning: {warning}");
+        wye::message(format_args!("warning: {warning}"));
     }
     let gateway = Arc::new(files::named(path, Gateway::new(&config, resources))?);
     let (usage_out, usage_shown) = match usage_log {
@@ -154,11 +154,11 @@ fn serve(config: Config, path: &Path, usage_log: Option<&Path>) -> Result<(), Bo
                 }
                 _ => format!("cannot listen on {listen}: {e}"),
             })?;
-        eprintln!(
-            "wye: listening on http://{} (config {}{usage_shown})",
+        wye::message(format_args!(
+            "listening on http://{} (config {}{usage_shown})",
             listener.local_addr()?,
             path.display()
-        );
+        ));
         let flushed = wye::serve(listener, gateway, shutdown_signal(), usage_out).await;
         Ok::<_, Box<dyn Error>>(flushed)
     })?;
@@ -166,7 +166,7 @@ fn serve(config: Config, path: &Path, usage_log: Option<&Path>) -> Result<(), Bo
     // runtime would wait on it.
     runtime.shutdown_timeout(STOP_WAIT);
     if flushed {
-        eprintln!("{}", wye::STOPPED);
+        wye::message(wye::STOPPED);
     }
     Ok(())
 }

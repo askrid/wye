@@ -10,6 +10,8 @@
 
 use std::{error::Error, fmt, io};
 
+use crate::message;
+
 /// Why an upstream gave no usable response, in records as `upstream_error`:
 /// before a connection (`connect_*`), while waiting for the response headers
 /// on one, or, for a `truncated` response, after the headers. A failing
@@ -132,7 +134,11 @@ impl UpstreamError {
 /// and the chain is what a new kind would be read from. Transport errors
 /// carry no credential or body.
 fn unclassified(kind: UpstreamError, e: &(dyn Error + 'static)) -> UpstreamError {
-    eprintln!("wye: upstream error {}: {}", kind.as_str(), Chain(e));
+    message(format_args!(
+        "upstream error {}: {}",
+        kind.as_str(),
+        Chain(e)
+    ));
     kind
 }
 

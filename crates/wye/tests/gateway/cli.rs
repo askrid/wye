@@ -49,19 +49,29 @@ impl Running {
     /// it listens on.
     fn listening(&mut self) -> (String, SocketAddr) {
         let message = self.stderr_line();
-        let addr = message
-            .strip_prefix("wye: listening on http://")
-            .and_then(|rest| rest.split(' ').next())
-            .unwrap_or_else(|| panic!("{message}"))
-            .parse()
-            .unwrap();
+        let addr = listens_on(&message);
         (message, addr)
     }
+}
+
+/// The address in the first line of a gateway's messages.
+fn listens_on(message: &str) -> SocketAddr {
+    message
+        .strip_prefix("wye: listening on http://")
+        .and_then(|rest| rest.split(' ').next())
+        .unwrap_or_else(|| panic!("{message}"))
+        .parse()
+        .unwrap()
 }
 
 /// `wye serve` with `args`, from a passthrough config in `dir` for the
 /// upstream at `upstream`.
 fn serve(dir: &Path, upstream: SocketAddr, args: &[&str]) -> Running {
+    serve_by(wye(), dir, upstream, args)
+}
+
+/// The same started by `command`, which is `wye` or runs it.
+fn serve_by(mut command: Command, dir: &Path, upstream: SocketAddr, args: &[&str]) -> Running {
     let config = dir.join("wye.toml");
     std::fs::write(
         &config,
@@ -71,7 +81,6 @@ fn serve(dir: &Path, upstream: SocketAddr, args: &[&str]) -> Running {
         ),
     )
     .unwrap();
-    let mut command = wye();
     command
         .args(["serve", "-c", config.to_str().unwrap()])
         .args(args);
@@ -373,6 +382,67 @@ async fn serve_writes_records_to_the_usage_log_it_is_given() {
         let mode = std::fs::metadata(&log).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600, "{mode:o}");
     }
+}
+
+/// A full disk costs the records of that time, and the gateway counts them. A
+/// limit on the size of its files stands in for the disk. Its messages can't
+/// be written either, which mustn't stop the log.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_full_disk_costs_the_records_of_that_time_only() {
+    let (upstream, _) = spawn_counted(ok()).await;
+    let dir = TempDir::new("full-disk");
+    let log = dir.join("usage.jsonl");
+    // One block, of 512 or 1,024 bytes, holds a record or three.
+    let mut limited = Command::new("sh");
+    limited.args([
+        "-c",
+        "trap '' XFSZ; ulimit -f 1; exec \"$0\" \"$@\"",
+        env!("CARGO_BIN_EXE_wye"),
+    ]);
+    let mut running = serve_by(
+        limited,
+        &dir,
+        upstream,
+        &["--usage-log", log.to_str().unwrap()],
+    );
+    let last = tokio::task::spawn_blocking(move || {
+        let mut stderr = BufReader::new(running.0.stderr.take().unwrap());
+        let mut message = String::new();
+        stderr.read_line(&mut message).unwrap();
+        drop(stderr);
+        let addr = listens_on(&message);
+        let request = || std::io::copy(&mut post(addr), &mut std::io::sink()).unwrap();
+        let deadline = std::time::Instant::now() + OUTPUT_WAIT;
+        let wait = || {
+            assert!(std::time::Instant::now() < deadline, "{message}");
+            std::thread::sleep(Duration::from_millis(10));
+            std::fs::read_to_string(&log).unwrap()
+        };
+        // The line that no longer fits is cut short.
+        while wait().is_empty() || wait().ends_with('\n') {
+            request();
+        }
+        std::fs::File::create(&log).unwrap();
+        request();
+        while !wait().ends_with('\n') {}
+        let pid = running.0.id().to_string();
+        assert!(Command::new("kill").arg(pid).status().unwrap().success());
+        assert!(running.0.wait().unwrap().success());
+        wait()
+    })
+    .await
+    .unwrap();
+    let lines: Vec<serde_json::Value> = last
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let [record, lost] = lines.as_slice() else {
+        panic!("{last}");
+    };
+    assert_eq!(record["event"], "request");
+    assert_eq!(lost["event"], "usage_log_dropped");
+    assert!(lost["records"].as_u64().unwrap() >= 1, "{lost}");
 }
 
 /// The policy tests of the team and app examples pass against their configs.

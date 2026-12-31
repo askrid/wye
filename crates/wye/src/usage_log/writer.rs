@@ -3,6 +3,7 @@
 //! stop the export. A log file is rotated here too, between lines.
 
 use std::{
+    io,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -17,6 +18,7 @@ use super::{
     line::{self, RECORD_VERSION, line, push_line},
     metrics, otlp, unix_nanos,
 };
+use crate::message;
 
 /// Queued records batched into one write at most: bounds the write buffer,
 /// and lets the export ticks run while records keep arriving. While a write
@@ -89,9 +91,11 @@ pub(super) async fn write_records<W>(
             export_metrics(batch, metrics);
         }
     };
-    // A log that failed a write (its reader is gone) is not written again;
-    // OTLP export goes on without it.
+    // A log whose reader is gone is not written again; OTLP export goes on
+    // without it. Any other failure may pass, as a full disk does: it costs
+    // the lines of that write, and the next is tried.
     let mut log_open = true;
+    let mut failing = false;
     // Records taken while the log's write waits, for OTLP: kept for the next
     // write up to the queue's capacity, as many as the queue would have held
     // for the log without OTLP.
@@ -126,9 +130,9 @@ pub(super) async fn write_records<W>(
                 // completes, and `recv` loses nothing.
                 let write = out.write(&buf);
                 tokio::pin!(write);
-                log_open = loop {
+                let written = loop {
                     tokio::select! {
-                        written = &mut write => break written.is_ok(),
+                        written = &mut write => break written,
                         record = rx.recv(), if queue_open && otlp.is_some() => {
                             let Some(r) = record else {
                                 // Shutdown: export what was counted now,
@@ -151,8 +155,15 @@ pub(super) async fn write_records<W>(
                         _ = metrics_tick.tick(), if otlp.is_some() => export(&otlp),
                     }
                 };
+                if let Err(e) = &written {
+                    log_open = e.kind() != io::ErrorKind::BrokenPipe;
+                    if !failing {
+                        message(format_args!("cannot write the usage log: {e}"));
+                    }
+                }
+                failing = written.is_err();
             }
-            if !log_open {
+            if failing {
                 // Counted like a full queue's losses, so OTLP reports them.
                 dropped.fetch_add(lines, Ordering::Relaxed);
             }

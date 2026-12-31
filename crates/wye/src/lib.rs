@@ -24,7 +24,15 @@ mod usage_log;
 /// The message log's last line from a gateway that stopped on a signal and
 /// flushed its usage log; `wye service status` reads it to tell a clean
 /// stop from a crash.
-pub const STOPPED: &str = "wye: stopped";
+pub const STOPPED: &str = "stopped";
+
+/// Writes a line to the message log, the gateway's standard error. If it
+/// can't be written, it's lost: `eprintln!` panics then, which on a full disk
+/// would end the task that had something to say.
+pub fn message(text: impl std::fmt::Display) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr().lock(), "wye: {text}");
+}
 
 pub use cli::{CallerToken, doctor, explain, policy_diff, policy_test, probe, request_headers};
 pub use gateway::Gateway;

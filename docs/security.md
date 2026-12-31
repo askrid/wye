@@ -35,7 +35,7 @@ Anthropic also has keys that aren't tied to one workspace. With such a key, each
 - **A stolen token.** It works until it expires, so [keep their lives short](tokens.md#revoking-a-token). The commands that Claude Code runs can read the token, because they get its environment. `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` [takes it out there](https://code.claude.com/docs/en/env-vars#what-the-subprocess-environment-scrub-removes).
 - **A second model inside a request.** Wye checks the request's own `model`, [not one named further inside](tokens.md#models), such as for a tool.
 - **Heavy use.** Wye limits [one request](tokens.md#output-tokens), not how many there are. Set [a monthly limit](teams.md#limits) at the provider.
-- **Gaps in the log.** It's no audit trail. If a line can't be written, such as on a full disk, requests go on, and Wye writes nothing more until a restart. The only sign is the metric `wye.records.dropped`, if you use [OpenTelemetry](opentelemetry.md).
+- **Gaps in the log.** It's no audit trail. If a line can't be written, such as on a full disk, the request goes on without it, and [the log says how many are missing](records.md#what-isnt-recorded) only when the gateway stops. In Wye 0.2, nothing more is written after such a line until a restart.
 - **The open internet.** Nothing in Wye holds off a flood of requests. Put it behind your own backend, a VPN, or a proxy that does that.
 
 If your organization uses Claude Code's HIPAA configuration, know that Anthropic [excludes sessions that go through a gateway](https://code.claude.com/docs/en/llm-gateway-rollout#the-hipaa-configuration-behind-a-gateway) from it.

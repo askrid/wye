@@ -131,6 +131,6 @@ Wye doesn't notice some others, so a cost that looks complete can be too low:
 
 ## The log file
 
-The service that `wye service install` sets up keeps the log at `~/.wye/usage.jsonl`. At 64 MiB it rotates the log, which renames the file, for example to `usage-20261107T091500Z.jsonl`, and starts a new one. The report reads both. Wye never deletes a log, so remove old ones when you no longer want them. Keep copies of the log out of `~/.wye`, because the report counts every `usage-*.jsonl` there.
+The service that `wye service install` sets up keeps the log at `~/.wye/usage.jsonl`. At 64 MiB it rotates the log, which renames the file, for example to `usage-20261107T091500Z.jsonl`, and starts a new one. The report reads both. Wye never deletes a log, so remove old ones when you no longer want them. From 0.3 on, you can move or delete the current one too, and Wye starts a new one. Keep copies of the log out of `~/.wye`, because the report counts every `usage-*.jsonl` there.
 
 `wye serve` prints the lines to its standard output unless `--usage-log` names a file. [Usage records](records.md) explains every field.
