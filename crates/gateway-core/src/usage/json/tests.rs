@@ -74,6 +74,28 @@ fn a_cut_or_odd_body_is_unknown() {
     assert_eq!(scan(Api::Messages, &long).usage().output_tokens, Some(20));
 }
 
+/// Anthropic lists each model call behind an answer, and a search can take
+/// dozens of them.
+#[test]
+fn a_long_list_of_model_calls_is_read() {
+    let with = |calls: usize| {
+        let list = vec![r#"{"type":"message","input_tokens":1000,"output_tokens":100}"#; calls];
+        MESSAGE.replace(
+            r#""service_tier":"standard""#,
+            &format!(r#""iterations":[{}]"#, list.join(",")),
+        )
+    };
+    for size in [1, 1000, usize::MAX] {
+        let mut s = JsonUsageScanner::new(Api::Messages);
+        for piece in with(100).as_bytes().chunks(size) {
+            s.feed(piece);
+        }
+        assert_eq!(s.usage().output_tokens, Some(20), "in pieces of {size}");
+    }
+    let endless = scan(Api::Messages, &with(2000));
+    assert_eq!(endless.status(), UsageStatus::Unknown);
+}
+
 proptest! {
     #[test]
     fn any_chunking_reads_the_same(cuts in proptest::collection::vec(0usize..700, 0..10), responses: bool) {

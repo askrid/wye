@@ -117,7 +117,7 @@ fn malformed_or_oversized_usage_is_unknown() {
         .as_bytes(),
     );
     assert_eq!(s.status(), UsageStatus::Unknown);
-    let big = format!(r#"{{"input_tokens":1,"pad":"{}"}}"#, "p".repeat(4096));
+    let big = format!(r#"{{"input_tokens":1,"pad":"{}"}}"#, "p".repeat(64 * 1024));
     let s = scan(stream("x", "response.completed", &big, "default").as_bytes());
     assert_eq!(s.status(), UsageStatus::Unknown);
 }

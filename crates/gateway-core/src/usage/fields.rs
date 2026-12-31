@@ -6,13 +6,14 @@
 //! everything else, the generated text included.
 
 use super::{
-    MAX_TOOL_NAME_BYTES, ToolCalls, count_tool,
+    MAX_TOOL_NAME_BYTES, MAX_USAGE_LINE_BYTES, ToolCalls, count_tool,
     openai::{OpenAiUsage, openai_tool},
 };
 use crate::json::{Kept, Lexeme, Lexer};
 
-/// Longest `response.usage` object kept; larger marks usage unknown.
-const MAX_USAGE_BYTES: usize = 2 * 1024;
+/// The usage objects that are kept without an allocation. Anthropic's lists
+/// every model call behind an answer, which makes a few of them longer.
+const SHORT_USAGE_BYTES: usize = 2 * 1024;
 /// Longest `model` or `service_tier` kept.
 const MAX_FIELD_BYTES: usize = super::MAX_RECORDED_MODEL_BYTES;
 
@@ -61,7 +62,10 @@ pub(super) struct ResponseFields {
     service_tier: Kept<MAX_FIELD_BYTES>,
     /// The usage object's bytes; empty when absent or `null`.
     /// Inline, so reading a response allocates nothing beyond the scanner.
-    usage: Kept<MAX_USAGE_BYTES>,
+    usage: Kept<SHORT_USAGE_BYTES>,
+    /// All of a usage object that does not fit there. Past
+    /// `MAX_USAGE_LINE_BYTES` it is cut, and the usage unknown.
+    long_usage: Vec<u8>,
     in_usage: bool,
     items: Items,
     in_items: bool,
@@ -149,7 +153,7 @@ impl ResponseFields {
                     if self.in_usage && depth == fields {
                         self.in_usage = false;
                         if let Some(from) = usage_from.take() {
-                            self.usage.push(chunk.get(from..i).unwrap_or_default());
+                            self.keep_usage(chunk.get(from..i).unwrap_or_default());
                         }
                     }
                     if self.in_items && depth == fields + 1 && byte == b'}' {
@@ -182,7 +186,20 @@ impl ResponseFields {
         if self.in_usage
             && let Some(from) = usage_from
         {
-            self.usage.push(chunk.get(from..).unwrap_or_default());
+            self.keep_usage(chunk.get(from..).unwrap_or_default());
+        }
+    }
+
+    fn keep_usage(&mut self, bytes: &[u8]) {
+        if self.long_usage.is_empty() {
+            self.usage.push(bytes);
+            if !self.usage.is_long() {
+                return;
+            }
+            self.long_usage.extend_from_slice(self.usage.bytes());
+        }
+        if self.long_usage.len() <= MAX_USAGE_LINE_BYTES {
+            self.long_usage.extend_from_slice(bytes);
         }
     }
 
@@ -257,10 +274,11 @@ impl ResponseFields {
     /// The raw usage object: `Ok(None)` when absent or `null`; `Err` when
     /// too large or cut off.
     pub(super) fn usage_bytes(&self) -> Result<Option<&[u8]>, ()> {
-        match self.usage.whole() {
-            Some(usage) if !self.in_usage => Ok(Some(usage).filter(|u| !u.is_empty())),
-            _ => Err(()),
+        let usage = self.usage.whole().unwrap_or(&self.long_usage);
+        if self.in_usage || usage.len() > MAX_USAGE_LINE_BYTES {
+            return Err(());
         }
+        Ok(Some(usage).filter(|u| !u.is_empty()))
     }
 
     /// The usage object in OpenAI's shape; `Err` when too large or malformed.
