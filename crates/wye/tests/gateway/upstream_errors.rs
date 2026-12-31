@@ -149,11 +149,15 @@ async fn an_http2_goaway_refusing_the_request_is_goaway_with_its_code() {
     assert_eq!(record["h2_error_code"], "ENHANCE_YOUR_CALM");
 }
 
-/// After the headers Wye cannot answer with its own status: the record is
-/// `truncated`, with why.
+/// After the headers Wye cannot answer with its own status: the record says
+/// whether the response was cut, and why.
 #[tokio::test]
-async fn a_response_that_breaks_after_its_headers_is_truncated_with_why() {
-    for (rest, why) in [("", "closed"), ("no size\r\n", "protocol")] {
+async fn a_record_says_how_a_response_ended() {
+    for (rest, outcome, why) in [
+        ("", "truncated", Some("closed")),
+        ("no size\r\n", "truncated", Some("protocol")),
+        ("0\r\nchecksum: 1\r\n\r\n", "completed", None),
+    ] {
         let addr = by_hand(move |mut stream| async move {
             let head = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
                         transfer-encoding: chunked\r\n\r\n2\r\n{\"\r\n";
@@ -167,9 +171,9 @@ async fn a_response_that_breaks_after_its_headers_is_truncated_with_why() {
         let body = tokio::time::timeout(WAIT, res.into_body().collect())
             .await
             .unwrap();
-        assert!(body.is_err(), "the break reaches the client");
+        assert_eq!(body.is_ok(), why.is_none(), "the client sees the same");
         let record = h.usage_record().await;
-        assert_eq!(record["outcome"], "truncated");
-        assert_eq!(record["upstream_error"], why);
+        assert_eq!(record["outcome"], outcome);
+        assert_eq!(record["upstream_error"].as_str(), why);
     }
 }
