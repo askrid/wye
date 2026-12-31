@@ -1,8 +1,8 @@
 # Contributing
 
-Bug reports, questions and changes are welcome. I maintain Wye alone, so please open an issue before a larger change, and we can see first whether it fits. [The roadmap](docs/roadmap.md) says what I plan to build and what I've decided against. A vulnerability goes [through a private report](SECURITY.md).
+Bug reports, questions and changes are all welcome. I maintain Wye alone, so please open an issue before you start on something large. Then we can find out whether it fits before it has cost you a weekend. [The roadmap](docs/roadmap.md) says what I plan to build and what I decided against. If you have found a vulnerability, please send [a private report](SECURITY.md) instead.
 
-A bug is easiest to find with the output of `wye --version`, your config without its keys, and the request's line from `~/.wye/usage.jsonl`. That line holds no prompt and no key.
+For a bug, it helps me most to have the output of `wye --version`, your config without its keys, and the request's line from `~/.wye/usage.jsonl`. That line holds no prompt and no key.
 
 ## Building and testing
 
@@ -58,7 +58,7 @@ Wye should never be what a request waits for, so GitHub measures a change to the
 
 The benchmark fails when a request or stream fails, or when a number is worse by more than a set margin, twice in a row. For the time added to a small request the margin is 20% plus 40 µs. A single extra allocation per stream event is already too much.
 
-- When it fails, please fix the change or take it back. Don't loosen a test or a margin to get it through.
+- When it fails, please repair the change or take it back. Loosening a test or a margin only leaves the problem to the next person, who is probably me.
 - `scripts/bench.sh gate <commit>` makes the same comparison on your machine. It takes about 10 minutes and keeps every core busy.
 - Some slowdowns are worth it. The commit then says why, with the numbers before and after, and ends with a line such as `Bench-accept: unary_added_p50_us`. That number may be worse until the next release.
 - An optimization goes in when it wins twice in `scripts/bench.sh ab <wye-a> <wye-b>`, which runs two builds in turn and prints every metric. If it makes something else worse, the commit says why it's worth it.
@@ -72,6 +72,7 @@ The benchmark fails when a request or stream fails, or when a number is worse by
 - A change and its documentation go in one commit.
 - Each fact has one home, and other pages link to it. The settings live in `examples/wye.toml`, which the site turns into its Configuration page. Tests check that every setting is in it, and that every config in the documentation loads.
 - The site shows `main`. Something that isn't released yet says which version brings it.
+- Write as you would explain it to a guest, in whole sentences and plain words. Say what you don't know as plainly as what you know.
 - Describe what exists. Plans belong in the roadmap.
 - Take commands, output and messages from the program, not from memory.
 - Don't claim a speed without published results that others can repeat, and say when a number comes from a test.
