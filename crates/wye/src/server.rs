@@ -87,6 +87,8 @@ const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
 /// 2. Grace: the listener closes and active requests get the shutdown grace
 ///    period to finish; the rest are cancelled.
 ///
+/// Both end early when `stop_now` resolves, which is polled only then.
+///
 /// Returns whether the usage log was written out soon after that. If not,
 /// `usage_out` is not draining (a log reader that stopped): a write to it may
 /// block a thread for good, so the caller should not wait on one.
@@ -94,6 +96,7 @@ pub async fn serve(
     listener: TcpListener,
     gateway: Arc<Gateway>,
     shutdown: impl Future<Output = ()>,
+    stop_now: impl Future<Output = ()>,
     usage_out: UsageOut<impl AsyncWrite + Send + Unpin + 'static>,
 ) -> bool {
     let (log, writer) = UsageLog::start(usage_out, gateway.sinks());
@@ -152,12 +155,20 @@ pub async fn serve(
 
     accept_until(&listener, &slots, &mut connections, &accept, shutdown).await;
     gateway.start_draining();
-    let drain = tokio::time::sleep(gateway.drain_delay);
-    accept_until(&listener, &slots, &mut connections, &accept, drain).await;
+    tokio::pin!(stop_now);
+    let drain = tokio::time::timeout(gateway.drain_delay, &mut stop_now);
+    let drained = accept_until(&listener, &slots, &mut connections, &accept, drain).await;
 
     drop(listener);
     stopping.store(true, Ordering::Relaxed);
-    let _ = tokio::time::timeout(gateway.shutdown_grace, graceful.shutdown()).await;
+    // Unless it was to stop while it drained.
+    if drained.is_err() {
+        let grace = tokio::time::timeout(gateway.shutdown_grace, graceful.shutdown());
+        tokio::select! {
+            _ = grace => {}
+            () = stop_now => {}
+        }
+    }
     // Past the grace period: cancel what is left. Dropping a connection drops
     // its response bodies, which closes their upstream requests.
     connections.shutdown().await;
@@ -169,10 +180,11 @@ pub async fn serve(
         .is_ok()
 }
 
-/// Serves `listener` with `accept` until `stop` resolves, reaping finished
-/// connections so the set stays as large as the live ones. A connection is
-/// accepted only with one of `slots`, which its task holds.
-async fn accept_until<T: 'static>(
+/// Serves `listener` with `accept` until `stop` resolves, whose output it
+/// returns, reaping finished connections so the set stays as large as the
+/// live ones. A connection is accepted only with one of `slots`, which its
+/// task holds.
+async fn accept_until<T: 'static, S>(
     listener: &TcpListener,
     slots: &Arc<Semaphore>,
     connections: &mut JoinSet<T>,
@@ -181,8 +193,8 @@ async fn accept_until<T: 'static>(
         OwnedSemaphorePermit,
         std::io::Result<(TcpStream, SocketAddr)>,
     ) -> bool,
-    stop: impl Future<Output = ()>,
-) {
+    stop: impl Future<Output = S>,
+) -> S {
     tokio::pin!(stop);
     // Cancel safety: a slot dropped before its accept returns is released,
     // and `acquire_owned`, `accept`, and `join_next` lose nothing when
@@ -195,13 +207,13 @@ async fn accept_until<T: 'static>(
                 let slot = Arc::clone(slots).acquire_owned().await;
                 (slot, listener.accept().await)
             } => {
-                let (Ok(slot), accepted) = accepted else { break };
+                let (Ok(slot), accepted) = accepted else { return stop.await };
                 if accept(connections, slot, accepted) {
                     tokio::time::sleep(ACCEPT_ERROR_PAUSE).await;
                 }
             },
             Some(_) = connections.join_next() => {}
-            () = &mut stop => break,
+            stopped = &mut stop => return stopped,
         }
     }
 }

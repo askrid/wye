@@ -4,7 +4,7 @@ static ALLOCATOR: wye::alloc_stats::Counting = wye::alloc_stats::Counting;
 
 use std::{error::Error, ffi::OsString, path::Path, process::ExitCode, sync::Arc, time::Duration};
 
-use gateway_core::config::Config;
+use gateway_core::{config::Config, duration::show};
 use wye::{
     Gateway, Resources, UsageFile, UsageOut,
     cli::{
@@ -154,7 +154,15 @@ fn serve(config: Config, path: &Path, usage_log: Option<&Path>) -> Result<(), Bo
             listener.local_addr()?,
             path.display()
         ));
-        let flushed = wye::serve(listener, gateway, shutdown_signal(), usage_out).await;
+        let longest = config.server.drain_delay + config.server.shutdown_grace;
+        let shutdown = async {
+            stop_signal().await;
+            wye::message(format_args!(
+                "stopping; open requests have {} to finish (a second Ctrl-C ends them now)",
+                show(longest)
+            ));
+        };
+        let flushed = wye::serve(listener, gateway, shutdown, stop_signal(), usage_out).await;
         Ok::<_, Box<dyn Error>>(flushed)
     })?;
     // A write to a stdout nobody reads blocks its thread for good: dropping the
@@ -167,7 +175,9 @@ fn serve(config: Config, path: &Path, usage_log: Option<&Path>) -> Result<(), Bo
     Ok(())
 }
 
-async fn shutdown_signal() {
+/// Resolves when the process is asked to stop: by Ctrl-C, or by the SIGTERM
+/// of a service manager.
+async fn stop_signal() {
     #[cfg(unix)]
     {
         let Ok(mut term) =

@@ -239,6 +239,7 @@ impl Harness {
             async move {
                 let _ = shutdown_rx.await;
             },
+            std::future::pending(),
             UsageOut::Stream(usage_out),
         ));
         Self {

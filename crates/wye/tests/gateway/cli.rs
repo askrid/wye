@@ -14,6 +14,11 @@ use super::harness::*;
 /// How long a `wye` process may stay silent when a test waits for its output.
 const OUTPUT_WAIT: Duration = Duration::from_secs(30);
 
+/// What `wye serve` says after the first signal, with the default grace.
+#[cfg(unix)]
+const STOPPING: &str =
+    "wye: stopping; open requests have 30s to finish (a second Ctrl-C ends them now)";
+
 /// `wye`, without the caller's gateway and token.
 fn wye() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_wye"));
@@ -524,6 +529,7 @@ async fn a_failing_export_says_why_once() {
         [
             refused("logs"),
             refused("traces"),
+            STOPPING.into(),
             refused("metrics"),
             "wye: stopped".into()
         ]
@@ -554,9 +560,36 @@ async fn a_hanging_collector_doesnt_spoil_a_clean_stop() {
     })
     .await
     .unwrap();
-    assert_eq!(said, ["wye: stopped"]);
+    assert_eq!(said, [STOPPING, "wye: stopped"]);
     // Its log record and its span.
     assert_eq!(log, r#"{"event":"otlp_dropped","v":3,"records":2}"#);
+}
+
+/// The first signal lets an open request finish, for up to half a minute. The
+/// second ends it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_second_signal_stops_at_once() {
+    let hang: Handler = Arc::new(|_| Box::pin(std::future::pending()));
+    let (upstream, hits) = spawn_counted(hang).await;
+    let dir = TempDir::new("second-signal");
+    let mut running = serve(&dir, upstream, &[]);
+    let said = tokio::task::spawn_blocking(move || {
+        let mut said = running.stderr_lines();
+        let _open = post(listens_on(&said.next().unwrap()));
+        while hits.load(Ordering::Relaxed) == 0 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        running.terminate();
+        assert_eq!(said.next().unwrap(), STOPPING);
+        let asked = std::time::Instant::now();
+        running.terminate();
+        let rest: Vec<_> = said.collect();
+        assert!(asked.elapsed() < OUTPUT_WAIT / 3, "{:?}", asked.elapsed());
+        assert!(running.0.wait().unwrap().success());
+        rest
+    });
+    assert_eq!(said.await.unwrap(), ["wye: stopped"]);
 }
 
 /// The policy tests of the team and app examples pass against their configs.

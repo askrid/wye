@@ -34,6 +34,7 @@
 - A trace shows a tool call once, also if its request is tried again.
 - Metrics of several gateways no longer mix. Each sends a `service.instance.id` of its own.
 - If a collector doesn't take the records, the gateway's messages say why. Until now they were only counted.
+- A second Ctrl-C stops `wye serve` at once. The first one says how long open requests have to finish. Until now it said nothing, and the second did nothing.
 - A signing key that anyone can sign for, such as one of only zeros, is an error.
 - A port in an address that isn't 1 to 65535 is an error. Wye took `https://example.com:99999` for port 443.
 - An error at the start always names the upstream it is about.
