@@ -458,7 +458,8 @@ mod tests {
     use super::*;
     use crate::cli::files::CONFIG_FILE;
 
-    const KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    /// The public key of RFC 8037, appendix A.
+    const KEY: &str = "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo";
 
     fn options(shared: bool, keys: &[&str], config: &Path) -> InitOptions {
         InitOptions {

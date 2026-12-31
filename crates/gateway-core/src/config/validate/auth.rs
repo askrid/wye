@@ -119,6 +119,12 @@ fn validate_own(audience: String, raw_keys: Vec<String>) -> Result<OwnIssuer, Co
                 "signing_keys[{i}] is not an Ed25519 public key, 32 bytes in unpadded base64url"
             )));
         };
+        if crate::token::anyone_can_sign(&key.ed25519_public_key) {
+            return Err(err(format!(
+                "signing_keys[{i}] is no real key, anyone can sign for it; `wye token keygen` \
+                 makes one"
+            )));
+        }
         if keys
             .iter()
             .any(|k| k.ed25519_public_key == key.ed25519_public_key)

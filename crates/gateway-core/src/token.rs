@@ -388,5 +388,16 @@ pub(crate) fn decode_public_key(encoded: &str) -> Option<[u8; 32]> {
     B64.decode(encoded).ok()?.try_into().ok()
 }
 
+/// Whether anyone can sign for `key`. Ed25519 has a few such keys, and 32
+/// zero bytes, which someone may write for the time being, are one. A
+/// signature made without a private key is valid for at least every eighth
+/// message there, and never for a real key.
+pub(crate) fn anyone_can_sign(key: &[u8; 32]) -> bool {
+    let mut forged = [0; 64];
+    forged[0] = 1;
+    let key = VerifyKey::ed25519(*key);
+    (0..64).any(|message: u8| key.verify(&[message], &forged))
+}
+
 #[cfg(test)]
 mod tests;

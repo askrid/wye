@@ -55,6 +55,26 @@ fn auth_allows_network_listen_and_validates_keys() {
         ),
         "auth: signing_keys[1] is listed twice"
     );
+    // The points of small order: 1, 4, 2 and 8. The first two are what
+    // someone may write until there is a key.
+    for weak in [
+        "0100000000000000000000000000000000000000000000000000000000000000",
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+    ] {
+        let bytes: Vec<u8> = (0..32)
+            .map(|i| u8::from_str_radix(&weak[2 * i..2 * i + 2], 16).unwrap())
+            .collect();
+        let key_of = crate::token::encode_public_key(&bytes);
+        assert_eq!(
+            error(key, &format!("signing_keys = [\"{key_of}\"]")),
+            "auth: signing_keys[0] is no real key, anyone can sign for it; \
+             `wye token keygen` makes one",
+            "{weak}"
+        );
+    }
     // Wye's own tokens always name the issuer "wye", and keys need no id.
     assert!(error(key, &format!("{keys}\nissuer = \"wye\"")).contains("unknown field"));
     let table =

@@ -248,12 +248,14 @@ mod tests {
 
     use super::*;
 
+    /// The public key of RFC 8037, appendix A.
+    const OTHER_KEY: &str = "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo";
+
     fn config(extra: &str, public: &str) -> Config {
         Config::from_toml_str(&format!(
             "[server]\nlisten = \"0.0.0.0:8080\"\n\
              [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nprovider_key = {{ env = \"K\" }}\n\
-             [auth]\naudience = \"team\"\n{extra}\nsigning_keys = [\"{}\", \"{public}\"]\n",
-            "A".repeat(43),
+             [auth]\naudience = \"team\"\n{extra}\nsigning_keys = [\"{OTHER_KEY}\", \"{public}\"]\n",
         ))
         .unwrap()
     }
