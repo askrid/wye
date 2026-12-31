@@ -117,6 +117,11 @@ pub(super) fn write_record_attributes(buf: &mut Vec<u8>, line: &Line<'_>) {
                 "wye.response_headers_ms",
                 line.response_headers_ms.map(Value::Double),
             ),
+            (
+                "gen_ai.response.time_to_first_chunk",
+                // In seconds there.
+                line.first_token_ms.map(|ms| Value::Double(ms / 1000.0)),
+            ),
             (attr::UPSTREAM, line.upstream.map(Value::Str)),
             (attr::SUBJECT, line.subject.map(Value::Str)),
             ("wye.client", line.client.map(Value::Str)),
@@ -415,6 +420,19 @@ mod tests {
 
         let random = spans(&line(None, None));
         assert_ne!(random[0]["traceId"], trace);
+    }
+
+    /// The convention wants seconds, and the log has milliseconds.
+    #[test]
+    fn the_time_to_the_first_token_is_in_seconds() {
+        let line = Line {
+            first_token_ms: Some(1_250.0),
+            ..line(None, None)
+        };
+        let span = &spans(&line)[0];
+        let mut attributes = span["attributes"].as_array().unwrap().iter();
+        let time = attributes.find(|a| a["key"] == "gen_ai.response.time_to_first_chunk");
+        assert_eq!(time.unwrap()["value"]["doubleValue"], 1.25);
     }
 
     #[test]

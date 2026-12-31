@@ -149,6 +149,40 @@ async fn usage_records_carry_claude_code_agent_headers() {
     assert_eq!(h.usage_record().await["cache_miss"], "compaction");
 }
 
+/// The headers can come long before the first words, and the last words long
+/// after them.
+#[tokio::test]
+async fn a_stream_is_timed_to_its_first_token() {
+    const LATER: Duration = Duration::from_millis(30);
+    let (chunks_tx, chunks_rx) = mpsc::channel::<Bytes>(1);
+    let h = Harness::provider_key(once(chunks_rx, |rx| async { sse(channel(rx)) })).await;
+    let (start, rest) = USAGE_STREAM.split_at(USAGE_STREAM.find("event: content_block").unwrap());
+    let (words, end) = rest.split_at(rest.find("event: message_delta").unwrap());
+    let send = |part: &'static str| chunks_tx.send(Bytes::from_static(part.as_bytes()));
+
+    send(start).await.unwrap();
+    let mut body = h.send(messages(), "{}").await.into_body();
+    next_frame(&mut body).await;
+    for part in [words, end] {
+        tokio::time::sleep(LATER).await;
+        send(part).await.unwrap();
+        next_frame(&mut body).await;
+    }
+    drop(body);
+
+    let record = h.usage_record().await;
+    let ms = |field: &str| record[field].as_f64().unwrap();
+    let times = [
+        ms("response_headers_ms"),
+        ms("first_token_ms"),
+        ms("duration_ms"),
+    ];
+    let [headers, first_token, all] = times;
+    let later = LATER.as_secs_f64() * 1000.0;
+    assert!(first_token - headers >= later, "{times:?}");
+    assert!(all - first_token >= later, "{times:?}");
+}
+
 #[tokio::test]
 async fn cancelled_stream_logs_partial_usage() {
     let (chunks_tx, chunks_rx) = mpsc::channel::<Bytes>(1);
@@ -358,6 +392,8 @@ async fn non_streaming_json_responses_report_usage() {
     assert_eq!(record["input_tokens"], 12);
     assert_eq!(record["output_tokens"], 34);
     assert_eq!(record["tool_calls"]["Read"], 1);
+    // It all came at once.
+    assert!(record.get("first_token_ms").is_none(), "{record}");
 }
 
 #[tokio::test]

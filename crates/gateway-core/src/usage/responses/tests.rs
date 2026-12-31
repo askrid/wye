@@ -50,6 +50,36 @@ fn reads_usage_model_and_tool_calls() {
     assert_eq!(tools, [("shell", 1), ("web_search", 1)]);
 }
 
+/// The first token is the first of the model's own words, whatever else the
+/// stream has said before.
+#[test]
+fn output_begins_with_text_thinking_or_a_tool_call() {
+    let item = |item: &str| {
+        (
+            "output_item.added",
+            format!(r#""item":{{"id":"i",{item}}}"#),
+        )
+    };
+    let part = |event, part: &str| (event, part.to_owned());
+    for ((event, data), expected) in [
+        (part("created", r#""response":{"model":"gpt-5.5"}"#), false),
+        (part("in_progress", r#""response":{}"#), false),
+        (item(r#""type":"reasoning","summary":[]"#), false),
+        (item(r#""type":"message","content":[]"#), false),
+        (part("content_part.added", r#""part":{"text":""}"#), false),
+        (item(r#""type":"function_call","name":"shell""#), true),
+        (item(r#""type":"web_search_call""#), true),
+        (part("output_text.delta", r#""delta":"Hi""#), true),
+        (
+            part("reasoning_summary_text.delta", r#""delta":"Hm""#),
+            true,
+        ),
+    ] {
+        let event = format!("event: response.{event}\ndata: {{{data}}}\n\n");
+        assert_eq!(scan(event.as_bytes()).has_output(), expected, "{event}");
+    }
+}
+
 #[test]
 fn cache_writes_are_not_ordinary_input() {
     // The example of OpenAI's prompt caching guide.

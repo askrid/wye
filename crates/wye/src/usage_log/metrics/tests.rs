@@ -127,7 +127,7 @@ wye_requests_total{http_route="/v1/messages",wye_upstream="a",http_response_stat
 wye_requests_total{http_route="/v1/messages",http_response_status_code="400",wye_outcome="completed"} 2
 "#
     );
-    let (duration, after) = after.split_once("# HELP wye_tokens_").unwrap();
+    let (duration, after) = after.split_once("# HELP wye_time_to_first_").unwrap();
     let (_, second) = duration
         .split_once("_count{http_route=\"/v1/messages\",wye_outcome=\"upstream_error\"} 1\n")
         .unwrap();
@@ -153,8 +153,14 @@ wye_request_duration_seconds_sum{*} 400.05
 wye_request_duration_seconds_count{*} 2
 "#
     );
-    let after: Vec<_> = after.lines().filter(|line| !line.contains('#')).collect();
     let of = r#"gen_ai_response_model="m",wye_request_class="compaction",wye_upstream="a""#;
+    let (first_token, after) = after.split_once("# HELP wye_tokens_").unwrap();
+    let sum_and_count = r#"wye_time_to_first_token_seconds_sum{*} 0.001
+wye_time_to_first_token_seconds_count{*} 1
+"#;
+    let first_token = first_token.replace(of, "*");
+    assert!(first_token.ends_with(sum_and_count), "{first_token}");
+    let after: Vec<_> = after.lines().filter(|line| !line.contains('#')).collect();
     assert_eq!(
         after[1..].join("\n").replace(of, "*"),
         r#"wye_tokens_total{gen_ai_token_type="input",*} 1
@@ -179,6 +185,7 @@ wye_requests_active 1"#
         not_counters,
         [
             "wye_request_duration_seconds histogram",
+            "wye_time_to_first_token_seconds histogram",
             "wye_requests_active gauge"
         ]
     );
@@ -284,6 +291,36 @@ fn providers_and_request_classes_split_a_model() {
     let costs = costs.as_array().unwrap().iter();
     let costs: Vec<_> = costs.map(|point| &point["asDouble"]).collect();
     assert_eq!(costs, [2.0, 1.0, 1.0]);
+}
+
+/// Answers that aren't streamed have none.
+#[test]
+fn first_tokens_are_timed_by_model_and_provider() {
+    let answered = |upstream, first_token_ms| Line {
+        upstream: Some(upstream),
+        first_token_ms,
+        ..line("/v1/messages", 200, 3_000.0, Some("m"))
+    };
+    let metrics = counted(&[
+        answered("a", Some(250.0)),
+        answered("a", None),
+        answered("b", None),
+        answered("c", Some(40.0)),
+        answered("a", Some(1_500.0)),
+    ]);
+    let times = exported(&metrics, "wye.time_to_first_token");
+    assert_eq!(times["unit"], "s");
+    let points = times["histogram"]["dataPoints"].as_array().unwrap().iter();
+    let points: Vec<_> = points
+        .map(|point| {
+            let upstream = &point["attributes"][2]["value"]["stringValue"];
+            serde_json::json!([upstream, point["count"], point["sum"]])
+        })
+        .collect();
+    assert_eq!(
+        serde_json::json!(points),
+        serde_json::json!([["a", "2", 1.75], ["c", "1", 0.04]])
+    );
 }
 
 /// Zero would say that it was free.

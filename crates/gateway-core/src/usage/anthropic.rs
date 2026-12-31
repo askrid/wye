@@ -8,7 +8,7 @@ use serde::{
     de::{IgnoredAny, MapAccess, SeqAccess, Visitor},
 };
 
-use super::Usage;
+use super::{Usage, output::Output};
 
 /// A string borrowed from the event, owned only when it has escapes. serde
 /// borrows a `Cow` field, but not one inside an `Option`, so an optional
@@ -50,6 +50,11 @@ pub(super) struct ContentBlock<'a> {
     #[serde(rename = "type")]
     pub(super) kind: &'a str,
     pub(super) name: Option<&'a str>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct BlockDeltaData {
+    pub(super) delta: Output,
 }
 
 #[derive(Deserialize)]

@@ -25,8 +25,8 @@ mod prometheus;
 
 /// Attribute sets kept per metric.
 const MAX_SERIES: usize = 256;
-/// Upper bounds of the request duration buckets, in seconds. Model requests
-/// run from milliseconds (cached errors) to minutes (long streams).
+/// Upper bounds of the buckets for a request's times, in seconds. Requests run
+/// from milliseconds (an error) to minutes (a long stream).
 const DURATION_BOUNDS: [f64; 14] = [
     0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 300.0,
 ];
@@ -114,7 +114,7 @@ struct DurationSeries {
     times: Histogram,
 }
 
-/// How long requests took, in seconds.
+/// How long something took, in seconds.
 #[derive(Default)]
 struct Histogram {
     /// How many are within each of [`DURATION_BOUNDS`] and over the one
@@ -130,6 +130,10 @@ impl Histogram {
             *count += 1;
         }
         self.sum += seconds;
+    }
+
+    fn is_empty(&self) -> bool {
+        self.buckets.iter().all(|&count| count == 0)
     }
 }
 
@@ -147,6 +151,8 @@ struct ModelSeries {
     tokens: [u64; TOKEN_KINDS.len()],
     /// In pico-USD, exported as USD.
     cost: u64,
+    /// To the first token of each streamed answer.
+    first_token: Histogram,
 }
 
 struct UpgradeKey {
@@ -271,10 +277,14 @@ impl Counts {
                 request_class: line.request_class,
                 tokens: Default::default(),
                 cost: 0,
+                first_token: Histogram::default(),
             },
         );
         let Some(used) = used else { return };
         used.cost = used.cost.saturating_add(line.cost.unwrap_or(0));
+        if let Some(ms) = line.first_token_ms {
+            used.first_token.add(ms / 1000.0);
+        }
         let counts = [
             line.input_tokens,
             line.output_tokens,

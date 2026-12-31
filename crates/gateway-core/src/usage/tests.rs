@@ -58,6 +58,7 @@ fn every_two_way_split_gives_the_same_result() {
         let s = scan(&[a, b]);
         assert_eq!(s.usage(), EXPECTED, "split at {at}");
         assert_eq!(s.status(), UsageStatus::Complete, "split at {at}");
+        assert!(s.has_output(), "split at {at}");
     }
 }
 
@@ -124,13 +125,62 @@ fn oversized_usage_event_is_unknown_and_bounded() {
 #[test]
 fn long_lines_of_other_events_are_not_kept() {
     let mut s = MessagesUsageScanner::new();
-    s.feed(b"event: content_block_delta\ndata: ");
-    s.feed(&vec![b'x'; 100_000]);
-    assert!(s.lines.line.len() <= CLASSIFY_PREFIX_BYTES);
-    s.feed(b"\n\n");
-    s.feed(STREAM.as_bytes());
-    assert_eq!(s.usage(), EXPECTED);
-    assert_eq!(s.status(), UsageStatus::Complete);
+    // The first words can be in the first delta, so more is kept until then.
+    for limit in [MAX_BLOCK_LINE_BYTES, CLASSIFY_PREFIX_BYTES] {
+        s.feed(b"event: content_block_delta\ndata: ");
+        s.feed(&vec![b'x'; 100_000]);
+        assert!(s.lines.line.len() <= limit);
+        s.feed(b"\n\n");
+        s.feed(STREAM.as_bytes());
+        assert_eq!(s.usage(), EXPECTED);
+        assert_eq!(s.status(), UsageStatus::Complete);
+    }
+}
+
+/// The first token is the first of the model's own words, whatever else the
+/// stream has said before.
+#[test]
+fn output_begins_with_text_thinking_or_a_tool_call() {
+    let start = STREAM.split_inclusive("\n\n").next().unwrap();
+    let block = |part: &str| {
+        (
+            "content_block_start",
+            format!(r#""content_block":{{{part}}}"#),
+        )
+    };
+    let delta = |part: &str| ("content_block_delta", format!(r#""delta":{{{part}}}"#));
+    assert!(!scan(&[start.as_bytes()]).has_output());
+    for ((event, part), expected) in [
+        (block(r#""type":"text","text":"""#), false),
+        (block(r#""type":"thinking","thinking":"""#), false),
+        (block(r#""type":"tool_use","name":"Bash""#), true),
+        (
+            block(r#""type":"server_tool_use","name":"web_search""#),
+            true,
+        ),
+        (delta(r#""type":"text_delta","text":"""#), false),
+        (delta(r#""type":"text_delta","text":"\n""#), true),
+        (delta(r#""type":"thinking_delta","thinking":"Hm""#), true),
+        // Thinking that the model doesn't show.
+        (
+            delta(r#""type":"thinking_delta","thinking":"","estimated_tokens":50"#),
+            false,
+        ),
+        (
+            delta(r#""type":"signature_delta","signature":"EqoB""#),
+            false,
+        ),
+        (
+            delta(r#""type":"citations_delta","citation":{"cited_text":"x"}"#),
+            true,
+        ),
+        (delta(r#""type":["#), false),
+    ] {
+        let event = format!("event: {event}\ndata: {{\"index\":0,{part}}}\n\n");
+        let s = scan(&[start.as_bytes(), event.as_bytes()]);
+        assert_eq!(s.has_output(), expected, "{event}");
+        assert_eq!(s.status(), UsageStatus::Partial, "{event}");
+    }
 }
 
 fn tool_block(index: usize, name: &str) -> String {

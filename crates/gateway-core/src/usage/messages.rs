@@ -1,14 +1,15 @@
 //! The usage scanner for Anthropic Messages streams. It reads the forwarded
 //! bytes without changing, delaying, or copying them: it keeps at most one
 //! partial line, parses JSON only for the two events that carry usage
-//! (`message_start` and `message_delta`) and for `content_block_start` (once
-//! per content block, to count `tool_use` blocks by tool name), and skips
-//! every other event after reading its line prefix.
+//! (`message_start` and `message_delta`), for `content_block_start` (once
+//! per content block, to count `tool_use` blocks by tool name), and for
+//! `content_block_delta` until one brings output. It skips every other event
+//! after reading its line prefix.
 
 use super::{
-    CLASSIFY_PREFIX_BYTES, Lines, MAX_BLOCK_START_LINE_BYTES, MAX_USAGE_LINE_BYTES, Scanned,
-    ToolCalls, Usage, UsageStatus,
-    anthropic::{BlockStartData, DeltaData, StartData},
+    CLASSIFY_PREFIX_BYTES, Lines, MAX_BLOCK_LINE_BYTES, MAX_USAGE_LINE_BYTES, Scanned, ToolCalls,
+    Usage, UsageStatus,
+    anthropic::{BlockDeltaData, BlockStartData, DeltaData, StartData},
     count_tool, record_model,
 };
 
@@ -19,6 +20,8 @@ enum Event {
     MessageStart,
     MessageDelta,
     ContentBlockStart,
+    /// Only until there is output.
+    ContentBlockDelta,
 }
 
 /// Incremental usage scanner for one Anthropic Messages stream.
@@ -33,6 +36,7 @@ pub struct MessagesUsageScanner {
     pub(super) tools: Option<Box<ToolCalls>>,
     saw_start: bool,
     saw_delta: bool,
+    has_output: bool,
     /// A usage event could not be read; the counts are not trustworthy.
     corrupt: bool,
 }
@@ -55,7 +59,7 @@ impl MessagesUsageScanner {
         match self.event {
             Event::Other => CLASSIFY_PREFIX_BYTES,
             Event::MessageStart | Event::MessageDelta => MAX_USAGE_LINE_BYTES,
-            Event::ContentBlockStart => MAX_BLOCK_START_LINE_BYTES,
+            Event::ContentBlockStart | Event::ContentBlockDelta => MAX_BLOCK_LINE_BYTES,
         }
     }
 
@@ -68,6 +72,7 @@ impl MessagesUsageScanner {
                 b"message_start" => Event::MessageStart,
                 b"message_delta" => Event::MessageDelta,
                 b"content_block_start" => Event::ContentBlockStart,
+                b"content_block_delta" if !self.has_output => Event::ContentBlockDelta,
                 _ => Event::Other,
             };
         } else if let Some(data) = line.strip_prefix(b"data:") {
@@ -75,8 +80,9 @@ impl MessagesUsageScanner {
                 return;
             }
             if truncated {
-                // An oversized block start is not a tool call; usage is not affected.
-                self.corrupt |= self.event != Event::ContentBlockStart;
+                // Only these two carry usage. An oversized block start is not a
+                // tool call.
+                self.corrupt |= matches!(self.event, Event::MessageStart | Event::MessageDelta);
                 return;
             }
             self.read_data(data.trim_ascii());
@@ -108,14 +114,19 @@ impl MessagesUsageScanner {
             // Borrowed parse: no allocation. A name with escapes fails to
             // borrow and is skipped, like any malformed block start.
             Event::ContentBlockStart => {
-                if let Ok(start) = serde_json::from_slice::<BlockStartData<'_>>(data)
-                    && start.content_block.kind == "tool_use"
-                {
-                    count_tool(
-                        &mut self.tools,
-                        start.content_block.name.unwrap_or_default(),
-                    );
+                let Ok(start) = serde_json::from_slice::<BlockStartData<'_>>(data) else {
+                    return;
+                };
+                let block = start.content_block;
+                // Only the call of a tool has a name.
+                self.has_output |= block.name.is_some();
+                if block.kind == "tool_use" {
+                    count_tool(&mut self.tools, block.name.unwrap_or_default());
                 }
+            }
+            Event::ContentBlockDelta => {
+                let block = serde_json::from_slice::<BlockDeltaData>(data);
+                self.has_output |= block.is_ok_and(|block| block.delta.0);
             }
             Event::Other => {}
         }
@@ -138,6 +149,11 @@ impl MessagesUsageScanner {
             (false, _, true) => UsageStatus::Complete,
             (false, true, false) => UsageStatus::Partial,
         }
+    }
+
+    /// Whether the model has said anything yet.
+    pub fn has_output(&self) -> bool {
+        self.has_output
     }
 
     /// What the scan saw, once the stream has ended.

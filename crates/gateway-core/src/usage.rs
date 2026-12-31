@@ -11,6 +11,7 @@ mod fields;
 mod json;
 mod messages;
 mod openai;
+mod output;
 mod responses;
 
 pub use chat::ChatUsageScanner;
@@ -25,9 +26,10 @@ use crate::api::Api;
 pub(crate) const MAX_USAGE_LINE_BYTES: usize = 64 * 1024;
 /// Bytes kept from lines of other events: enough to recognize `event:` lines.
 const CLASSIFY_PREFIX_BYTES: usize = 32;
-/// Longest `content_block_start` data line read; a `tool_use` start carries
-/// an empty `input`, so longer lines are other block types and are skipped.
-const MAX_BLOCK_START_LINE_BYTES: usize = 4 * 1024;
+/// Longest data line of a content block read. A `tool_use` start carries an
+/// empty `input`, and a delta is a few words, so longer lines are other block
+/// types and signatures, which are skipped.
+const MAX_BLOCK_LINE_BYTES: usize = 4 * 1024;
 /// Distinct tool names counted per response; further ones count as overflow.
 pub(crate) const MAX_TOOL_NAMES: usize = 8;
 /// Longest tool name counted by name.
@@ -212,6 +214,17 @@ impl UsageScanner {
             Self::Chat(s) => s.feed(chunk),
             Self::Json(s) => s.feed(chunk),
             Self::Mute => {}
+        }
+    }
+
+    /// Whether a stream has brought any of the model's own words so far: text,
+    /// thinking or a tool call.
+    pub fn has_output(&self) -> bool {
+        match self {
+            Self::Messages(s) => s.has_output(),
+            Self::Responses(s) => s.has_output(),
+            Self::Chat(s) => s.has_output(),
+            Self::Json(_) | Self::Mute => false,
         }
     }
 

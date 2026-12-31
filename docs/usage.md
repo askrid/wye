@@ -118,6 +118,19 @@ These have no cost in the log:
 - images and sound, which have several prices, such as one for the words in a prompt and another for the pictures (the log has their tokens if the provider reports them)
 - batches, videos and fine-tuning, which the provider bills some time after the request that started them, so the report can't add a `+` for them either
 
+## Time to the first token
+
+From Wye 0.3 on, the log also says how long it took until a streamed answer brought its first text, thinking or tool call. This prints the median for each provider and model, in milliseconds:
+
+```bash
+jq -sr 'map(select(.first_token_ms)) | group_by([.upstream, .model])[]
+  | [.[0].upstream, .[0].model,
+     (map(.first_token_ms) | sort[length / 2 | floor])]
+  | @tsv' ~/.wye/usage.jsonl
+```
+
+Claude models from 4.7 on [don't show their thinking](https://platform.claude.com/docs/en/build-with-claude/streaming#thinking-delta) unless the program asks for it. Their first token then comes after the thinking, so the time includes it.
+
 ## The log file
 
 Wye keeps the log at `~/.wye/usage.jsonl`. At 64 MiB it rotates the log, which renames the file, for example to `usage-20261107T091500Z.jsonl`, and starts a new one. The report reads both. Wye never deletes a log, so remove old ones when you no longer want them. From 0.3 on, you can move or delete the current one too, and Wye starts a new one.

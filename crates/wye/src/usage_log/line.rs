@@ -69,6 +69,9 @@ pub(super) struct Line<'a> {
     pub(super) duration_ms: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) response_headers_ms: Option<f64>,
+    /// To the first text, thinking or tool call of a streamed answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) first_token_ms: Option<f64>,
     /// The route upstream; absent when refused before one was chosen.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) upstream: Option<&'a str>,
@@ -161,6 +164,7 @@ impl Line<'_> {
             h2_error_code: None,
             duration_ms: 0.0,
             response_headers_ms: None,
+            first_token_ms: None,
             upstream: None,
             subject: None,
             client: None,
@@ -214,6 +218,7 @@ pub(super) fn with_full(take: impl FnOnce(&Line<'_>)) {
         outcome: Outcome::UpstreamError(UpstreamError::Closed),
         upstream_error: Some("closed"),
         duration_ms: 1.5,
+        first_token_ms: Some(1.0),
         upstream: Some("a"),
         subject: Some("alice"),
         client: Some("codex"),
@@ -305,6 +310,11 @@ pub(super) fn line<'a>(r: &'a Record, context: &Context<'a>) -> Line<'a> {
             .and_then(UpstreamError::h2_error_code),
         duration_ms: ms(r.duration),
         response_headers_ms: r.seen.as_ref().map(|seen| ms(seen.headers_after)),
+        first_token_ms: r
+            .seen
+            .as_ref()
+            .and_then(|seen| seen.first_token_after)
+            .map(ms),
         upstream: r.info.upstream.as_deref(),
         subject: r.info.identity.as_ref().map(|i| &*i.subject),
         client: headers

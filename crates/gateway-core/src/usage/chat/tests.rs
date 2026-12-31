@@ -59,6 +59,51 @@ fn without_include_usage_the_usage_is_unknown() {
     assert_eq!(s.model(), Some("gpt-5.5"), "from the first chunk");
 }
 
+/// The first token is the first of the model's own words. Services with the
+/// same API have fields of their own for its thinking.
+#[test]
+fn output_begins_with_text_thinking_or_a_tool_call() {
+    let call = |function: &str| {
+        let call = format!(r#"{{"index":0,"id":"c","type":"function","function":{{{function}}}}}"#);
+        format!(r#"{{"delta":{{"tool_calls":[{call}]}}}}"#)
+    };
+    for (choice, expected) in [
+        ("", false),
+        (
+            r#"{"delta":{"role":"assistant","content":"","refusal":null}}"#,
+            false,
+        ),
+        (
+            r#"{"delta":{"content":null,"reasoning_details":[]}}"#,
+            false,
+        ),
+        (
+            r#"{"delta":{},"finish_reason":"stop","logprobs":{"token":"x"}}"#,
+            false,
+        ),
+        (r#"{"delta":{"content":"Hi"}}"#, true),
+        (r#"{"delta":{"content":"","reasoning_content":"Hm"}}"#, true),
+        (r#"{"delta":{"refusal":"No"}}"#, true),
+        (&call(r#""name":"f","arguments":"""#), true),
+        (&call(r#""arguments":"""#), false),
+        (r#"{"text":"","index":0}"#, false),
+        (r#"{"text":"Hi","index":0}"#, true),
+    ] {
+        for usage in ["null", r#"{"prompt_tokens":1}"#] {
+            let chunk = format!("data: {{\"choices\":[{choice}],\"usage\":{usage}}}\n\n");
+            assert_eq!(scan(chunk.as_bytes()).has_output(), expected, "{chunk}");
+        }
+    }
+}
+
+/// Azure's first chunk is about the prompt, and names no model.
+#[test]
+fn the_model_can_come_in_a_later_chunk() {
+    let about_the_prompt = r#"{"model":"","choices":[],"prompt_filter_results":[]}"#;
+    let stream = format!("data: {about_the_prompt}\n\n{}", stream(false));
+    assert_eq!(scan(stream.as_bytes()).model(), Some("gpt-5.5"));
+}
+
 #[test]
 fn a_cut_or_odd_usage_chunk_is_unknown() {
     let full = stream(true);
@@ -88,6 +133,7 @@ proptest! {
         prop_assert_eq!(s.model(), whole.model());
         prop_assert_eq!(s.status(), UsageStatus::Complete);
         prop_assert_eq!(s.tools.as_deref(), whole.tools.as_deref());
+        prop_assert!(s.has_output());
     }
 
     #[test]

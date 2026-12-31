@@ -142,6 +142,8 @@ pub(crate) struct Record {
 /// What observing a response body showed.
 struct Seen {
     headers_after: Duration,
+    /// Of a streamed answer, if the model said anything.
+    first_token_after: Option<Duration>,
     /// The usage scan, for a successful response of an endpoint whose
     /// answers cost something.
     scanned: Option<Scanned>,

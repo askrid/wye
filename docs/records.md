@@ -12,6 +12,7 @@ Wye writes one line of JSON for each request, when the answer has ended. This on
   "outcome": "completed",
   "duration_ms": 4163.01,
   "response_headers_ms": 624.94,
+  "first_token_ms": 1180.2,
   "upstream": "aws",
   "client": "claude-cli/2.1.358",
   "session_id": "7f2c4a10-8e1b-4d3a-9c55-2b6e0d1f9a33",
@@ -49,6 +50,7 @@ A field that has nothing to say is left out. No record has a prompt, an answer o
 | `upstream_error`, `h2_error_code` | [Why the provider failed](errors.md#when-a-provider-fails) |
 | `duration_ms` | How long it took, to the end of the answer |
 | `response_headers_ms` | How long until the answer began |
+| `first_token_ms` | From Wye 0.3 on, how long until the [first token](usage.md#time-to-the-first-token) of a streamed answer |
 | `upstream` | The `id` of the upstream that answered, or of the last one tried |
 | `failovers` | The upstreams that didn't take the request before, and why |
 | `subject` | Whose token it was |

@@ -64,6 +64,7 @@
 - A trace shows a tool call once, also if its request is tried again.
 - Metrics of several gateways no longer mix. Each sends a `service.instance.id` of its own.
 - Prometheus can read the metrics without a collector, at the address in `prometheus_listen` under `[telemetry]`. That address wants no token, so keep it inside your own network.
+- The record of a streamed answer says how long its first token took, in `first_token_ms`. OpenTelemetry and Prometheus get the same as `wye.time_to_first_token`, for each model and provider.
 - Breaking, OpenTelemetry: `wye.request.duration` is in seconds, as OpenTelemetry recommends, and no longer in milliseconds. `wye.upgrade.issues` no longer has the caller's name, so no metric does. The records still have it, and `wye report` lists the callers.
 - If a collector doesn't take the records, the gateway's messages say why. Until now they were only counted.
 - `wye explain` refuses what the gateway refuses with a 415, which is a compressed body or one in another character set than UTF-8, when `-H` gives it that header. It said the request would be forwarded.

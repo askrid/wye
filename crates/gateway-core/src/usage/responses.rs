@@ -65,6 +65,7 @@ pub struct ResponsesUsageScanner {
     model: Option<Box<str>>,
     tools: Option<Box<ToolCalls>>,
     saw_usage: bool,
+    has_output: bool,
     corrupt: bool,
 }
 
@@ -90,6 +91,7 @@ impl ResponsesUsageScanner {
             model: None,
             tools: None,
             saw_usage: false,
+            has_output: false,
             corrupt: false,
         }
     }
@@ -178,7 +180,10 @@ impl ResponsesUsageScanner {
         }
         match self.line {
             Line::EventName => {
-                self.event = match self.name.whole().unwrap_or_default().trim_ascii() {
+                let name = self.name.whole().unwrap_or_default().trim_ascii();
+                // Such as `response.output_text.delta`.
+                self.has_output |= name.ends_with(b".delta");
+                self.event = match name {
                     b"response.created" => Event::Created,
                     b"response.completed" | b"response.incomplete" | b"response.failed" => {
                         Event::Terminal
@@ -245,6 +250,7 @@ impl ResponsesUsageScanner {
         let Some((name, hosted)) = openai_tool(item.kind, item.name) else {
             return;
         };
+        self.has_output = true;
         self.usage.unpriced |= hosted;
         count_tool(&mut self.tools, name);
     }
@@ -267,6 +273,11 @@ impl ResponsesUsageScanner {
         } else {
             UsageStatus::Complete
         }
+    }
+
+    /// Whether the model has said anything yet.
+    pub fn has_output(&self) -> bool {
+        self.has_output
     }
 
     /// What the scan saw, once the stream has ended.

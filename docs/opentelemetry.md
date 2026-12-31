@@ -21,6 +21,7 @@ No prompt or answer is ever sent, and neither is a key. If the backend is down o
 |---|---|
 | `wye.requests` | endpoint, provider, status, outcome |
 | `wye.request.duration`, in seconds | endpoint, outcome |
+| `wye.time_to_first_token`, in seconds | model, request class, provider |
 | `wye.requests.active` | |
 | `wye.tokens` | kind of token, model, request class, provider |
 | `wye.cost`, in USD | model, request class, provider |
@@ -86,6 +87,7 @@ Each record of the [usage log](records.md) becomes a log entry. Where OpenTeleme
 | `output_tokens` | `gen_ai.usage.output_tokens` |
 | `cache_read_input_tokens` | `gen_ai.usage.cache_read.input_tokens` |
 | `cache_creation_input_tokens` | `gen_ai.usage.cache_write.input_tokens` |
+| `first_token_ms` | `gen_ai.response.time_to_first_chunk`, in seconds |
 | `agent_id`, `agent_type` | `gen_ai.agent.id`, `gen_ai.agent.name` |
 | the others, such as `upstream` | `wye.` and the name, such as `wye.upstream` |
 | `tool_durations` | only the [spans](#traces) of the tools |

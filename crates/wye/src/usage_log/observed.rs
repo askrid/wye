@@ -35,6 +35,8 @@ pub(crate) struct Observed<B> {
     info: Option<RequestInfo>,
     status: StatusCode,
     headers_after: Duration,
+    /// Set by the first chunk that has any of the model's own words.
+    first_token_after: Option<Duration>,
     outcome: Outcome,
     log: UsageLog,
     /// The request's concurrency permit, released when the response body is dropped.
@@ -73,6 +75,7 @@ impl<B: Body> Observed<B> {
             info: Some(info),
             status,
             headers_after,
+            first_token_after: None,
             outcome,
             log,
             _permit: permit,
@@ -100,6 +103,9 @@ where
             Poll::Ready(Some(Ok(frame))) => {
                 if let (Some(scanner), Some(data)) = (this.scanner.as_mut(), frame.data_ref()) {
                     scanner.feed(data);
+                    if this.first_token_after.is_none() && scanner.has_output() {
+                        this.first_token_after = this.info.as_ref().map(|i| i.started.elapsed());
+                    }
                     if !data.is_empty() {
                         this.at_boundary = data.ends_with(b"\n\n") || data.ends_with(b"\r\n\r\n");
                     }
@@ -142,6 +148,7 @@ impl<B> Drop for Observed<B> {
         let Some(info) = self.info.take() else { return };
         let seen = Seen {
             headers_after: self.headers_after,
+            first_token_after: self.first_token_after,
             scanned: self.scanner.take().map(UsageScanner::finish),
         };
         self.log.record(info, self.status, self.outcome, Some(seen));

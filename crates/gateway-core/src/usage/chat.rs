@@ -4,11 +4,12 @@
 //! `data: [DONE]`. Usage arrives in a final chunk with empty `choices`, and
 //! only when the client sets `stream_options.include_usage`; Wye does not
 //! add it (no rewrites), so a stream without it reports `unknown`. Lines
-//! are found with SIMD `memchr` and parsed only when a substring search
-//! shows they matter: the first chunk (the model), a chunk naming
-//! `"usage":{`, or one starting a tool call (`"tool_calls"` with a `"name"`
-//! key; inside argument strings quotes are escaped, so they never match).
-//! Other chunks, the content and argument deltas, are only searched.
+//! are found with SIMD `memchr`. The chunks up to the first that brings
+//! output are parsed, for the model. Later ones are parsed only when a
+//! substring search shows they matter: a chunk naming `"usage":{`, or one
+//! starting a tool call (`"tool_calls"` with a `"name"` key; inside argument
+//! strings quotes are escaped, so they never match). The rest, the content
+//! and argument deltas, are only searched.
 
 use std::sync::LazyLock;
 
@@ -16,7 +17,8 @@ use memchr::memmem;
 use serde::Deserialize;
 
 use super::{
-    Lines, Scanned, ToolCalls, Usage, UsageStatus, count_tool, openai::ChatUsage, record_model,
+    Lines, Scanned, ToolCalls, Usage, UsageStatus, count_tool, openai::ChatUsage, output::Output,
+    record_model,
 };
 
 /// Longest data line kept when it continues into the next chunk; longer
@@ -40,8 +42,7 @@ pub struct ChatUsageScanner {
     model: Option<Box<str>>,
     tools: Option<Box<ToolCalls>>,
     saw_usage: bool,
-    /// A data line was seen: the model is read from the first.
-    saw_data: bool,
+    has_output: bool,
     corrupt: bool,
 }
 
@@ -63,13 +64,19 @@ impl ChatUsageScanner {
             return;
         };
         let data = data.trim_ascii();
-        let first = !std::mem::replace(&mut self.saw_data, true);
         let has_usage = USAGE_KEY.find(data).is_some();
         if truncated {
             // The usage chunk is small; a cut one cannot be read.
             self.corrupt |= has_usage;
             return;
         }
+        if !self.has_output
+            && let Ok(chunk) = serde_json::from_slice::<StartChunk<'_>>(data)
+        {
+            record_model(&mut self.model, chunk.model);
+            self.has_output = chunk.choices.iter().any(|c| c.delta.0 || c.text.0);
+        }
+        // Some services send it with each chunk.
         if has_usage {
             match serde_json::from_slice::<UsageChunk<'_>>(data) {
                 Ok(chunk) => {
@@ -84,8 +91,6 @@ impl ChatUsageScanner {
                 }
                 Err(_) => self.corrupt = true,
             }
-        } else if first && let Ok(chunk) = serde_json::from_slice::<ModelChunk<'_>>(data) {
-            record_model(&mut self.model, chunk.model);
         }
         if TOOL_CALLS_KEY.find(data).is_some()
             && NAME_KEY.find(data).is_some()
@@ -124,6 +129,11 @@ impl ChatUsageScanner {
         }
     }
 
+    /// Whether the model has said anything yet.
+    pub fn has_output(&self) -> bool {
+        self.has_output
+    }
+
     /// What the scan saw, once the stream has ended.
     pub fn finish(self) -> Scanned {
         Scanned {
@@ -145,9 +155,21 @@ struct UsageChunk<'a> {
 }
 
 #[derive(Deserialize)]
-struct ModelChunk<'a> {
+struct StartChunk<'a> {
     #[serde(borrow)]
     model: Option<&'a str>,
+    #[serde(default)]
+    choices: Vec<StartChoice>,
+}
+
+/// What a chunk brings: `delta` in Chat Completions, `text` in the older
+/// Completions.
+#[derive(Deserialize)]
+struct StartChoice {
+    #[serde(default)]
+    delta: Output,
+    #[serde(default)]
+    text: Output,
 }
 
 #[derive(Deserialize)]

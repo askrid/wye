@@ -86,6 +86,18 @@ impl Metrics {
                 )
             }),
         );
+        to.histogram(
+            &Metric {
+                name: "wye.time_to_first_token",
+                unit: "s",
+                description: "Time from a request to the first token of a streamed answer",
+            },
+            counts
+                .models
+                .iter()
+                .filter(|s| !s.first_token.is_empty())
+                .map(|s| (&s.first_token, model(s))),
+        );
         to.counter(
             &Metric {
                 name: "wye.tokens",
