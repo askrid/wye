@@ -99,6 +99,8 @@ fn provider_headers_may_carry_extra_fields_but_not_crit() {
         &claims(""),
     );
     assert!(v.verify(&x5t, NOW).is_ok());
+    let escaped = key.sign(r#"{"alg":"RS256","kid":"idp\u002d1"}"#, &claims(""));
+    assert_eq!(&*v.verify(&escaped, NOW).unwrap().key_id, "idp-1");
     let crit = key.sign(
         r#"{"alg":"RS256","kid":"idp-1","crit":["exp"]}"#,
         &claims(""),

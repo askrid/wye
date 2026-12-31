@@ -15,7 +15,7 @@
 //!
 //! Verification is pure: the caller passes the current time.
 
-use std::{collections::HashMap, fmt};
+use std::{borrow::Cow, collections::HashMap, fmt};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use serde::{Deserialize, Serialize, de::IgnoredAny};
@@ -127,11 +127,15 @@ struct Header<'a> {
     typ: Option<&'a str>,
 }
 
-/// Any token's header, read only to select the key.
+/// Any token's header, read only to select the key. Its strings are borrowed
+/// unless they hold an escape, such as PHP's `\/` for a slash.
 #[derive(Deserialize)]
 struct AnyHeader<'a> {
-    alg: &'a str,
-    kid: Option<&'a str>,
+    #[serde(borrow)]
+    alg: Cow<'a, str>,
+    /// Empty when there is none.
+    #[serde(borrow, default)]
+    kid: Cow<'a, str>,
     crit: Option<IgnoredAny>,
 }
 
@@ -278,7 +282,7 @@ impl Verifier {
         let header_json = decode(header_b64)?;
         let header: AnyHeader<'_> =
             serde_json::from_slice(&header_json).map_err(|_| TokenError::Malformed)?;
-        let kid = header.kid.ok_or(TokenError::UnknownKey)?;
+        let kid = &*header.kid;
         let (key, source) = self.keys.get(kid).ok_or(TokenError::UnknownKey)?;
         let source = self.sources.get(*source).ok_or(TokenError::UnknownKey)?;
         let algorithm = match &source.kind {
