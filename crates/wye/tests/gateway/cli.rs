@@ -96,7 +96,7 @@ fn serve(dir: &Path, upstream: SocketAddr, args: &[&str]) -> Running {
 
 /// The same started by `command`, which is `wye` or runs it, with more
 /// `sections` in the config. `dir` is its home, where the usage log goes.
-fn serve_by(
+pub(super) fn serve_by(
     mut command: Command,
     dir: &Path,
     upstream: SocketAddr,

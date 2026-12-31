@@ -11,15 +11,12 @@
 //! `http.*`, `session.id`, `enduser.id`), and use a `wye.` prefix otherwise.
 
 use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
 use bytes::Bytes;
-use gateway_core::config::Telemetry;
+use gateway_core::config;
 use http::{HeaderMap, HeaderValue, Method, Request, Uri, header::CONTENT_TYPE};
 use http_body_util::{BodyExt, Full};
 use hyper_rustls::HttpsConnector;
@@ -27,20 +24,20 @@ use hyper_util::{
     client::legacy::{Client, connect::HttpConnector},
     rt::TokioExecutor,
 };
-use ring::rand::{SecureRandom, SystemRandom};
+use ring::rand::SystemRandom;
 use rustls::pki_types::CertificateDer;
 use tokio::{sync::mpsc, task::JoinHandle};
 
 mod encode;
 
-use super::Line;
+use super::{Line, Metrics};
 use crate::{
     StartupError, error_chain, message,
     proxy::{Proxy, ViaProxy},
     startup::Renewable,
 };
-use encode::{Hex, write_log_record, write_record_attributes, write_span};
-pub(super) use encode::{Value, write_attributes};
+pub(super) use encode::{Hex, Value, write_attributes};
+use encode::{write_log_record, write_record_attributes, write_span};
 
 /// Records per batch before it is sent without waiting for the timer.
 const MAX_BATCH_RECORDS: usize = 512;
@@ -58,66 +55,27 @@ pub(crate) struct OtlpTarget {
     traces_uri: Uri,
     /// Extra headers, sensitive values marked as such.
     pub(crate) headers: Renewable<HeaderMap>,
+    service_name: Box<str>,
     client: ExportClient,
-    /// The `Resource` object shared by every signal.
-    pub(super) resource: Box<[u8]>,
-    /// The log batch envelope up to the first log record.
-    logs_prefix: Box<[u8]>,
-    /// The span batch envelope up to the first span.
-    spans_prefix: Box<[u8]>,
 }
 
 impl OtlpTarget {
     /// The export client trusts `extra_roots` and goes through `proxy`, as
     /// the upstream connections do.
     pub(crate) fn new(
-        telemetry: &Telemetry,
+        config: &config::Otlp,
         extra_roots: &[CertificateDer<'static>],
         proxy: Option<Arc<Proxy>>,
         headers: Renewable<HeaderMap>,
     ) -> Result<Self, StartupError> {
-        // Without a name of its own, a backend takes the counters of several
-        // gateways for one that jumps back and forth.
-        let mut instance = [0; 16];
-        let _ = SystemRandom::new().fill(&mut instance);
-        let mut resource = br#"{"attributes":["#.to_vec();
-        write_attributes(
-            &mut resource,
-            &[
-                ("service.name", Some(Value::Str(&telemetry.service_name))),
-                (
-                    "service.instance.id",
-                    Some(Value::Str(&Hex(&instance).to_string())),
-                ),
-                (
-                    "service.version",
-                    Some(Value::Str(env!("CARGO_PKG_VERSION"))),
-                ),
-            ],
-        );
-        resource.extend_from_slice(b"]}");
-        let envelope = |open: &[u8], scope: &[u8]| {
-            let mut prefix = open.to_vec();
-            prefix.extend_from_slice(&resource);
-            prefix.extend_from_slice(scope);
-            prefix.into_boxed_slice()
-        };
         Ok(Self {
-            logs_prefix: envelope(
-                br#"{"resourceLogs":[{"resource":"#,
-                br#","scopeLogs":[{"scope":{"name":"wye"},"logRecords":["#,
-            ),
-            spans_prefix: envelope(
-                br#"{"resourceSpans":[{"resource":"#,
-                br#","scopeSpans":[{"scope":{"name":"wye"},"spans":["#,
-            ),
-            logs_uri: telemetry.otlp_logs_uri.clone(),
-            metrics_uri: telemetry.otlp_metrics_uri.clone(),
-            traces_uri: telemetry.otlp_traces_uri.clone(),
+            logs_uri: config.logs_uri.clone(),
+            metrics_uri: config.metrics_uri.clone(),
+            traces_uri: config.traces_uri.clone(),
             headers,
+            service_name: config.service_name.as_str().into(),
             client: Client::builder(TokioExecutor::new())
                 .build(crate::tls::https_connector(extra_roots, proxy)?),
-            resource: resource.into(),
         })
     }
 
@@ -156,7 +114,14 @@ struct Buffer {
 /// The batches being filled by the writer task: each usage record becomes
 /// a log record and a span.
 pub(super) struct Batch {
-    pub(super) target: Arc<OtlpTarget>,
+    target: Arc<OtlpTarget>,
+    metrics: Arc<Metrics>,
+    /// The `Resource` object shared by every signal.
+    resource: Box<[u8]>,
+    /// The log batch envelope up to the first log record.
+    logs_prefix: Box<[u8]>,
+    /// The span batch envelope up to the first span.
+    spans_prefix: Box<[u8]>,
     logs: Buffer,
     spans: Buffer,
     /// The record being pushed's attributes, which its log record and span
@@ -164,44 +129,63 @@ pub(super) struct Batch {
     attributes: Vec<u8>,
     random: SystemRandom,
     queue: mpsc::Sender<Export>,
-    /// Records lost to a full queue or a failed export; the exporter task
-    /// keeps adding to it after the batch is gone.
-    pub(super) dropped: Arc<AtomicU64>,
 }
 
 impl Batch {
     /// Starts the exporter task, owned by the returned handle.
-    pub(super) fn start(target: Arc<OtlpTarget>) -> (Self, JoinHandle<()>) {
+    pub(super) fn start(target: Arc<OtlpTarget>, metrics: Arc<Metrics>) -> (Self, JoinHandle<()>) {
+        let mut resource = br#"{"attributes":["#.to_vec();
+        write_attributes(
+            &mut resource,
+            &[
+                ("service.name", Some(Value::Str(&target.service_name))),
+                ("service.instance.id", Some(Value::Str(&metrics.instance))),
+                (
+                    "service.version",
+                    Some(Value::Str(env!("CARGO_PKG_VERSION"))),
+                ),
+            ],
+        );
+        resource.extend_from_slice(b"]}");
+        let envelope = |open: &[u8], scope: &[u8]| [open, &resource, scope].concat().into();
         let (queue, rx) = mpsc::channel(EXPORT_QUEUE);
-        let dropped = Arc::new(AtomicU64::new(0));
         let exporter = tokio::spawn(export(Arc::clone(&target), rx));
         let batch = Self {
+            logs_prefix: envelope(
+                br#"{"resourceLogs":[{"resource":"#,
+                br#","scopeLogs":[{"scope":{"name":"wye"},"logRecords":["#,
+            ),
+            spans_prefix: envelope(
+                br#"{"resourceSpans":[{"resource":"#,
+                br#","scopeSpans":[{"scope":{"name":"wye"},"spans":["#,
+            ),
+            resource: resource.into(),
             logs: Buffer::default(),
             spans: Buffer::default(),
             attributes: Vec::new(),
             random: SystemRandom::new(),
             target,
+            metrics,
             queue,
-            dropped,
         };
         (batch, exporter)
     }
 
-    pub(super) fn is_full(&self) -> bool {
-        self.logs.records >= MAX_BATCH_RECORDS
-    }
-
+    /// Adds a record, and hands the batches over once they are full.
     pub(super) fn push(&mut self, line: &Line<'_>) {
         self.attributes.clear();
         write_record_attributes(&mut self.attributes, line);
         let attributes = &self.attributes;
-        append(&mut self.logs, &self.target.logs_prefix, |buf| {
+        append(&mut self.logs, &self.logs_prefix, |buf| {
             write_log_record(buf, line, attributes);
         });
         let random = &self.random;
-        append(&mut self.spans, &self.target.spans_prefix, |buf| {
+        append(&mut self.spans, &self.spans_prefix, |buf| {
             write_span(buf, line, attributes, random);
         });
+        if self.logs.records >= MAX_BATCH_RECORDS {
+            self.flush();
+        }
     }
 
     /// Hands the batches to the exporter, or drops them if the queue is full.
@@ -222,19 +206,19 @@ impl Batch {
                 uri: uri.clone(),
                 body,
                 records: std::mem::take(&mut buffer.records),
-                dropped: Arc::clone(&self.dropped),
+                metrics: Arc::clone(&self.metrics),
             });
         }
     }
 
     /// Queues a metrics export; a full queue skips it, and the next one
     /// carries the cumulative totals.
-    pub(super) fn send_metrics(&self, body: Vec<u8>) {
+    pub(super) fn send_metrics(&self) {
         let _ = self.queue.try_send(Export {
             uri: self.target.metrics_uri.clone(),
-            body: body.into(),
+            body: self.metrics.otlp(&self.resource).into(),
             records: 0,
-            dropped: Arc::clone(&self.dropped),
+            metrics: Arc::clone(&self.metrics),
         });
     }
 }
@@ -258,13 +242,14 @@ struct Export {
     records: usize,
     /// Counts them when this is dropped: by a full queue, a failed export or
     /// a gateway that stops.
-    dropped: Arc<AtomicU64>,
+    metrics: Arc<Metrics>,
 }
 
 impl Drop for Export {
     fn drop(&mut self) {
         // Statistics counter only.
-        self.dropped
+        self.metrics
+            .lost_to_otlp
             .fetch_add(self.records as u64, Ordering::Relaxed);
     }
 }

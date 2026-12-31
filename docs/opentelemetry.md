@@ -1,6 +1,6 @@
-# OpenTelemetry
+# OpenTelemetry and Prometheus
 
-When a request has finished, Wye can send its record to an OpenTelemetry collector, or straight to a backend that takes OTLP over HTTP. The usage log gets it as before.
+When a request has finished, Wye can send its record to an OpenTelemetry collector, or straight to a backend that takes OTLP over HTTP. The usage log gets it as before. If you have Prometheus and no collector, it can [read the metrics](#prometheus) from the gateway itself.
 
 ```toml wye.toml
 [telemetry]
@@ -20,19 +20,51 @@ No prompt or answer is ever sent, and neither is a key. If the backend is down o
 | Metric | Split by |
 |---|---|
 | `wye.requests` | endpoint, provider, status, outcome |
-| `wye.request.duration` | endpoint, outcome |
+| `wye.request.duration`, in seconds | endpoint, outcome |
 | `wye.requests.active` | |
 | `wye.tokens` | kind of token, model, request class, provider |
 | `wye.cost`, in USD | model, request class, provider |
 | `wye.cache.misses` | reason |
 | `wye.tool.calls` | tool |
 | `wye.failovers` | provider, reason |
-| `wye.upgrade.issues` | next model, rule, name in the token |
+| `wye.upgrade.issues` | next model, rule |
 | `wye.records.dropped` | |
 
-They go out every 10 seconds and count from the gateway's start, or from the last change to its config. Wye has no address for Prometheus to scrape, but a collector can offer one. No metric has the caller's name on it except the upgrade issues. For the cost per person, add up `wye.cost_usd` in the logs by `enduser.id`. It is sent as text to stay exact, so it has to be turned into a number first.
+They count from the gateway's start, and a change to the config doesn't set them back. A collector gets them every 10 seconds. Wye 0.2 sends the duration in milliseconds.
 
-Several gateways can send to the same backend. Each picks a random `service.instance.id` when it starts and when its config changes, so the backend can tell their metrics apart and add them up. (Wye 0.2 doesn't send one, so give each gateway its own `service_name` there.)
+No metric has a caller's name on it. For the cost per person, add up `wye.cost_usd` in the logs by `enduser.id`. It is sent as text to stay exact, so it has to be turned into a number first.
+
+Several gateways can send to the same backend. Each picks a random `service.instance.id` when it starts, so the backend can tell their metrics apart and add them up. (Wye 0.2 doesn't send one, so give each gateway its own `service_name` there.)
+
+## Prometheus
+
+From Wye 0.3 on, Prometheus can read the metrics without a collector in between, at an address of their own:
+
+```toml wye.toml
+[telemetry]
+prometheus_listen = "127.0.0.1:9931"
+```
+
+From the next start of the gateway on, they are at `http://127.0.0.1:9931/metrics`. This is the part for Prometheus' own config:
+
+```yaml
+scrape_configs:
+  - job_name: wye
+    static_configs:
+      - targets: ["127.0.0.1:9931"]
+```
+
+A collector would give Prometheus the same names, so a dashboard works either way. Dots become underscores, the unit comes last, and what only grows ends in `_total`. So `wye.requests` is `wye_requests_total`, and `wye.request.duration` is `wye_request_duration_seconds`. This query gives the cost of each model since the gateway's start:
+
+```promql
+sum by (gen_ai_response_model) (wye_cost_USD_total)
+```
+
+For one day it would be `increase(wye_cost_USD_total[1d])`, which is an estimate. It leaves out what a model had cost when Prometheus first saw it, and that is everything if the model was used only once. [`wye report --since 1d`](usage.md) gives the exact sum.
+
+This address wants no token. Whoever reaches it sees which models and tools are used, how much, and what that costs, but no prompts, keys or callers' names. On a server, open it only to your own network. In a container, listen on `0.0.0.0:9931` and leave the port out of the `-p` options, since Prometheus can reach it over a network that the two containers share.
+
+The gateway's own address doesn't have the metrics. With `[auth]`, the token of any caller would open everyone's numbers there.
 
 ## Traces
 

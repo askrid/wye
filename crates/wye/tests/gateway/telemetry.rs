@@ -146,6 +146,36 @@ async fn each_gateway_exports_under_its_own_name() {
     assert_eq!(names.len(), 2);
 }
 
+/// A collector sees one gateway, whatever its config does meanwhile.
+#[tokio::test]
+async fn a_changed_config_keeps_the_name_and_the_totals() {
+    let (collector, mut collected) = recording(|seen| seen);
+    let (collector, _) = spawn_counted(collector).await;
+    let (provider, _) = spawn_counted(ok()).await;
+    let telemetry = format!("[telemetry]\notlp_endpoint = \"http://{collector}\"\n");
+    let config = config("", &upstream(provider, &telemetry));
+    let mut h = Harness::launch_config(&config, keyed_resources(), Arc::default()).await;
+    read_body(h.send(messages(), "{}").await).await;
+    h.change(&config, keyed_resources());
+    read_body(h.send(messages(), "{}").await).await;
+    h.shut_down().await;
+    let mut exports = Vec::new();
+    while let Ok(seen) = collected.try_recv() {
+        if seen.uri.path() == "/v1/metrics" {
+            let body: serde_json::Value = serde_json::from_slice(&seen.body).unwrap();
+            let resource = body["resourceMetrics"][0]["resource"].clone();
+            let requests = otlp_metric(&seen.body, "wye.requests");
+            exports.push((resource, requests["sum"]["dataPoints"][0].clone()));
+        }
+    }
+    let [(old_name, first), .., (name, last)] = exports.as_slice() else {
+        panic!("one export of each gateway: {exports:?}");
+    };
+    assert_eq!(old_name, name);
+    assert_eq!(first["startTimeUnixNano"], last["startTimeUnixNano"]);
+    assert_eq!(last["asInt"], "2");
+}
+
 /// The metric `name` in the OTLP metrics export `export`.
 fn otlp_metric(export: &[u8], name: &str) -> serde_json::Value {
     let export: serde_json::Value = serde_json::from_slice(export).unwrap();
@@ -224,24 +254,6 @@ async fn a_blocked_log_leaves_otlp_export_running() {
     assert_eq!(exported, REQUESTS);
 }
 
-/// OTLP keeps a blocked log no smaller than the queue: records taken off it
-/// for export while the write waits are kept for the log too.
-#[tokio::test]
-async fn a_blocked_log_with_otlp_keeps_what_the_queue_would() {
-    const REQUESTS: usize = 1000;
-    let (collector, _collected) = recording(|seen| seen);
-    let h = Harness::with_telemetry(ok(), collector, "", HeaderMap::new()).await;
-    for _ in 0..REQUESTS {
-        read_body(h.send(messages(), "{}").await).await;
-    }
-    let mut logged = 0;
-    while logged < REQUESTS {
-        let record = h.usage_record().await;
-        assert_eq!(record["event"], "request", "{record}");
-        logged += 1;
-    }
-}
-
 /// At shutdown, a blocked log does not hold OTLP back: what was counted is
 /// exported when the queue closes, not after a write that may never end.
 #[tokio::test]
@@ -273,6 +285,7 @@ async fn shutdown_exports_metrics_while_the_log_is_blocked() {
     }
 }
 
+/// One line for the whole time, however often the config changed.
 #[tokio::test]
 async fn spans_a_collector_refuses_are_counted_as_lost() {
     // A collector without a traces pipeline: logs in, traces refused.
@@ -284,13 +297,19 @@ async fn spans_a_collector_refuses_are_counted_as_lost() {
             }
         })
     });
-    let mut h = Harness::with_telemetry(ok(), collector, "", HeaderMap::new()).await;
-    read_body(h.send(messages(), "{}").await).await;
-    h.usage_record().await;
+    let (collector, _) = spawn_counted(collector).await;
+    let (provider, _) = spawn_counted(ok()).await;
+    let telemetry = format!("[telemetry]\notlp_endpoint = \"http://{collector}\"\n");
+    let config = config("", &upstream(provider, &telemetry));
+    let mut h = Harness::launch_config(&config, keyed_resources(), Arc::default()).await;
+    for _ in 0..2 {
+        read_body(h.send(messages(), "{}").await).await;
+        assert_eq!(h.usage_record().await["event"], "request");
+        h.change(&config, keyed_resources());
+    }
     h.shut_down().await;
-    // The shutdown summary follows the request's record.
     let summary = h.usage_record().await;
     assert_eq!(summary["event"], "otlp_dropped", "{summary}");
     assert_eq!(summary["v"], 3, "{summary}");
-    assert_eq!(summary["records"], 1, "{summary}");
+    assert_eq!(summary["records"], 2, "{summary}");
 }

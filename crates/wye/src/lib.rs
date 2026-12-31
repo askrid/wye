@@ -26,9 +26,10 @@ mod utc;
 
 /// What the gateway says when it listens, and last of all when it has
 /// stopped. `wye start` and `wye status` look for both in the message log, to
-/// learn since when the gateway runs, which version it is, and what proxy it
-/// goes through.
+/// learn since when the gateway runs, which version it is, where its metrics
+/// are, and what proxy it goes through.
 const LISTENING: &str = "listening on ";
+const METRICS_AT: &str = ", metrics at ";
 const THROUGH: &str = ", proxy ";
 const STOPPED: &str = "stopped";
 

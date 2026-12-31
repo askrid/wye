@@ -378,6 +378,20 @@ fn every_setting_that_differs_is_listed() {
         "changes: [telemetry]\nresult: no access widened\n"
     );
     assert!(!compare(&old, &plain).widens());
+
+    // Whoever reaches the address sees the metrics, without a token.
+    let prometheus = |port: u16| {
+        with(&format!(
+            "[telemetry]\nprometheus_listen = \"127.0.0.1:{port}\""
+        ))
+    };
+    let new_address = "widens: [telemetry]: the metrics can be read at a new address, \
+                       127.0.0.1:9931\nchanges: [telemetry]\nresult: access widened (1)\n";
+    for old in [&plain, &prometheus(9932)] {
+        assert_eq!(compare(old, &prometheus(9931)).report(), new_address);
+    }
+    assert!(!compare(&prometheus(9931), &prometheus(9931)).widens());
+    assert!(!compare(&prometheus(9931), &plain).widens());
 }
 
 /// Which upstream serves a model only changes; a model that none served

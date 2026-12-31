@@ -13,7 +13,7 @@ These files are the pages of <https://askrid.github.io/wye/docs/>, where they ar
 - [Providers](providers.md)
 - [Changing models](models.md)
 - [On a server](server.md)
-- [OpenTelemetry](opentelemetry.md)
+- [OpenTelemetry and Prometheus](opentelemetry.md)
 
 ## Reference
 

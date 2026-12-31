@@ -40,7 +40,7 @@ I am leaving these as they are for now, for the reason given with each.
 - A client that reads very slowly keeps its stream, because the timeout starts over with every byte it takes. A minimum speed would also cut off people on slow phones. `max_concurrent_requests` limits how many can do it.
 - An upload that stops halfway is reported as a timeout of the provider, after 10 minutes. If the provider had already answered, nothing ends it, and it keeps one of the gateway's connections until one side closes. A timer for uploads would run for every request and could end slow ones.
 - Wye sends no pings over HTTP/2. If a network path dies without a sign, its requests wait for their timeouts. Some providers close connections that ping too often, so I'd have to try it with each.
-- Each OpenTelemetry metric has room for 256 series, first come first served, so one client can fill the list of tools. `wye.records.dropped` counts what didn't fit.
+- Each metric has room for 256 series, first come first served, so one client can fill the list of tools. (`wye.tokens` has room for 256 of each kind of token.) `wye.records.dropped` counts what didn't fit.
 
 ## Ideas
 

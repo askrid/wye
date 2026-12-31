@@ -124,7 +124,7 @@ The token counts are in a different place for each API, and each has its own sca
 
 Wye adds something of its own in one case. If a Messages stream breaks between two events, it ends with an `overloaded_error` event, as Anthropic's own streams do, and clients try again. On the OpenAI APIs the stream just ends, which their clients recognize.
 
-The record goes through a queue to one task that computes the cost, writes the log and exports to OpenTelemetry. If the task can't keep up, records are dropped and counted, and no stream waits for it.
+The record goes through a queue to one task that computes the cost, adds to the metrics, writes the log and exports to OpenTelemetry. If it can't keep up, records are dropped and counted, and no stream waits.
 
 ## Errors and timeouts
 
@@ -143,7 +143,7 @@ Besides those of a held body there are six timeouts, and none for a request as a
 
 A token that `wye token` makes is 160 random bits, and the config has its SHA-256. Wye hashes what a caller sends and looks the hash up. A fast hash will do, because nobody can guess 160 random bits, and the hash itself lets nobody in.
 
-Up to version 0.2, these tokens were signed. Nothing can end a signed token early, so they lasted 30 days at most and had to be renewed.
+I gave up signed tokens after version 0.2, because nothing can end one early.
 
 The tokens of identity providers are JWTs, and one strict parser reads them. The config decides the algorithm and the token has no say. That closes the usual holes, such as `alg: none`, or a public key used as a shared secret.
 

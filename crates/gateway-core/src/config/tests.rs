@@ -415,40 +415,23 @@ fn rejects_zero_timeouts_and_timers_past_a_day() {
 #[test]
 fn telemetry_endpoint_gets_the_logs_path() {
     let with = |t: &str| config(&format!("[telemetry]\n{t}"));
-    let telemetry = with("otlp_endpoint = \"http://localhost:4318\"")
-        .unwrap()
-        .telemetry
-        .unwrap();
-    assert_eq!(telemetry.otlp_logs_uri, "http://localhost:4318/v1/logs");
-    assert_eq!(
-        telemetry.otlp_metrics_uri,
-        "http://localhost:4318/v1/metrics"
-    );
-    assert_eq!(telemetry.otlp_traces_uri, "http://localhost:4318/v1/traces");
-    assert_eq!(telemetry.service_name, "wye");
-    assert_eq!(telemetry.otlp_headers, None);
-    let telemetry = with(
+    let otlp = |t: &str| with(t).unwrap().telemetry.otlp.unwrap();
+    let local = otlp("otlp_endpoint = \"http://localhost:4318\"");
+    assert_eq!(local.logs_uri, "http://localhost:4318/v1/logs");
+    assert_eq!(local.metrics_uri, "http://localhost:4318/v1/metrics");
+    assert_eq!(local.traces_uri, "http://localhost:4318/v1/traces");
+    assert_eq!(local.service_name, "wye");
+    assert_eq!(local.headers, None);
+    let hosted = otlp(
         "otlp_endpoint = \"https://otlp.example.com/otel/\"\notlp_headers = { env = \"OTLP_HEADERS\" }\nservice_name = \"gw\"",
-    )
-    .unwrap()
-    .telemetry
-    .unwrap();
-    assert_eq!(
-        telemetry.otlp_logs_uri,
-        "https://otlp.example.com/otel/v1/logs"
     );
+    assert_eq!(hosted.logs_uri, "https://otlp.example.com/otel/v1/logs");
+    assert_eq!(hosted.headers, Some(Secret::Env("OTLP_HEADERS".into())));
     assert_eq!(
-        telemetry.otlp_headers,
-        Some(Secret::Env("OTLP_HEADERS".into()))
-    );
-    assert_eq!(
-        with(
+        otlp(
             "otlp_endpoint = \"http://localhost:4318\"\notlp_headers = { file = \"otlp.headers\" }"
         )
-        .unwrap()
-        .telemetry
-        .unwrap()
-        .otlp_headers,
+        .headers,
         Some(Secret::File("otlp.headers".into()))
     );
     for bad in [
@@ -470,7 +453,7 @@ fn telemetry_endpoint_gets_the_logs_path() {
             "{bad}"
         );
     }
-    assert!(config("").unwrap().telemetry.is_none());
+    assert!(config("").unwrap().telemetry.otlp.is_none());
     for good in [
         "http://127.0.0.1:4318",
         "http://[::1]:4318",
@@ -486,6 +469,49 @@ fn telemetry_endpoint_gets_the_logs_path() {
             .to_string(),
         "telemetry.otlp_endpoint: plain http is allowed only for loopback hosts"
     );
+}
+
+#[test]
+fn prometheus_gets_an_address_of_its_own() {
+    let with = |t: &str| config(&format!("[telemetry]\n{t}")).map(|config| config.telemetry);
+    // Without a collector, and on every interface without tokens.
+    for listen in ["127.0.0.1:9931", "0.0.0.0:9931", "[::1]:0"] {
+        let telemetry = with(&format!("prometheus_listen = \"{listen}\"")).unwrap();
+        assert_eq!(telemetry.prometheus_listen.unwrap().to_string(), listen);
+        assert!(telemetry.otlp.is_none());
+    }
+    let both = "otlp_endpoint = \"http://[::1]\"\nprometheus_listen = \"127.0.0.1:9931\"";
+    let both = with(both).unwrap();
+    assert!(both.otlp.is_some() && both.prometheus_listen.is_some());
+
+    for (lines, why) in [
+        (
+            "",
+            "telemetry: set otlp_endpoint or prometheus_listen, or leave out [telemetry]",
+        ),
+        (
+            "prometheus_listen = \"9931\"",
+            "telemetry.prometheus_listen: \"9931\" is not an IP address and a port, such as \
+             127.0.0.1:9930",
+        ),
+        (
+            "prometheus_listen = \"127.0.0.1:9930\"",
+            "telemetry.prometheus_listen must be another address than server.listen",
+        ),
+        (
+            "prometheus_listen = \"127.0.0.1:9931\"\nservice_name = \"gw\"",
+            "telemetry: otlp_headers and service_name go with an otlp_endpoint",
+        ),
+        (
+            "prometheus_listen = \"127.0.0.1:9931\"\notlp_headers = { env = \"HEADERS\" }",
+            "telemetry: otlp_headers and service_name go with an otlp_endpoint",
+        ),
+    ] {
+        assert_eq!(with(lines).unwrap_err().to_string(), why, "{lines}");
+    }
+    let free = "[server]\nlisten = \"127.0.0.1:0\"\n\
+                [telemetry]\nprometheus_listen = \"127.0.0.1:0\"\n";
+    assert!(Config::from_toml_str(free).is_ok(), "two free ports");
 }
 
 #[test]

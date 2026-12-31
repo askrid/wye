@@ -39,6 +39,7 @@ Everything else is passed on unchanged. If your proxy adds other headers that sa
 - Wye checks the request's own `model`, but [not one named further inside](tokens.md#models), such as for a tool.
 - Wye can limit [the output of each request](tokens.md#output-tokens), but not the number of requests. For that, you can set [a monthly limit](teams.md#limits) at the provider.
 - The usage log isn't an audit trail. If a line can't be written, such as on a full disk, the request goes on without it, and [the log says how many are missing](records.md#what-isnt-recorded) only when the gateway stops. In Wye 0.2, nothing more is written after such a line until a restart.
+- [The address for Prometheus](opentelemetry.md#prometheus), if you open one, wants no token. Whoever reaches it sees which models and tools are used, how much, and what that costs, but not by whom.
 - Nothing in Wye holds off a flood of requests. On the open internet, put it behind your own backend, a VPN, or a proxy that does that.
 
 Sessions of Claude Code that go through a gateway [aren't eligible](https://code.claude.com/docs/en/llm-gateway-rollout#the-hipaa-configuration-behind-a-gateway) for its HIPAA configuration.

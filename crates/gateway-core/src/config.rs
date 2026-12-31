@@ -75,8 +75,8 @@ pub struct Config {
     /// Gateway tokens callers must present. Without it, Wye listens on
     /// loopback only.
     pub auth: Option<Auth>,
-    /// OTLP export of usage records.
-    pub telemetry: Option<Telemetry>,
+    /// Where records and metrics go besides the usage log.
+    pub telemetry: Telemetry,
     /// Models listed at `GET /v1/models`. Without it the provider answers
     /// there, or with `auth` nobody.
     pub discovery: Option<Discovery>,
@@ -178,19 +178,28 @@ pub struct DiscoveredModel {
     pub description: Option<String>,
 }
 
+/// Where records and metrics go besides the usage log (`[telemetry]`).
+#[derive(Debug, Clone, Default)]
+pub struct Telemetry {
+    /// The collector that gets both, from `otlp_endpoint`.
+    pub otlp: Option<Otlp>,
+    /// Where Prometheus can read the metrics, without a token.
+    pub prometheus_listen: Option<SocketAddr>,
+}
+
 /// OTLP export: each usage record is also sent as an OTLP log record and a
 /// span, and aggregated into OTLP metrics.
 #[derive(Debug, Clone)]
-pub struct Telemetry {
+pub struct Otlp {
     /// Logs endpoint: the configured base URL with `/v1/logs` appended.
-    pub otlp_logs_uri: Uri,
+    pub logs_uri: Uri,
     /// Metrics endpoint: the base URL with `/v1/metrics` appended.
-    pub otlp_metrics_uri: Uri,
+    pub metrics_uri: Uri,
     /// Traces endpoint: the base URL with `/v1/traces` appended.
-    pub otlp_traces_uri: Uri,
+    pub traces_uri: Uri,
     /// Extra request headers, in the OpenTelemetry format
     /// `key1=value1,key2=value2` (for example a backend API key).
-    pub otlp_headers: Option<Secret>,
+    pub headers: Option<Secret>,
     /// `service.name` resource attribute.
     pub service_name: String,
 }
@@ -243,8 +252,13 @@ pub enum ConfigError {
     /// Not TOML, or not the config's shape: the line, and what the TOML
     /// parser says.
     Parse(String),
-    /// `server.listen` is not a socket address.
-    InvalidListen(String),
+    /// An address to listen at that is not an IP address and a port.
+    InvalidListen {
+        /// The config key.
+        field: &'static str,
+        /// What it says.
+        text: String,
+    },
     /// `server.listen` is not loopback, and there is no `[auth]`.
     NonLoopbackListen(SocketAddr),
     /// A problem in `[auth]`.
@@ -299,9 +313,9 @@ impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Parse(msg) => write!(f, "invalid configuration: {msg}"),
-            Self::InvalidListen(addr) => write!(
+            Self::InvalidListen { field, text } => write!(
                 f,
-                "server.listen: {addr:?} is not an IP address and a port, such as {DEFAULT_LISTEN}"
+                "{field}: {text:?} is not an IP address and a port, such as {DEFAULT_LISTEN}"
             ),
             Self::NonLoopbackListen(addr) => write!(
                 f,

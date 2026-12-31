@@ -17,6 +17,21 @@ pub(super) const USAGE_STREAM: &str = concat!(
 /// A small request, sent raw, so a test can leave before its answer.
 const POST: &[u8] = b"POST /v1/messages HTTP/1.1\r\nhost: localhost\r\ncontent-length: 2\r\n\r\n{}";
 
+/// While the log's write waits, records are taken off the queue to be counted,
+/// and kept for the log.
+#[tokio::test]
+async fn a_log_that_is_read_late_has_every_record() {
+    let h = Harness::provider_key(ok()).await;
+    const REQUESTS: usize = 1000;
+    for _ in 0..REQUESTS {
+        read_body(h.send(messages(), "{}").await).await;
+    }
+    for _ in 0..REQUESTS {
+        let record = h.usage_record().await;
+        assert_eq!(record["event"], "request", "{record}");
+    }
+}
+
 #[tokio::test]
 async fn an_empty_response_is_completed() {
     // hyper sends an empty body with the headers and never polls it.

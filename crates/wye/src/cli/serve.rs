@@ -1,9 +1,9 @@
 //! `wye serve`: the gateway itself, in the foreground.
 
-use std::{error::Error, sync::Arc, time::Duration};
+use std::{error::Error, net::SocketAddr, sync::Arc, time::Duration};
 
 use gateway_core::duration::show;
-use tokio::sync::watch;
+use tokio::{net::TcpListener, sync::watch};
 
 use super::{
     Env, Exit,
@@ -11,10 +11,10 @@ use super::{
     files::{self, Found},
 };
 use crate::{
-    LISTENING, STOPPED, THROUGH, message,
+    LISTENING, METRICS_AT, STOPPED, THROUGH, message,
     proxy::Proxy,
-    server,
-    startup::cannot_listen,
+    server::{self, metrics_url},
+    startup::{LISTEN, PROMETHEUS_LISTEN, addresses, cannot_listen},
     usage_log::{UsageFile, UsageOut},
 };
 
@@ -59,12 +59,22 @@ fn serve(parsed: &Parsed<'_>, env: impl Env + Copy + Send + 'static) -> Result<(
         .enable_all()
         .build()?;
     let flushed = runtime.block_on(async {
-        let listen = found.config.server.listen;
-        let listener = tokio::net::TcpListener::bind(listen)
-            .await
-            .map_err(|e| cannot_listen(listen, &e))?;
+        let listen = async |address: SocketAddr, setting| {
+            let listener = TcpListener::bind(address).await;
+            listener.map_err(|e| cannot_listen(address, setting, &e))
+        };
+        let listener = listen(found.config.server.listen, LISTEN).await?;
+        let mut metrics_at = String::new();
+        let metrics_listener = match found.config.telemetry.prometheus_listen {
+            Some(address) => {
+                let listener = listen(address, PROMETHEUS_LISTEN).await?;
+                metrics_at = format!("{METRICS_AT}{}", metrics_url(listener.local_addr()?));
+                Some(listener)
+            }
+            None => None,
+        };
         message(format_args!(
-            "{LISTENING}http://{} (version {}, {} {}, usage log {usage_shown}{})",
+            "{LISTENING}http://{} (version {}, {} {}, usage log {usage_shown}{metrics_at}{})",
             listener.local_addr()?,
             env!("CARGO_PKG_VERSION"),
             if found.written {
@@ -78,7 +88,8 @@ fn serve(parsed: &Parsed<'_>, env: impl Env + Copy + Send + 'static) -> Result<(
         let (gateways, current) = watch::channel(Arc::new(gateway));
         // A thread of its own, because a file on a disk that hangs would hold
         // up the requests.
-        std::thread::spawn(move || config_files.follow(listen, &gateways, &env));
+        let listens: Vec<_> = addresses(&found.config).collect();
+        std::thread::spawn(move || config_files.follow(&listens, &gateways, &env));
         let served = current.clone();
         let shutdown = async {
             stop_signal().await;
@@ -91,8 +102,15 @@ fn serve(parsed: &Parsed<'_>, env: impl Env + Copy + Send + 'static) -> Result<(
                 show(longest)
             ));
         };
-        let flushed = server::serve(listener, served, shutdown, stop_signal(), usage_out).await;
-        Ok::<_, Box<dyn Error>>(flushed)
+        let flushed = server::serve(
+            listener,
+            metrics_listener,
+            served,
+            shutdown,
+            stop_signal(),
+            usage_out,
+        );
+        Ok::<_, Box<dyn Error>>(flushed.await)
     })?;
     // A write to a stdout nobody reads blocks its thread for good: dropping the
     // runtime would wait on it.

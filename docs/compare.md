@@ -25,4 +25,4 @@ Budgets and rate limits are missing too. They need one count for everybody, so a
 
 A request runs as it was sent, or it fails with a reason. Wye never rewrites a prompt, answers from a cache or picks a cheaper model than the one you asked for, and it doesn't look for secrets in what you send. I [plan one exception](roadmap.md#next), a smaller model for small background requests, and you would have to turn it on.
 
-There is no dashboard. `wye report` prints the numbers, and if you would like charts, you can [send them to OpenTelemetry](opentelemetry.md).
+There is no dashboard. `wye report` prints the numbers, and if you would like charts, [OpenTelemetry or Prometheus](opentelemetry.md) can have them too.

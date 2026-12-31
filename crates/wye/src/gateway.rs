@@ -35,7 +35,9 @@ use crate::{
     message,
     startup::Tried,
     upstream::{PoolClock, Upstream, UpstreamBody, watch_for_sleep},
-    usage_log::{AgentHeaders, Observed, OtlpTarget, RequestInfo, Sinks, UsageLog, session_id},
+    usage_log::{
+        AgentHeaders, Metrics, Observed, OtlpTarget, RequestInfo, Sinks, UsageLog, session_id,
+    },
 };
 
 mod admit;
@@ -50,9 +52,10 @@ pub(crate) type ResBody = Either<Full<Bytes>, Observed<UpstreamBody<Incoming>>>;
 const TRACEPARENT: HeaderName = HeaderName::from_static("traceparent");
 
 /// What a config makes: everything that a request needs, shared by every
-/// connection. Only its gauges (in flight, held bytes, failover bytes), the
-/// draining flag, and the upstream pools' clock change. Another config makes
-/// another gateway, which takes the next requests ([`crate::serve`]).
+/// connection. Only its gauges (in flight, held bytes, failover bytes), its
+/// metrics, the draining flag, and the upstream pools' clock change. Another
+/// config makes another gateway, which takes the next requests
+/// ([`crate::serve`]).
 pub struct Gateway {
     /// Checks gateway tokens; `None` on a loopback-only gateway without `[auth]`.
     pub(crate) verifier: Option<LiveVerifier>,
@@ -91,6 +94,8 @@ pub struct Gateway {
     max_request_body_bytes: usize,
     in_flight: Gauge,
     max_concurrent_requests: usize,
+    /// What was counted since the process started.
+    pub(crate) metrics: Arc<Metrics>,
     draining: AtomicBool,
     /// Open client connections `serve` accepts at once.
     pub(crate) max_connections: usize,
@@ -133,6 +138,7 @@ impl Gateway {
             })
         };
         let routes = config.routes.try_map(build)?;
+        let in_flight = Gauge::default();
         Ok(Self {
             verifier: resources.verifier,
             routes,
@@ -165,10 +171,11 @@ impl Gateway {
             },
             otlp: config
                 .telemetry
+                .otlp
                 .as_ref()
-                .map(|telemetry| {
+                .map(|otlp| {
                     let headers = resources.otlp_headers;
-                    OtlpTarget::new(telemetry, &otlp_roots, proxy.clone(), headers)
+                    OtlpTarget::new(otlp, &otlp_roots, proxy.clone(), headers)
                 })
                 .transpose()?
                 .map(Arc::new),
@@ -176,7 +183,8 @@ impl Gateway {
             upgrade_check: config.upgrade_check.clone(),
             max_request_body_bytes: usize::try_from(config.server.max_request_body_bytes)
                 .map_err(|_| StartupError::BodyLimitTooLarge)?,
-            in_flight: Gauge::default(),
+            metrics: Arc::new(Metrics::new(in_flight.clone())),
+            in_flight,
             max_concurrent_requests: config.server.max_concurrent_requests,
             draining: AtomicBool::new(false),
             max_connections: config.server.max_connections(),
@@ -187,11 +195,13 @@ impl Gateway {
     }
 
     /// The gateway in the place of `old`. Requests that `old` still answers
-    /// count against the same limits on the bytes held and kept.
+    /// count against its limits too, and the metrics go on.
     pub fn after(self, old: &Self) -> Self {
         Self {
             held_bytes: old.held_bytes.clone(),
             kept_bytes: old.kept_bytes.clone(),
+            in_flight: old.in_flight.clone(),
+            metrics: Arc::clone(&old.metrics),
             ..self
         }
     }
@@ -294,8 +304,8 @@ impl Gateway {
     /// What the usage log writes besides stdout.
     pub(crate) fn sinks(&self) -> Sinks {
         Sinks {
+            metrics: Arc::clone(&self.metrics),
             otlp: self.otlp.clone(),
-            active: self.in_flight.clone(),
             pricing: self.pricing.clone(),
             upgrade_targets: self
                 .upgrade_check

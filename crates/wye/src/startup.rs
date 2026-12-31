@@ -3,6 +3,7 @@
 
 use std::{
     fmt,
+    net::SocketAddr,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -161,11 +162,8 @@ impl Resources {
             let extra_roots = upstream_roots(upstream, config_dir).map_err(located)?;
             upstreams.push(UpstreamResources { auth, extra_roots });
         }
-        let otlp_headers = match config
-            .telemetry
-            .as_ref()
-            .and_then(|t| t.otlp_headers.as_ref())
-        {
+        let otlp = config.telemetry.otlp.as_ref();
+        let otlp_headers = match otlp.and_then(|otlp| otlp.headers.as_ref()) {
             Some(source) => otlp_headers(source, config_dir).map_err(|e| e.within("telemetry"))?,
             None => HeaderMap::new().into(),
         };
@@ -226,13 +224,9 @@ pub(crate) fn secrets(config: &Config) -> Vec<(&'static str, &Secret)> {
             ProviderKey::ForwardCaller | ProviderKey::None => None,
         })
         .collect();
-    secrets.extend(
-        config
-            .telemetry
-            .as_ref()
-            .and_then(|t| t.otlp_headers.as_ref())
-            .map(|headers| ("telemetry.otlp_headers", headers)),
-    );
+    let otlp = config.telemetry.otlp.as_ref();
+    let headers = otlp.and_then(|otlp| otlp.headers.as_ref());
+    secrets.extend(headers.map(|headers| ("telemetry.otlp_headers", headers)));
     secrets
 }
 
@@ -336,17 +330,34 @@ pub(crate) fn open_to_others(path: &Path) -> Option<String> {
     }
 }
 
-/// Why the gateway can't listen on `listen`, an address or its IP.
-pub(crate) fn cannot_listen(listen: impl fmt::Display, e: &std::io::Error) -> String {
+/// How messages name the setting of the gateway's own address, and of the one
+/// for Prometheus.
+pub(crate) const LISTEN: &str = "`listen` under [server]";
+pub(crate) const PROMETHEUS_LISTEN: &str = "`prometheus_listen` under [telemetry]";
+
+/// The addresses that a gateway with `config` listens at, each with its
+/// setting.
+pub(crate) fn addresses(config: &Config) -> impl Iterator<Item = (SocketAddr, &'static str)> {
+    let prometheus = config.telemetry.prometheus_listen;
+    std::iter::once((config.server.listen, LISTEN))
+        .chain(prometheus.map(|address| (address, PROMETHEUS_LISTEN)))
+}
+
+/// Why the gateway can't listen on `address`, which may be an IP alone, and
+/// which `setting` names.
+pub(crate) fn cannot_listen(
+    address: impl fmt::Display,
+    setting: &str,
+    e: &std::io::Error,
+) -> String {
     let why = match e.kind() {
-        std::io::ErrorKind::AddrInUse => {
+        std::io::ErrorKind::AddrInUse => format!(
             "the port is in use. `wye status` shows whether another wye has it. If not, set \
-             another port with `listen` under [server] in the config"
-                .to_owned()
-        }
+             another port with {setting} in the config"
+        ),
         _ => e.to_string(),
     };
-    format!("cannot listen on {listen}: {why}")
+    format!("cannot listen on {address}: {why}")
 }
 
 /// Each secret file (relative to `config_dir`) that group or others may

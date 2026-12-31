@@ -49,9 +49,10 @@ struct RawDiscoveredModel {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawTelemetry {
-    otlp_endpoint: String,
+    otlp_endpoint: Option<String>,
     otlp_headers: Option<RawSecret>,
     service_name: Option<String>,
+    prometheus_listen: Option<String>,
 }
 
 /// A secret's source.
@@ -81,8 +82,12 @@ struct RawServer {
 /// checked against each other.
 pub(super) fn config(raw: RawConfig) -> Result<Config, ConfigError> {
     let auth = raw.auth.map(validate_auth).transpose()?;
+    let server = validate_server(raw.server, auth.is_some())?;
     let routes = validate_routes(raw.upstreams, auth.is_some())?;
-    let telemetry = raw.telemetry.map(validate_telemetry).transpose()?;
+    let telemetry = match raw.telemetry {
+        Some(telemetry) => validate_telemetry(telemetry, server.listen)?,
+        None => Telemetry::default(),
+    };
     let discovery = raw.discovery.map(validate_discovery).transpose()?;
     let aliases = validate_aliases(raw.aliases)?;
     let pricing = raw.pricing.map(validate_pricing).transpose()?;
@@ -100,7 +105,7 @@ pub(super) fn config(raw: RawConfig) -> Result<Config, ConfigError> {
     }
     let upgrade_check = raw.upgrade_check.map(validate_upgrade_check).transpose()?;
     Ok(Config {
-        server: validate_server(raw.server, auth.is_some())?,
+        server,
         routes,
         auth,
         telemetry,
@@ -113,7 +118,7 @@ pub(super) fn config(raw: RawConfig) -> Result<Config, ConfigError> {
 
 fn validate_server(raw: RawServer, authenticated: bool) -> Result<Server, ConfigError> {
     let listen = match raw.listen {
-        Some(text) => text.parse().map_err(|_| ConfigError::InvalidListen(text))?,
+        Some(text) => address(text, "server.listen")?,
         None => DEFAULT_LISTEN,
     };
     if !listen.ip().is_loopback() && !authenticated {
@@ -145,6 +150,12 @@ fn validate_server(raw: RawServer, authenticated: bool) -> Result<Server, Config
             "server.shutdown_grace",
         )?,
     })
+}
+
+/// The address to listen at that the setting `field` names.
+fn address(text: String, field: &'static str) -> Result<SocketAddr, ConfigError> {
+    text.parse()
+        .map_err(|_| ConfigError::InvalidListen { field, text })
 }
 
 /// A secret named by exactly one source: a valid environment variable name,
@@ -210,9 +221,49 @@ fn split_url(url: &str) -> Result<(Scheme, Authority, String), &'static str> {
     Ok((scheme, authority, path))
 }
 
-fn validate_telemetry(raw: RawTelemetry) -> Result<Telemetry, ConfigError> {
+/// `[telemetry]` of a gateway that listens at `listen`.
+fn validate_telemetry(raw: RawTelemetry, listen: SocketAddr) -> Result<Telemetry, ConfigError> {
+    let otlp = match raw.otlp_endpoint {
+        Some(endpoint) => Some(validate_otlp(
+            &endpoint,
+            raw.otlp_headers,
+            raw.service_name,
+        )?),
+        None if raw.otlp_headers.is_some() || raw.service_name.is_some() => {
+            return Err(ConfigError::Invalid(
+                "telemetry: otlp_headers and service_name go with an otlp_endpoint",
+            ));
+        }
+        None => None,
+    };
+    let prometheus_listen = raw
+        .prometheus_listen
+        .map(|text| address(text, "telemetry.prometheus_listen"))
+        .transpose()?;
+    // With port 0 the system picks a free one for each.
+    if prometheus_listen == Some(listen) && listen.port() != 0 {
+        return Err(ConfigError::Invalid(
+            "telemetry.prometheus_listen must be another address than server.listen",
+        ));
+    }
+    if otlp.is_none() && prometheus_listen.is_none() {
+        return Err(ConfigError::Invalid(
+            "telemetry: set otlp_endpoint or prometheus_listen, or leave out [telemetry]",
+        ));
+    }
+    Ok(Telemetry {
+        otlp,
+        prometheus_listen,
+    })
+}
+
+fn validate_otlp(
+    endpoint: &str,
+    headers: Option<RawSecret>,
+    service_name: Option<String>,
+) -> Result<Otlp, ConfigError> {
     const FIELD: &str = "telemetry.otlp_endpoint";
-    let (scheme, authority, base) = parse_url(FIELD, &raw.otlp_endpoint)?;
+    let (scheme, authority, base) = parse_url(FIELD, endpoint)?;
     let signal_uri = |signal: &str| {
         Uri::builder()
             .scheme(scheme.clone())
@@ -224,15 +275,14 @@ fn validate_telemetry(raw: RawTelemetry) -> Result<Telemetry, ConfigError> {
                 reason: "not a valid URL",
             })
     };
-    Ok(Telemetry {
-        otlp_logs_uri: signal_uri("logs")?,
-        otlp_metrics_uri: signal_uri("metrics")?,
-        otlp_traces_uri: signal_uri("traces")?,
-        otlp_headers: raw
-            .otlp_headers
+    Ok(Otlp {
+        logs_uri: signal_uri("logs")?,
+        metrics_uri: signal_uri("metrics")?,
+        traces_uri: signal_uri("traces")?,
+        headers: headers
             .map(|raw| validate_secret(raw, "telemetry.otlp_headers"))
             .transpose()?,
-        service_name: match raw.service_name {
+        service_name: match service_name {
             Some(name) if name.is_empty() => {
                 return Err(ConfigError::Empty("telemetry.service_name"));
             }

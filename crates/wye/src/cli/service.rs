@@ -24,7 +24,8 @@ use super::{
 };
 use crate::{
     Gateway, Proxy, Resources, proxy,
-    startup::{asks_others, cannot_listen, env_secrets},
+    server::metrics_url,
+    startup::{addresses, asks_others, cannot_listen, env_secrets},
     utc,
 };
 
@@ -140,10 +141,13 @@ impl<'a, E: Env> Start<'a, E> {
         .text(service.manager)?;
         let url = local_url(server.listen);
         let runs = answers(&url, env).is_ok();
+        let metrics = found.config.telemetry.prometheus_listen.map(metrics_url);
         let (current, stopping) = match installed {
             Some((old, stopping)) => {
                 let running = messages::running(&messages::tail(&service.messages));
-                let same = running.is_some_and(|gateway| changed(&program) <= gateway.since);
+                let same = running.is_some_and(|gateway| {
+                    changed(&program) <= gateway.since && gateway.metrics == metrics
+                });
                 (runs && same && old == definition, Some(stopping))
             }
             None if runs => {
@@ -152,10 +156,11 @@ impl<'a, E: Env> Start<'a, E> {
                      where you started it"
                 ));
             }
-            // Another program may have the port.
+            // Another program may have a port.
             None => {
-                let listen = server.listen;
-                TcpListener::bind(listen).map_err(|e| cannot_listen(listen, &e))?;
+                for (address, setting) in addresses(&found.config) {
+                    TcpListener::bind(address).map_err(|e| cannot_listen(address, setting, &e))?;
+                }
                 (false, None)
             }
         };
@@ -217,7 +222,7 @@ impl<'a, E: Env> Start<'a, E> {
 
 /// Whether the gateway can start in the background with this config, as far
 /// as that can be told before it listens: every file is usable, no secret
-/// comes from the environment, and this machine has the address. With
+/// comes from the environment, and this machine has the addresses. With
 /// `only_look`, the files and keys of a config that depends on more than its
 /// files aren't tried ([`asks_others`]).
 fn check(found: &Found, proxy: Option<Arc<Proxy>>, only_look: bool) -> Result<(), String> {
@@ -237,8 +242,10 @@ fn check(found: &Found, proxy: Option<Arc<Proxy>>, only_look: bool) -> Result<()
         found.named(Gateway::new(config, resources))?;
     }
     // On any port, since a gateway that runs has the config's.
-    let ip = config.server.listen.ip();
-    found.named(TcpListener::bind((ip, 0)).map_err(|e| cannot_listen(ip, &e)))?;
+    for (address, setting) in addresses(config) {
+        let ip = address.ip();
+        found.named(TcpListener::bind((ip, 0)).map_err(|e| cannot_listen(ip, setting, &e)))?;
+    }
     Ok(())
 }
 
@@ -353,8 +360,9 @@ pub fn status(env: &impl Env) -> Result<Exit, Error> {
         match Start::new(env, true) {
             Ok(start) if start.runs && !start.current => {
                 say!(
-                    "\nThe program has changed, or the proxy that your shell names, or how long \
-                     the gateway may take to stop. `wye start` restarts it."
+                    "\nThe program has changed, or the address for Prometheus, or the proxy that \
+                     your shell names, or how long the gateway may take to stop. `wye start` \
+                     restarts it."
                 );
             }
             Ok(_) => {}
@@ -368,8 +376,8 @@ pub fn status(env: &impl Env) -> Result<Exit, Error> {
     Ok(exit)
 }
 
-/// The files of the gateway on this machine, a line for each, and the proxy
-/// that it goes through.
+/// The files of the gateway on this machine, a line for each, where its
+/// metrics are, and the proxy that it goes through.
 fn places(env: &impl Env) -> String {
     let mut out = String::new();
     let mut row = |label: &str, text: String| out.push_str(&format!("  {label:<11}{text}\n"));
@@ -398,9 +406,12 @@ fn places(env: &impl Env) -> String {
     }
     if let Some(service) = service.filter(|service| service.file.exists()) {
         row("Service", service.show(&service.file));
-        let running = messages::running(&messages::tail(&service.messages));
-        if let Some(proxy) = running.and_then(|gateway| gateway.proxy) {
-            row("Proxy", proxy);
+        if let Some(gateway) = messages::running(&messages::tail(&service.messages)) {
+            for (label, text) in [("Metrics", gateway.metrics), ("Proxy", gateway.proxy)] {
+                if let Some(text) = text {
+                    row(label, text);
+                }
+            }
         }
     }
     out

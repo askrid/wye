@@ -203,14 +203,21 @@ fn compare(old: &Config, new: &Config) -> Comparison {
     served(&mut diff, &old.routes, routes);
     upstreams(&mut diff, &old.routes, routes);
     let collector = |config: &Config| {
-        let telemetry = config.telemetry.as_ref()?;
-        telemetry.otlp_logs_uri.authority().cloned()
+        let otlp = config.telemetry.otlp.as_ref()?;
+        otlp.logs_uri.authority().cloned()
     };
     if let Some(address) = collector(new)
         && collector(old).as_ref() != Some(&address)
     {
         diff.widen(format!(
             "[telemetry]: records go to a new address, {address}"
+        ));
+    }
+    if let Some(address) = telemetry.prometheus_listen
+        && old.telemetry.prometheus_listen != Some(address)
+    {
+        diff.widen(format!(
+            "[telemetry]: the metrics can be read at a new address, {address}"
         ));
     }
     diff.section("[telemetry]", &old.telemetry, telemetry);

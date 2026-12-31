@@ -5,9 +5,10 @@
 //! without changing or delaying them and emits one [`Record`] when the body is
 //! dropped: after completion, error, or client disconnect. Records go through
 //! a bounded channel to one writer task, which writes them as JSON lines to
-//! stdout or a [`UsageFile`] and, with `[telemetry]`, exports them as OTLP
-//! logs, metrics, and spans; when the channel is full the record is dropped
-//! and counted, so a slow sink never slows a stream.
+//! stdout or a [`UsageFile`], counts them in the [`Metrics`] and, with an
+//! `otlp_endpoint`, exports them as OTLP logs, metrics, and spans; when the
+//! channel is full the record is dropped and counted, so a slow sink never
+//! slows a stream.
 
 mod agent;
 mod file;
@@ -20,10 +21,7 @@ mod writer;
 
 use std::{
     future::Future,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, atomic::Ordering},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -37,7 +35,7 @@ use tokio::{
     sync::{Mutex, mpsc},
 };
 
-use crate::{gauge::Gauge, scanned_body::UpgradeSlot, upstream::UpstreamError};
+use crate::{scanned_body::UpgradeSlot, upstream::UpstreamError};
 
 pub(crate) use agent::{AgentHeaders, CLAUDE_CODE_SESSION_ID, session_id};
 pub use file::UsageFile;
@@ -45,8 +43,10 @@ use line::Line;
 pub(crate) use line::NO_USAGE;
 #[cfg(test)]
 pub(crate) use line::full as full_line;
+pub(crate) use metrics::Metrics;
 pub(crate) use observed::Observed;
 pub(crate) use otlp::OtlpTarget;
+pub(crate) use writer::write_losses;
 
 /// Records buffered before new ones are dropped.
 const QUEUE_CAPACITY: usize = 4096;
@@ -150,12 +150,12 @@ struct Seen {
     scanned: Option<Scanned>,
 }
 
-/// What the writer task writes besides the stdout log.
+/// What the writer task needs besides the log.
 pub(crate) struct Sinks {
-    /// Exports records as OTLP logs and spans and aggregates them into OTLP metrics.
+    /// Counts every record.
+    pub(crate) metrics: Arc<Metrics>,
+    /// Exports records as OTLP logs and spans, and the metrics.
     pub(crate) otlp: Option<Arc<OtlpTarget>>,
-    /// Requests in flight, reported as `wye.requests.active`.
-    pub(crate) active: Gauge,
     /// `[pricing]`, which prices a record before the list built in does.
     pub(crate) pricing: Option<Arc<Pricing>>,
     /// Upgrade-check targets, when `[upgrade_check]` is configured.
@@ -187,7 +187,7 @@ impl<W: AsyncWrite + Unpin> UsageOut<W> {
 #[derive(Clone)]
 pub(crate) struct UsageLog {
     tx: mpsc::Sender<Record>,
-    dropped: Arc<AtomicU64>,
+    metrics: Arc<Metrics>,
 }
 
 impl UsageLog {
@@ -202,15 +202,14 @@ impl UsageLog {
         W: AsyncWrite + Unpin,
     {
         let (tx, rx) = mpsc::channel(QUEUE_CAPACITY);
-        let dropped = Arc::new(AtomicU64::new(0));
-        let writer = writer::write_records(rx, out, Arc::clone(&dropped), sinks);
-        (Self { tx, dropped }, writer)
+        let metrics = Arc::clone(&sinks.metrics);
+        (Self { tx, metrics }, writer::write_records(rx, out, sinks))
     }
 
     fn send(&self, record: Record) {
         if self.tx.try_send(record).is_err() {
             // Statistics counter only; no ordering with other memory is needed.
-            self.dropped.fetch_add(1, Ordering::Relaxed);
+            self.metrics.lost_to_log.fetch_add(1, Ordering::Relaxed);
         }
     }
 

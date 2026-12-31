@@ -22,6 +22,7 @@ mod installer;
 mod lifecycle;
 mod live_config;
 mod openai;
+mod prometheus;
 mod proxy;
 mod routes;
 #[cfg(any(target_os = "macos", target_os = "linux"))]

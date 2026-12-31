@@ -40,9 +40,9 @@ pub const COMMANDS: &[Command] = &[
             ),
         ],
         notes: "Without a config, the defaults apply. A change to the config applies within \
-                two seconds, except to `listen`. Each request adds one line of JSON to the \
-                usage log. At 64 MiB the log is renamed beside itself with the UTC time, \
-                and never deleted. Messages go to stderr.",
+                two seconds, but a new address to listen on needs a restart. Each request \
+                adds one line of JSON to the usage log. At 64 MiB the log is renamed beside \
+                itself with the UTC time, and never deleted. Messages go to stderr.",
         ..BASE
     },
     Command {
@@ -51,9 +51,9 @@ pub const COMMANDS: &[Command] = &[
         summary: "Run the gateway in the background, now and at every login",
         notes: "It's a service of your own: a LaunchAgent on macOS, a systemd user unit on \
                 Linux. The config is the one in $WYE_HOME, and a change to it applies by \
-                itself. Run `wye start` again after an update of wye or for a new `listen`, \
-                and it restarts the gateway. Answers in progress have the config's \
-                shutdown_grace to finish, and new requests are refused until then.",
+                itself. Run `wye start` again after an update of wye or for a new address \
+                to listen on, and it restarts the gateway. Answers in progress have the \
+                config's shutdown_grace to finish, and new requests are refused until then.",
         ..BASE
     },
     Command {

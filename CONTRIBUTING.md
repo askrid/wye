@@ -146,7 +146,7 @@ Someone who has learned one command should be able to guess the next.
 | `routing` | Choosing a provider, failover, what differs between providers |
 | `policy` | Tokens, model permissions, output limits, aliases, the model list |
 | `usage` | Records, costs, prices, reasons for a cache miss |
-| `telemetry` | OpenTelemetry |
+| `telemetry` | OpenTelemetry and Prometheus |
 | `upgrade` | The upgrade check |
 | `config` | Settings and their validation |
 | `cli` | Commands |

@@ -25,12 +25,14 @@ use tokio::{
 
 use crate::{
     Gateway,
-    usage_log::{UsageLog, UsageOut},
+    usage_log::{UsageLog, UsageOut, write_losses},
 };
 
 mod client_socket;
+mod prometheus;
 
 use client_socket::ClientSocket;
+pub(crate) use prometheus::metrics_url;
 
 /// Upper bound on a client connection's read buffer (hyper's default is ~400 KiB).
 ///
@@ -100,11 +102,15 @@ struct Serving {
 ///
 /// Both end early when `stop_now` resolves, which is polled only then.
 ///
+/// Prometheus can read the metrics at `metrics_listener`, if there is one,
+/// until the end of all that.
+///
 /// Returns whether the usage log was written out soon after that. If not,
 /// `usage_out` is not draining (a log reader that stopped): a write to it may
 /// block a thread for good, so the caller should not wait on one.
 pub async fn serve(
     listener: TcpListener,
+    metrics_listener: Option<TcpListener>,
     mut gateways: watch::Receiver<Arc<Gateway>>,
     shutdown: impl Future<Output = ()>,
     stop_now: impl Future<Output = ()>,
@@ -127,6 +133,12 @@ pub async fn serve(
         Arc::new(Serving { gateway, log })
     };
     let first = Arc::clone(&gateways.borrow_and_update());
+    // Every later gateway goes on with them (`Gateway::after`).
+    let metrics = Arc::clone(&first.metrics);
+    let mut for_prometheus = JoinSet::new();
+    if let Some(listener) = metrics_listener {
+        for_prometheus.spawn(prometheus::serve(listener, Arc::clone(&metrics)));
+    }
     let (current, serving) = watch::channel(start(first));
     let graceful = GracefulShutdown::new();
     let mut http = http1::Builder::new();
@@ -201,7 +213,10 @@ pub async fn serve(
     connections.shutdown().await;
     // The writers end once the last handle is gone: here and in drained connections.
     drop((current, serving));
-    let written = async { while writers.join_next().await.is_some() {} };
+    let written = async {
+        while writers.join_next().await.is_some() {}
+        write_losses(&usage_out, &metrics).await;
+    };
     tokio::time::timeout(LOG_FLUSH_TIMEOUT, written)
         .await
         .is_ok()

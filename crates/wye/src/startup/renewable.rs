@@ -18,7 +18,7 @@ pub(crate) const RETRY: Duration = Duration::from_secs(60);
 pub struct Renewable<T> {
     /// Each request takes this lock, so it's held only to copy a value, never
     /// while one is read. Without it, a new key would need a new gateway,
-    /// which has no open connections and counts from zero.
+    /// which has no open connections to the providers.
     last: RwLock<Last<T>>,
     again: Option<Again<T>>,
 }

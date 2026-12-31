@@ -18,6 +18,16 @@ pub(in crate::usage_log) enum Value<'a> {
     Double(f64),
 }
 
+impl fmt::Display for Value<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Str(s) => f.write_str(s),
+            Self::Int(n) => n.fmt(f),
+            Self::Double(x) => x.fmt(f),
+        }
+    }
+}
+
 /// The attributes that are present, comma-separated.
 pub(in crate::usage_log) fn write_attributes(
     buf: &mut Vec<u8>,
@@ -276,7 +286,7 @@ impl fmt::Display for TraceId<'_> {
 }
 
 /// Bytes as lowercase hex, written without allocating.
-pub(super) struct Hex<'a>(pub(super) &'a [u8]);
+pub(in crate::usage_log) struct Hex<'a>(pub(in crate::usage_log) &'a [u8]);
 
 impl fmt::Display for Hex<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

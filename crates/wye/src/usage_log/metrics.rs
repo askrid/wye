@@ -1,24 +1,98 @@
-//! OTLP metrics aggregated from usage records in the writer task.
+//! What the gateway has counted since it started, for a collector
+//! (`otlp_endpoint`) and for Prometheus (`prometheus_listen`).
 //!
-//! Totals are cumulative since process start, so a lost export loses nothing:
-//! the next one carries the totals forward. Each metric keeps at most
-//! [`MAX_SERIES`] attribute sets; records beyond that are counted in
-//! `wye.records.dropped` instead of growing memory. Each process counts its
-//! own requests, and the backend adds up the replicas, which it tells apart
-//! by their `service.instance.id`.
+//! The writer task counts every usage record, whether or not anybody reads the
+//! totals. They are the process's: the gateway that a changed config makes goes
+//! on with them. They only grow, so a lost export loses nothing. Each metric
+//! keeps at most [`MAX_SERIES`] attribute sets; records beyond that are counted
+//! in `wye.records.dropped` instead of growing memory. Each process counts its
+//! own requests, and the backend adds up the replicas.
+
+use std::sync::{
+    Mutex, MutexGuard, PoisonError,
+    atomic::{AtomicU64, Ordering},
+};
 
 use gateway_core::{agent::CacheMiss, route::FailoverReason};
+use ring::rand::{SecureRandom, SystemRandom};
 
-use super::Line;
+use super::{Line, otlp::Hex, unix_nanos};
+use crate::gauge::Gauge;
+
+mod list;
+mod otlp;
+mod prometheus;
 
 /// Attribute sets kept per metric.
 const MAX_SERIES: usize = 256;
-/// Upper bounds of the request duration buckets, in milliseconds. Model
-/// requests run from milliseconds (cached errors) to minutes (long streams).
-const DURATION_BOUNDS_MS: [f64; 14] = [
-    5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1_000.0, 2_500.0, 5_000.0, 10_000.0, 30_000.0,
-    60_000.0, 300_000.0,
+/// Upper bounds of the request duration buckets, in seconds. Model requests
+/// run from milliseconds (cached errors) to minutes (long streams).
+const DURATION_BOUNDS: [f64; 14] = [
+    0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 300.0,
 ];
+
+/// The metrics of this process, which its gateways share.
+pub(crate) struct Metrics {
+    /// `service.instance.id`. Without a name of its own, a backend takes the
+    /// counters of several gateways for one that jumps back and forth.
+    pub(super) instance: String,
+    start_ns: u64,
+    /// Requests whose answer hasn't ended.
+    active: Gauge,
+    counts: Mutex<Counts>,
+    /// Records that the usage log doesn't have.
+    pub(super) lost_to_log: AtomicU64,
+    /// Log records and spans that the collector doesn't have.
+    pub(super) lost_to_otlp: AtomicU64,
+}
+
+impl Metrics {
+    /// `active` counts the requests whose answer hasn't ended.
+    pub(crate) fn new(active: Gauge) -> Self {
+        let mut instance = [0; 16];
+        let _ = SystemRandom::new().fill(&mut instance);
+        Self {
+            instance: Hex(&instance).to_string(),
+            start_ns: unix_nanos(),
+            active,
+            counts: Mutex::default(),
+            lost_to_log: AtomicU64::new(0),
+            lost_to_otlp: AtomicU64::new(0),
+        }
+    }
+
+    /// Adds one usage record.
+    pub(super) fn record(&self, line: &Line<'_>) {
+        self.counts().record(line);
+    }
+
+    /// The metrics as an OTLP export of `resource`.
+    pub(super) fn otlp(&self, resource: &[u8]) -> Vec<u8> {
+        let mut otlp = otlp::Otlp::new(resource, self.start_ns, unix_nanos());
+        self.write(&mut otlp);
+        otlp.finish()
+    }
+
+    /// The metrics as Prometheus reads them.
+    pub(crate) fn prometheus(&self) -> String {
+        let mut text = prometheus::Text::default();
+        self.write(&mut text);
+        text.0
+    }
+
+    /// The writer task takes the lock for each record, and an export or
+    /// Prometheus for as long as it takes to write them down.
+    fn counts(&self) -> MutexGuard<'_, Counts> {
+        self.counts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Records that the log or the collector doesn't have.
+    fn lost(&self) -> u64 {
+        let [log, otlp] = [&self.lost_to_log, &self.lost_to_otlp];
+        log.load(Ordering::Relaxed)
+            .saturating_add(otlp.load(Ordering::Relaxed))
+    }
+}
 
 /// One attribute set and its total.
 struct Counted<K> {
@@ -37,24 +111,47 @@ struct RequestKey {
 struct DurationSeries {
     route: Box<str>,
     outcome: &'static str,
-    buckets: [u64; DURATION_BOUNDS_MS.len() + 1],
-    count: u64,
+    times: Histogram,
+}
+
+/// How long requests took, in seconds.
+#[derive(Default)]
+struct Histogram {
+    /// How many are within each of [`DURATION_BOUNDS`] and over the one
+    /// before; the last has those over all of them.
+    buckets: [u64; DURATION_BOUNDS.len() + 1],
     sum: f64,
 }
 
-/// What tokens and costs are counted by.
-struct ModelKey {
+impl Histogram {
+    fn add(&mut self, seconds: f64) {
+        let over = DURATION_BOUNDS.iter().take_while(|&&bound| seconds > bound);
+        if let Some(count) = self.buckets.get_mut(over.count()) {
+            *count += 1;
+        }
+        self.sum += seconds;
+    }
+}
+
+/// The kinds of token, as `gen_ai.token.type` names them.
+const TOKEN_KINDS: [&str; 4] = ["input", "output", "cache_read", "cache_creation"];
+
+/// How much a provider's model was used by one class of requests.
+struct ModelSeries {
     model: Box<str>,
     upstream: Option<Box<str>>,
     /// The agent's request class: Claude Code's hint header, or Codex's
     /// subagent header.
     request_class: Option<&'static str>,
+    /// Of each of [`TOKEN_KINDS`].
+    tokens: [u64; TOKEN_KINDS.len()],
+    /// In pico-USD, exported as USD.
+    cost: u64,
 }
 
 struct UpgradeKey {
     target: Box<str>,
     rule: &'static str,
-    subject: Option<Box<str>>,
 }
 
 struct FailoverKey {
@@ -63,15 +160,12 @@ struct FailoverKey {
     reason: FailoverReason,
 }
 
-/// Cumulative totals since `start_ns`.
-pub(super) struct Metrics {
-    start_ns: u64,
+/// The totals by their attributes.
+#[derive(Default)]
+struct Counts {
     requests: Vec<Counted<RequestKey>>,
     durations: Vec<DurationSeries>,
-    /// By token kind, then model.
-    tokens: Vec<Counted<(&'static str, ModelKey)>>,
-    /// Priced cost, in pico-USD, exported as USD.
-    costs: Vec<Counted<ModelKey>>,
+    models: Vec<ModelSeries>,
     /// Upgrade issues: one per target model and rule a checked request breaks.
     upgrades: Vec<Counted<UpgradeKey>>,
     /// Rejected attempts that moved a request to the route's next upstream.
@@ -81,28 +175,14 @@ pub(super) struct Metrics {
     /// Requests that wrote the prompt cache without reading it, per reason in
     /// [`CacheMiss::ALL`] order.
     cache_misses: [u64; CacheMiss::ALL.len()],
+    /// Records beyond [`MAX_SERIES`].
     overflow: u64,
 }
 
-impl Metrics {
-    pub(super) fn new(start_ns: u64) -> Self {
-        Self {
-            start_ns,
-            requests: Vec::new(),
-            durations: Vec::new(),
-            tokens: Vec::new(),
-            costs: Vec::new(),
-            upgrades: Vec::new(),
-            failovers: Vec::new(),
-            tool_calls: Vec::new(),
-            cache_misses: [0; CacheMiss::ALL.len()],
-            overflow: 0,
-        }
-    }
-
+impl Counts {
     /// Adds one usage record. Series are few (routes × statuses × outcomes,
-    /// models × token kinds), so a linear search beats hashing here.
-    pub(super) fn record(&mut self, line: &Line<'_>) {
+    /// models × providers), so a linear search beats hashing here.
+    fn record(&mut self, line: &Line<'_>) {
         let overflow = &mut self.overflow;
         let outcome = line.outcome.as_str();
         bump(
@@ -122,10 +202,6 @@ impl Metrics {
                 outcome,
             },
         );
-        let bucket = DURATION_BOUNDS_MS
-            .iter()
-            .position(|&bound| line.duration_ms <= bound)
-            .unwrap_or(DURATION_BOUNDS_MS.len());
         let duration = series(
             &mut self.durations,
             overflow,
@@ -133,17 +209,11 @@ impl Metrics {
             || DurationSeries {
                 route: line.endpoint.into(),
                 outcome,
-                buckets: [0; DURATION_BOUNDS_MS.len() + 1],
-                count: 0,
-                sum: 0.0,
+                times: Histogram::default(),
             },
         );
         if let Some(s) = duration {
-            if let Some(count) = s.buckets.get_mut(bucket) {
-                *count += 1;
-            }
-            s.count += 1;
-            s.sum += line.duration_ms;
+            s.times.add(line.duration_ms / 1000.0);
         }
         if let Some(count) = line
             .cache_miss
@@ -166,11 +236,10 @@ impl Metrics {
                 &mut self.upgrades,
                 overflow,
                 1,
-                |k| &*k.target == target && k.rule == rule && k.subject.as_deref() == line.subject,
+                |k| &*k.target == target && k.rule == rule,
                 || UpgradeKey {
                     target: target.into(),
                     rule,
-                    subject: line.subject.map(Into::into),
                 },
             );
         }
@@ -188,35 +257,32 @@ impl Metrics {
             );
         }
         let Some(model) = line.model else { return };
-        let same = |k: &ModelKey| {
-            &*k.model == model
-                && k.request_class == line.request_class
-                && k.upstream.as_deref() == line.upstream
-        };
-        let key = || ModelKey {
-            model: model.into(),
-            upstream: line.upstream.map(Into::into),
-            request_class: line.request_class,
-        };
-        if let Some(pico) = line.cost.filter(|&c| c > 0) {
-            bump(&mut self.costs, overflow, pico, same, key);
-        }
-        for (kind, count) in [
-            ("input", line.input_tokens),
-            ("output", line.output_tokens),
-            ("cache_read", line.cache_read_input_tokens),
-            ("cache_creation", line.cache_creation_input_tokens),
-        ] {
-            let Some(count) = count.filter(|&c| c > 0) else {
-                continue;
-            };
-            bump(
-                &mut self.tokens,
-                overflow,
-                count,
-                |(k, model)| *k == kind && same(model),
-                || (kind, key()),
-            );
+        let used = series(
+            &mut self.models,
+            overflow,
+            |s| {
+                &*s.model == model
+                    && s.request_class == line.request_class
+                    && s.upstream.as_deref() == line.upstream
+            },
+            || ModelSeries {
+                model: model.into(),
+                upstream: line.upstream.map(Into::into),
+                request_class: line.request_class,
+                tokens: Default::default(),
+                cost: 0,
+            },
+        );
+        let Some(used) = used else { return };
+        used.cost = used.cost.saturating_add(line.cost.unwrap_or(0));
+        let counts = [
+            line.input_tokens,
+            line.output_tokens,
+            line.cache_read_input_tokens,
+            line.cache_creation_input_tokens,
+        ];
+        for (total, count) in used.tokens.iter_mut().zip(counts) {
+            *total = total.saturating_add(count.unwrap_or(0));
         }
     }
 }
@@ -264,8 +330,6 @@ fn series<'s, S>(
         }
     }
 }
-
-mod encode;
 
 #[cfg(test)]
 mod tests;

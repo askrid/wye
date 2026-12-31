@@ -61,6 +61,8 @@ pub(crate) async fn assert_quiet<T: std::fmt::Debug>(rx: &mut mpsc::Receiver<T>,
 pub(crate) struct Harness {
     /// Where the gateway listens.
     pub(crate) gateway: SocketAddr,
+    /// Where Prometheus reads the metrics, with `prometheus_listen`.
+    pub(crate) prometheus: Option<SocketAddr>,
     /// The config the gateway serves, for `explain` to answer from.
     pub(crate) config: Config,
     /// The gateway that answers.
@@ -201,10 +203,16 @@ impl Harness {
         let (gateways, current) = watch::channel(Arc::new(adjust(gateway)));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let metrics_listener = match config.telemetry.prometheus_listen {
+            Some(address) => Some(TcpListener::bind(address).await.unwrap()),
+            None => None,
+        };
+        let prometheus = metrics_listener.as_ref().map(|at| at.local_addr().unwrap());
         let (usage_out, usage_in) = tokio::io::duplex(64 * 1024);
         let (shutdown, shutdown_rx) = oneshot::channel::<()>();
         let served = tokio::spawn(wye::serve(
             listener,
+            metrics_listener,
             current,
             async move {
                 let _ = shutdown_rx.await;
@@ -214,6 +222,7 @@ impl Harness {
         ));
         Self {
             gateway: addr,
+            prometheus,
             config,
             gateways,
             upstream_hits,

@@ -131,8 +131,8 @@ async fn services(config: &Config, config_dir: &Path, proxy: Option<&Arc<Proxy>>
         checks.push(provider_key(&name, upstream, config_dir));
         checks.push(reachable(&name, upstream, config_dir, proxy).await);
     }
-    if let Some(telemetry) = &config.telemetry {
-        if let Some(source) = &telemetry.otlp_headers {
+    if let Some(otlp) = &config.telemetry.otlp {
+        if let Some(source) = &otlp.headers {
             checks.push(
                 otlp_headers(source, config_dir)
                     .map_err(|e| e.to_string())
@@ -143,7 +143,7 @@ async fn services(config: &Config, config_dir: &Path, proxy: Option<&Arc<Proxy>>
                     .map_err(|e| format!("telemetry: {e}")),
             );
         }
-        checks.push(collector(&telemetry.otlp_logs_uri, config, config_dir, proxy).await);
+        checks.push(collector(&otlp.logs_uri, config, config_dir, proxy).await);
     }
     checks
 }

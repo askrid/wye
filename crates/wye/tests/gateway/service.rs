@@ -206,8 +206,8 @@ fn a_gateway_is_started_shown_and_stopped() {
     let status = machine.says(&["status"], 0);
     assert!(
         status.ends_with(
-            "\nThe program has changed, or the proxy that your shell names, or how long the \
-             gateway may take to stop. `wye start` restarts it.\n"
+            "\nThe program has changed, or the address for Prometheus, or the proxy that your \
+             shell names, or how long the gateway may take to stop. `wye start` restarts it.\n"
         ),
         "{status}"
     );
@@ -294,6 +294,40 @@ fn a_gateway_in_the_background_goes_through_the_shells_proxy() {
     );
     let restarted = machine.says(&["start"], 0);
     assert!(!restarted.contains("Proxy"), "{restarted}");
+}
+
+/// A gateway that runs keeps its addresses, so another start is needed.
+#[test]
+fn prometheus_gets_its_address_with_the_next_start() {
+    let machine = Machine::new();
+    let config = machine.setup.home.join(".wye/wye.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let other = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = other.local_addr().unwrap();
+    let telemetry = format!("{text}[telemetry]\nprometheus_listen = \"{address}\"\n");
+    std::fs::write(&config, &telemetry).unwrap();
+    let taken = machine.says(&["start"], 1);
+    let why = format!("wye: cannot listen on {address}: the port is in use");
+    assert!(taken.starts_with(&why), "{taken}");
+    drop(other);
+
+    let row = format!("  Metrics    http://{address}/metrics\n");
+    std::fs::write(&config, &text).unwrap();
+    machine.says(&["start"], 0);
+    for (config_now, before, after) in [(&telemetry, false, true), (&text, true, false)] {
+        std::fs::write(&config, config_now).unwrap();
+        let status = machine.says(&["status"], 0);
+        assert!(
+            status.contains(&row) == before && status.contains("or the address for Prometheus"),
+            "{status}"
+        );
+        assert_eq!(machine.says(&["start"], 0).contains(&row), after);
+        let status = machine.says(&["status"], 0);
+        assert!(
+            status.contains(&row) == after && !status.contains("has changed"),
+            "{status}"
+        );
+    }
 }
 
 /// A command that prints a key may ask its owner for a password.

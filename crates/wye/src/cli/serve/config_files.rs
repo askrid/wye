@@ -19,13 +19,16 @@ use crate::{
         files::{Found, tilde},
     },
     message,
-    startup::{self, RETRY, key_file_warnings},
+    startup::{self, RETRY, addresses, key_file_warnings},
 };
 
 /// How often the files are looked at. A change counts once a second look
 /// finds nothing newer, because half a config can be a valid one that lacks
 /// the rest, such as `[auth]`.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
+
+/// An address that the gateway listens at, and the setting that names it.
+type Listens = (SocketAddr, &'static str);
 
 /// The config and the files it names.
 pub(super) struct ConfigFiles {
@@ -99,12 +102,12 @@ impl ConfigFiles {
     }
 
     /// Makes a gateway of each change, and puts it in the place of the one in
-    /// `gateways`, which listens at `listen`, for as long as that one is
+    /// `gateways`, which listens at `listens`, for as long as that one is
     /// served. A change that no gateway can be made of leaves the old one,
     /// which gets its new keys here too.
     pub(super) fn follow(
         mut self,
-        listen: SocketAddr,
+        listens: &[Listens],
         gateways: &watch::Sender<Arc<Gateway>>,
         env: &impl Env,
     ) {
@@ -112,7 +115,7 @@ impl ConfigFiles {
             std::thread::sleep(LOOK_EVERY);
             let old = Arc::clone(&gateways.borrow());
             old.renew_keys(SystemTime::now());
-            let next = self.next(Instant::now(), listen, old.verifier.as_ref());
+            let next = self.next(Instant::now(), listens, old.verifier.as_ref());
             let Some((files, gateway)) = next else {
                 continue;
             };
@@ -136,7 +139,7 @@ impl ConfigFiles {
     fn next(
         &mut self,
         now: Instant,
-        listen: SocketAddr,
+        listens: &[Listens],
         old: Option<&LiveVerifier>,
     ) -> Option<(Vec<PathBuf>, Result<Gateway, String>)> {
         let mut files = self.changed();
@@ -150,7 +153,7 @@ impl ConfigFiles {
                 files.push(file);
             }
         }
-        let gateway = self.again(listen, old);
+        let gateway = self.again(listens, old);
         if gateway.is_err() {
             self.waiting = Some(Waiting {
                 files: files.clone(),
@@ -183,17 +186,26 @@ impl ConfigFiles {
         changed
     }
 
-    /// The gateway that the config makes now, for the address `listen`. A
+    /// The gateway that the config makes now, for the addresses `listens`. A
     /// config with another address may lack `[auth]` because that one is only
     /// for this machine, so nothing of it applies here.
-    fn again(&mut self, listen: SocketAddr, old: Option<&LiveVerifier>) -> Result<Gateway, String> {
+    fn again(
+        &mut self,
+        listens: &[Listens],
+        old: Option<&LiveVerifier>,
+    ) -> Result<Gateway, String> {
         let path = self.config.path.clone();
         let find = || {
             let found = Found::at(path)?;
-            let now = found.config.server.listen;
-            if now != listen {
+            let now: Vec<_> = addresses(&found.config).collect();
+            if let Some((address, setting)) = now.iter().find(|at| !listens.contains(at)) {
                 return Err(format!(
-                    "`listen` is {now} now, and the gateway needs a restart to move there"
+                    "{setting} is {address} now, and the gateway needs a restart to listen there"
+                ));
+            }
+            if let Some((address, setting)) = listens.iter().find(|at| !now.contains(at)) {
+                return Err(format!(
+                    "{setting} is gone, and the gateway needs a restart to leave {address}"
                 ));
             }
             Ok(found)
@@ -227,6 +239,7 @@ fn stamp(path: &Path) -> Option<Stamp> {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
+    use gateway_core::config::DEFAULT_LISTEN;
     use wye_testkit::{
         TempDir, TestCa,
         jwt::{IdpKey, Publisher, jwks},
@@ -234,7 +247,8 @@ mod tests {
 
     use super::*;
 
-    const LISTEN: &str = "127.0.0.1:9930";
+    /// Where a gateway without a config listens.
+    const HERE: &[Listens] = &[(DEFAULT_LISTEN, startup::LISTEN)];
 
     /// The files of a gateway that has just started.
     fn started(path: PathBuf) -> ConfigFiles {
@@ -259,7 +273,7 @@ mod tests {
         /// and the most connections of the gateway they make, or why there is
         /// none.
         fn after_change(&mut self) -> (Vec<PathBuf>, Result<usize, String>) {
-            let mut look = || self.next(Instant::now(), LISTEN.parse().unwrap(), None);
+            let mut look = || self.next(Instant::now(), HERE, None);
             assert!(look().is_none(), "it may still be written");
             let (changed, gateway) = look().unwrap();
             assert!(look().is_none(), "each change counts once");
@@ -341,7 +355,7 @@ mod tests {
         let start = Instant::now();
         let mut next = |seconds| {
             let now = start + Duration::from_secs(seconds);
-            files.next(now, LISTEN.parse().unwrap(), None)
+            files.next(now, HERE, None)
         };
         assert!(next(0).is_none(), "it may still be written");
         let (changed, gateway) = next(1).unwrap();
@@ -381,7 +395,7 @@ mod tests {
 
         let mut after = |lines: &str| {
             std::fs::write(&config, trusting(&publisher, lines)).unwrap();
-            files.again(LISTEN.parse().unwrap(), old.verifier.as_ref())
+            files.again(HERE, old.verifier.as_ref())
         };
         let gateway = after("subject_claim = \"email\"\n").unwrap();
         assert!(knows(&gateway, "b") && publisher.reads() == 2);
@@ -405,7 +419,7 @@ mod tests {
         let mut files = ConfigFiles::new(config.clone(), None);
         let (_, old) = files.gateway(|| Found::at(config), None).unwrap();
         save("b");
-        let gateway = files.again(LISTEN.parse().unwrap(), old.verifier.as_ref());
+        let gateway = files.again(HERE, old.verifier.as_ref());
         assert!(knows(&old, "a") && knows(&gateway.unwrap(), "b"));
         assert_eq!(publisher.reads(), 0, "nobody is asked for them");
     }
@@ -420,7 +434,37 @@ mod tests {
         let (_, why) = files.after_change();
         assert_eq!(
             why.unwrap_err(),
-            "`listen` is 127.0.0.1:9931 now, and the gateway needs a restart to move there"
+            "`listen` under [server] is 127.0.0.1:9931 now, and the gateway needs a restart to \
+             listen there"
+        );
+    }
+
+    /// Prometheus' address is opened and closed only by a restart too.
+    #[test]
+    fn a_new_address_for_prometheus_needs_a_restart() {
+        let dir = TempDir::new("prometheus-moved");
+        let config = dir.join("wye.toml");
+        let mut files = started(config.clone());
+        let at = |port: u16| (([127, 0, 0, 1], port).into(), startup::PROMETHEUS_LISTEN);
+        let mut now = |port: Option<u16>, listens: &[Listens]| {
+            let telemetry = port.map_or(String::new(), |port| {
+                format!("[telemetry]\nprometheus_listen = \"127.0.0.1:{port}\"\n")
+            });
+            std::fs::write(&config, telemetry).unwrap();
+            files.again(listens, None).map(|_| ())
+        };
+        let with_prometheus = [HERE[0], at(9931)];
+        assert_eq!(now(Some(9931), &with_prometheus), Ok(()));
+        assert_eq!(now(None, HERE), Ok(()));
+        let moved = "`prometheus_listen` under [telemetry] is 127.0.0.1:9932 now, and the \
+                     gateway needs a restart to listen there";
+        for listens in [HERE, &with_prometheus] {
+            assert_eq!(now(Some(9932), listens).unwrap_err(), moved);
+        }
+        assert_eq!(
+            now(None, &with_prometheus).unwrap_err(),
+            "`prometheus_listen` under [telemetry] is gone, and the gateway needs a restart to \
+             leave 127.0.0.1:9931"
         );
     }
 }
