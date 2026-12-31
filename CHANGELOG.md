@@ -24,6 +24,7 @@
 - `wye service uninstall` leaves the service as it is if launchd can't stop it. It used to remove the file and say that all went well.
 - `wye policy-diff` lists every setting that differs. It used to leave out `[[aliases]]`, `[pricing]`, `[telemetry]`, `workspace_id`, weights, time limits and more. It also exits with 3 now if requests or usage records go to an address that got none before, or if an entry with another `id` starts to use the gateway's key where callers brought their own.
 - `wye policy-test` fails a test when one of its two files is missing. It used to skip it if only the request was gone. A `status` or `error` that you expect of a request that goes through fails the test too, no longer ignored.
+- `wye doctor` accepts a collector whose certificate comes from an upstream's `ca_file`, as the gateway does. It used to call such a collector unreachable.
 - Errors and `wye policy-diff` speak of the Anthropic API and the OpenAI API instead of the Claude route and the OpenAI route.
 - `wye run claude` turns on Claude Code's streaming of tool input, which it leaves off at any address but Anthropic's own. Without it, a long file write looks like a hang.
 - The gateway's address works with and without `/v1` at its end, for every API and for the model list. Some clients add the `/v1` themselves and others expect it in the address, and the wrong one of the two used to answer every request with a 404.

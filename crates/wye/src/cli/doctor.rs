@@ -68,11 +68,12 @@ pub async fn doctor(
         checks.push(provider_key(&name, upstream, config_dir));
         checks.push(reachable(&name, upstream, config_dir).await);
     }
-    if config.auth.is_some() {
-        checks.push(match verifier(config, config_dir) {
-            Ok(_) => Ok("auth: identity providers' key sets read".to_owned()),
-            Err(e) => Err(format!("auth: {e}")),
-        });
+    if let Some(auth) = &config.auth {
+        match verifier(config, config_dir) {
+            Ok(_) if auth.identity_providers.is_empty() => {}
+            Ok(_) => checks.push(Ok("auth: identity providers' key sets read".to_owned())),
+            Err(e) => checks.push(Err(format!("auth: {e}"))),
+        }
     }
     if let Some(diagnostics) = &config.cache_diagnostics {
         let source = &diagnostics.hash_key;
@@ -102,7 +103,7 @@ pub async fn doctor(
                     .map_err(|e| format!("telemetry: {e}")),
             );
         }
-        checks.push(collector(&telemetry.otlp_logs_uri).await);
+        checks.push(collector(&telemetry.otlp_logs_uri, config, config_dir).await);
     }
     let problems = checks.iter().filter(|c| c.is_err()).count();
     let mut report = String::new();
@@ -177,10 +178,17 @@ async fn reachable(name: &str, upstream: &Upstream, config_dir: &Path) -> Check 
     ))
 }
 
-/// The OTLP endpoint answers HTTP; any status will do.
-async fn collector(uri: &Uri) -> Check {
+/// The OTLP endpoint answers HTTP; any status will do. As for the export, it
+/// may have a certificate from any upstream's `ca_file`.
+async fn collector(uri: &Uri, config: &Config, config_dir: &Path) -> Check {
     let named = |e: String| format!("telemetry: {e}");
-    let checker = Checker::new(&[]).map_err(named)?;
+    // A file that can't be read is its upstream's problem.
+    let upstreams = config.routes.upstreams();
+    let roots: Vec<_> = upstreams
+        .filter_map(|upstream| upstream_roots(upstream, config_dir).ok())
+        .flatten()
+        .collect();
+    let checker = Checker::new(&roots).map_err(named)?;
     let (status, ms) = answer(&checker, Method::HEAD, uri.clone())
         .await
         .map_err(named)?;

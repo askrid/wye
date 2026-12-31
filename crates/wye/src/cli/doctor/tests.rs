@@ -46,6 +46,35 @@ async fn reports_each_problem_and_what_works() {
     assert!(report.ends_with("2 problems\n"), "{report}");
 }
 
+/// The gateway trusts what any upstream's `ca_file` holds when it exports to
+/// the collector, so the check does too.
+#[tokio::test]
+async fn a_collector_may_have_a_certificate_from_an_upstreams_ca_file() {
+    let ca = wye_testkit::TestCa::generate();
+    let dir = wye_testkit::TempDir::new("doctor-ca");
+    std::fs::write(dir.join("ca.pem"), ca.ca_pem()).unwrap();
+    let server = wye_testkit::spawn_upstream(
+        |_req: http::Request<hyper::body::Incoming>| async {
+            http::Response::new(http_body_util::Full::new(Bytes::new()))
+        },
+        Some(&ca),
+        None,
+    )
+    .await;
+    let config = |ca_file: &str| {
+        Config::from_toml_str(&format!(
+            "[[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://{server}\"\n\
+             provider_key = {{ env = \"PATH\" }}\n{ca_file}\
+             [telemetry]\notlp_endpoint = \"https://{server}\"\n"
+        ))
+        .unwrap()
+    };
+    let (report, ok) = doctor(&config("ca_file = \"ca.pem\"\n"), &dir, None).await;
+    assert!(ok, "{report}");
+    let (report, _) = doctor(&config(""), &dir, None).await;
+    assert!(report.contains("FAIL  telemetry: "), "{report}");
+}
+
 /// A `base_url` that is not the API's answers 404, which is found here and
 /// not by the first request. The check costs nothing: it is empty and has no
 /// key.
