@@ -52,14 +52,15 @@ The last one builds the website and follows every link. GitHub also runs `cargo 
 
 ### The gate
 
-Wye should never be what a request waits for, so a change to the code is measured as well. I do that on a Mac before it goes in, and you don't have to. If you want to know beforehand, `git config core.hooksPath .githooks` makes every commit run `scripts/check.sh`. It starts with the checks above and takes 8 to 10 minutes with the benchmark. A commit that only touches the site or Markdown takes seconds.
+Wye should never be what a request waits for, so changes to the code are measured as well. I do that on my Mac, and you don't have to.
 
-When code that a request passes through has changed, the script then builds the commit and its parent and benchmarks them in turn, three rounds each. Tests, comments and the commands don't count. It fails when a request or stream fails, or when a number is worse than the parent's by more than a set margin, twice in a row. For the time added to a small request the margin is 20% plus 40 µs. A single extra allocation per stream event is already too much.
+I don't check each commit by itself. Before a push I run `scripts/check.sh`, which looks at everything since the last push at once. It starts with the checks above, and they take a minute or so. When code that a request passes through has changed, it also builds both versions and benchmarks them in turn, three rounds each, which takes about 9 minutes. Tests, comments and the commands don't count as such code. The script fails when a request or stream fails, or when a number is worse than at the last push by more than a set margin, twice in a row. For the time added to a small request the margin is 20% plus 40 µs. A single extra allocation per stream event is already too much.
 
-- Fix a change that fails, or drop it. Don't loosen a test or a margin to get it through, and don't use `--no-verify`.
-- Some slowdowns are worth it. `WYE_GATE_ACCEPT=<metric> git commit` lets one through, and the commit message then says why, with the numbers before and after.
-- A series that leaves the path of a request alone, such as renames or messages, can be benchmarked once. Commit each part with `WYE_GATE_BENCH=series`, and run `WYE_GATE_AGAINST=<commit before the series> scripts/check.sh` before you push.
-- Small losses add up without failing once. Before a release, compare with the last one: `WYE_GATE_AGAINST=v0.2.0 scripts/check.sh`.
+With `git config core.hooksPath .githooks`, git refuses to push a commit to `main` that the script hasn't passed on.
+
+- When it fails, `git bisect` finds the commit. Fix that change, or drop it. Don't loosen a test or a margin to get it through, and don't use `--no-verify`.
+- Some slowdowns are worth it. The commit then says why, with the numbers before and after, and `WYE_GATE_ACCEPT=<metric> scripts/check.sh` lets it through.
+- Small losses add up, and each of them passes alone. That's why a release is compared with the one before it.
 - An optimization goes in when it wins twice in `scripts/bench.sh ab <wye-a> <wye-b>`, which runs two builds in turn and prints every metric. If it makes something else worse, the commit says why it's worth it.
 
 ## Documentation

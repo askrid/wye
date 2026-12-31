@@ -42,9 +42,6 @@ cd "$(dirname "$0")/.."
 # Thousands of sockets: 2,000 paced streams, each a client and an upstream
 # connection; macOS allows 256 open files by default.
 if (( $(ulimit -n) < 8192 )); then ulimit -n 8192 2>/dev/null || true; fi
-# A pre-commit hook gets GIT_INDEX_FILE pointing at the index being
-# committed; the worktree checkout must not write to it.
-unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE
 tree=target/reference
 
 build() {

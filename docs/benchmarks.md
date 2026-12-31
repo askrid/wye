@@ -71,4 +71,4 @@ After the build it takes about three minutes, and nothing else should run meanwh
 
 To repeat the table at the top, [`run.sh`](../bench/reference/run.sh) starts a fresh AWS machine, runs all five gateways on it, copies the results and deletes the machine, for about $0.40. The table has the median of three such runs. The comment at the script's top says what it needs.
 
-The same program runs before a change to Wye's code goes in, against the version before it. If the change makes Wye slower or heavier by more than a set margin, it stays out, unless the commit says why it's worth it.
+The same program runs before I push changes to Wye's code, against the version before them. A change that makes Wye slower or heavier by more than a set margin stays out, unless its commit says why it's worth it.
