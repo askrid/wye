@@ -199,6 +199,11 @@ fn parse_url(field: &'static str, url: &str) -> Result<(Scheme, Authority, Strin
     if authority.as_str().contains('@') {
         return Err(invalid("credentials in the URL are not allowed"));
     }
+    // A port that isn't one reads as none, which would be 443.
+    let port = authority.port_u16().filter(|port| *port != 0);
+    if port.is_none() && authority.as_str() != authority.host() {
+        return Err(invalid("the port must be 1 to 65535"));
+    }
     if scheme == Scheme::HTTP && !is_loopback_host(authority.host()) {
         return Err(invalid("plain http is allowed only for loopback hosts"));
     }

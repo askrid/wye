@@ -433,6 +433,10 @@ fn telemetry_endpoint_gets_the_logs_path() {
         // Records and OTLP headers would cross the network in the clear.
         "otlp_endpoint = \"http://collector:4318\"",
         "otlp_endpoint = \"http://10.0.0.5:4318\"",
+        "otlp_endpoint = \"https://collector:\"",
+        "otlp_endpoint = \"https://collector:0\"",
+        "otlp_endpoint = \"https://collector:65536\"",
+        "otlp_endpoint = \"https://[2001:db8::1]:99999\"",
     ] {
         assert!(
             matches!(with(bad), Err(ConfigError::InvalidUrl { .. })),
@@ -440,9 +444,14 @@ fn telemetry_endpoint_gets_the_logs_path() {
         );
     }
     assert!(config("").unwrap().telemetry.is_none());
-    for local in ["http://127.0.0.1:4318", "http://[::1]:4318"] {
-        let endpoint = format!("otlp_endpoint = \"{local}\"");
-        assert!(with(&endpoint).is_ok(), "{local}");
+    for good in [
+        "http://127.0.0.1:4318",
+        "http://[::1]:4318",
+        "https://[2001:db8::1]",
+        "https://collector:65535",
+    ] {
+        let endpoint = format!("otlp_endpoint = \"{good}\"");
+        assert!(with(&endpoint).is_ok(), "{good}");
     }
     assert_eq!(
         with("otlp_endpoint = \"http://collector:4318\"")

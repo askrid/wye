@@ -34,6 +34,7 @@
 - A trace shows a tool call once, also if its request is tried again.
 - Metrics of several gateways no longer mix. Each sends a `service.instance.id` of its own.
 - If a collector doesn't take the records, the gateway's messages say why. Until now they were only counted.
+- A port in an address that isn't 1 to 65535 is an error. Wye took `https://example.com:99999` for port 443.
 - An error at the start always names the upstream it is about.
 - A collector that hangs no longer makes a clean stop look like a crash in `wye service status`, and the records it didn't take are counted.
 - `wye explain` shows the date until which a token is valid, no longer a number of seconds. It refuses `--target-model` for a request to OpenAI's API, which it used to ignore.
