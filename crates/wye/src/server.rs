@@ -1,6 +1,15 @@
 //! Listener, connection lifecycle, and graceful shutdown.
 
-use std::{convert::Infallible, future::Future, net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    convert::Infallible,
+    future::Future,
+    net::SocketAddr,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use hyper::{server::conn::http1, service::service_fn};
 use hyper_util::{
@@ -100,6 +109,8 @@ pub async fn serve(
     let mut connections = JoinSet::new();
     // One permit per open connection, released when its task ends.
     let slots = Arc::new(Semaphore::new(gateway.max_connections));
+    // Set once the connections that wait for a request are being closed.
+    let stopping = Arc::new(AtomicBool::new(false));
     // `connections` is an argument, not a capture, so `accept_until` can also
     // reap from it. Returns whether to pause.
     let accept = |connections: &mut JoinSet<_>,
@@ -114,7 +125,11 @@ pub async fn serve(
         let _ = stream.set_nodelay(true);
         // Best effort: without it the kernel autotunes.
         let _ = socket2::SockRef::from(&stream).set_send_buffer_size(CLIENT_SEND_BUFFER);
-        let io = TokioIo::new(ClientSocket::new(stream, gateway.client_write_timeout));
+        let io = TokioIo::new(ClientSocket::new(
+            stream,
+            gateway.client_write_timeout,
+            Arc::clone(&stopping),
+        ));
         let gateway = Arc::clone(&gateway);
         let log = log.clone();
         // One per connection, dropped with it; see `auth`.
@@ -141,6 +156,7 @@ pub async fn serve(
     accept_until(&listener, &slots, &mut connections, &accept, drain).await;
 
     drop(listener);
+    stopping.store(true, Ordering::Relaxed);
     let _ = tokio::time::timeout(gateway.shutdown_grace, graceful.shutdown()).await;
     // Past the grace period: cancel what is left. Dropping a connection drops
     // its response bodies, which closes their upstream requests.

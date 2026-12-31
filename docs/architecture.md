@@ -132,7 +132,7 @@ A held body has its own timeouts, described above. Beyond those there are six, a
 - 10 minutes until the answer starts, since an answer that isn't streamed sends nothing until it's complete
 - 2 minutes of silence in a stream, during which a working one would have sent a `ping`
 - 60 seconds in which a client takes nothing
-- 2 seconds for a client to end its upload after an early answer, such as a 413, because closing at once would cost it the answer
+- 2 seconds of silence from a client still uploading after an early answer, such as a 413, and 30 in all, because closing at once would cost it the answer
 - 620 seconds for a client to send the headers of its next request, so that a load balancer closes idle connections before Wye does
 
 ## Tokens

@@ -15,44 +15,54 @@
 //! first.
 
 use std::{
-    future::Future,
     io,
     mem::MaybeUninit,
     pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     task::{Context, Poll, ready},
     time::Duration,
 };
 
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
-    time::{Sleep, sleep},
+    time::Instant,
 };
 
 use crate::idle::IdleTimer;
 
 /// How long the rest of an upload is read after its answer, unless the client
 /// closes first. It holds one of the gateway's connections for that long.
-const LINGER: Duration = Duration::from_secs(2);
+const LINGER: Duration = Duration::from_secs(30);
+
+/// How long such an upload may pause. A client that has sent everything, and
+/// keeps its side open, looks the same.
+const LINGER_PAUSE: Duration = Duration::from_secs(2);
 
 /// `io` whose writes fail with `TimedOut` once none has made progress for
 /// `timeout`, and which reads the rest of an upload before it closes.
 pub(super) struct ClientSocket<T> {
     io: T,
-    /// Runs while a write is blocked.
+    /// Runs while a write is blocked, then while an upload pauses.
     idle: IdleTimer,
     /// Whether the last thing done was a write. A connection that waits for
     /// its next request was read from since.
     answered: bool,
-    /// Runs from the shutdown on, while the rest of an upload is read.
-    linger: Option<Pin<Box<Sleep>>>,
+    /// Whether the server is closing the connections that wait for a request.
+    stopping: Arc<AtomicBool>,
+    /// Until when the rest of an upload is read, once the answer has ended.
+    linger: Option<Instant>,
 }
 
 impl<T> ClientSocket<T> {
-    pub(super) fn new(io: T, timeout: Duration) -> Self {
+    pub(super) fn new(io: T, timeout: Duration, stopping: Arc<AtomicBool>) -> Self {
         Self {
             io,
             idle: IdleTimer::new(timeout),
             answered: false,
+            stopping,
             linger: None,
         }
     }
@@ -120,18 +130,30 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncWrite for ClientSocket<T> {
     /// hyper drops the connection once this is done.
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let this = &mut *self;
-        if this.linger.is_none() {
-            ready!(Pin::new(&mut this.io).poll_shutdown(cx))?;
-        }
-        let linger = this.linger.get_or_insert_with(|| Box::pin(sleep(LINGER)));
+        let end = match this.linger {
+            Some(end) => end,
+            None => {
+                ready!(Pin::new(&mut this.io).poll_shutdown(cx))?;
+                // No upload: many clients notice the close only at their next
+                // request, and stopping would wait for each of them.
+                if this.stopping.load(Ordering::Relaxed) && !this.answered {
+                    return Poll::Ready(Ok(()));
+                }
+                this.idle = IdleTimer::new(LINGER_PAUSE);
+                *this.linger.insert(Instant::now() + LINGER)
+            }
+        };
         let mut rest = [MaybeUninit::uninit(); 8 * 1024];
-        while linger.as_mut().poll(cx).is_pending() {
+        while Instant::now() < end {
             let mut rest = ReadBuf::uninit(&mut rest);
             match Pin::new(&mut this.io).poll_read(cx, &mut rest) {
-                // More may be on its way.
-                Poll::Pending if this.answered => return Poll::Pending,
-                Poll::Ready(Ok(())) if !rest.filled().is_empty() => this.answered = true,
-                _ => break,
+                Poll::Ready(Ok(())) if !rest.filled().is_empty() => this.idle.progressed(),
+                Poll::Pending => {
+                    ready!(this.idle.poll_expired(cx));
+                    break;
+                }
+                // The client has closed.
+                Poll::Ready(_) => break,
             }
         }
         Poll::Ready(Ok(()))
@@ -142,15 +164,19 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncWrite for ClientSocket<T> {
 mod tests {
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex},
-        time::Instant,
+        time::{sleep, timeout},
     };
 
     use super::*;
 
+    fn socket(io: DuplexStream) -> ClientSocket<DuplexStream> {
+        ClientSocket::new(io, Duration::from_secs(60), Arc::default())
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_write_blocked_past_the_timeout_fails() {
         let (client, mut server) = duplex(64);
-        let mut io = ClientSocket::new(client, Duration::from_secs(60));
+        let mut io = socket(client);
         io.write_all(&[0; 64]).await.unwrap();
         // The pipe is full and nobody reads: the next write blocks, then fails.
         let err = io.write_all(&[0; 1]).await.unwrap_err();
@@ -162,12 +188,12 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_slow_reader_that_keeps_reading_is_not_cut_off() {
         let (client, mut server) = duplex(64);
-        let mut io = ClientSocket::new(client, Duration::from_secs(60));
+        let mut io = socket(client);
         let reader = tokio::spawn(async move {
             let mut buf = [0; 64];
             for _ in 0..10 {
                 // Each read comes 50 s after the last: never 60 s without progress.
-                tokio::time::sleep(Duration::from_secs(50)).await;
+                sleep(Duration::from_secs(50)).await;
                 server.read_exact(&mut buf).await.unwrap();
             }
         });
@@ -177,8 +203,11 @@ mod tests {
         reader.await.unwrap();
     }
 
-    /// Seconds that a shutdown took.
-    async fn shut_down(mut io: ClientSocket<DuplexStream>) -> u64 {
+    /// Answers as hyper does, which looks once more for the rest of the
+    /// upload, and shuts down; the seconds that took.
+    async fn refuse(mut io: ClientSocket<DuplexStream>) -> u64 {
+        io.write_all(b"refused").await.unwrap();
+        let _ = timeout(Duration::ZERO, io.read_u8()).await;
         let started = Instant::now();
         io.shutdown().await.unwrap();
         started.elapsed().as_secs()
@@ -187,44 +216,41 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_rest_of_an_upload_is_read_before_closing() {
         let (server, mut client) = duplex(64);
-        let mut io = ClientSocket::new(server, Duration::from_secs(60));
-        io.write_all(b"refused").await.unwrap();
         let client = tokio::spawn(async move {
-            // More than the pipe holds, with a pause.
-            client.write_all(&[0; 200]).await.unwrap();
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            client.write_all(&[0; 200]).await.unwrap();
+            // A slow uplink: a pause, then more than the pipe holds.
+            for _ in 0..10 {
+                sleep(Duration::from_secs(1)).await;
+                client.write_all(&[0; 200]).await.unwrap();
+            }
             let mut answer = String::new();
             client.read_to_string(&mut answer).await.unwrap();
             answer
         });
-        assert_eq!(shut_down(io).await, 1, "closed with the client");
+        assert_eq!(refuse(socket(server)).await, 10, "closed with the client");
         assert_eq!(client.await.unwrap(), "refused");
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_client_that_never_closes_is_not_waited_for_longer() {
+        let (server, _client) = duplex(64);
+        assert_eq!(refuse(socket(server)).await, LINGER_PAUSE.as_secs());
+
         let (server, mut client) = duplex(64);
-        let mut io = ClientSocket::new(server, Duration::from_secs(60));
-        io.write_all(b"refused").await.unwrap();
         let client = tokio::spawn(async move {
             while client.write_all(&[0; 64]).await.is_ok() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
+                sleep(Duration::from_millis(10)).await;
             }
         });
-        assert_eq!(shut_down(io).await, LINGER.as_secs());
+        assert_eq!(refuse(socket(server)).await, LINGER.as_secs());
         client.await.unwrap();
     }
 
     /// It would hold up every shutdown of the gateway.
     #[tokio::test(start_paused = true)]
-    async fn an_idle_connection_closes_at_once() {
+    async fn an_idle_connection_closes_at_once_when_the_gateway_stops() {
         let (server, _client) = duplex(64);
-        let mut io = ClientSocket::new(server, Duration::from_secs(60));
-        io.write_all(b"answer").await.unwrap();
-        // Waits for the next request.
-        let next = tokio::time::timeout(Duration::from_secs(1), io.read_u8()).await;
-        assert!(next.is_err());
-        assert_eq!(shut_down(io).await, 0);
+        let io = socket(server);
+        io.stopping.store(true, Ordering::Relaxed);
+        assert_eq!(refuse(io).await, 0);
     }
 }

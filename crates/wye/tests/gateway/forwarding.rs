@@ -208,7 +208,8 @@ async fn oversized_body_is_rejected_before_upstream() {
 
 /// Most clients read the answer only once they have sent everything. A
 /// gateway that closes with the rest unread resets the connection, and they
-/// see a network error in its place.
+/// see a network error in its place. On a slow line the gateway is mostly
+/// waiting for the next bytes.
 #[tokio::test]
 async fn a_client_reads_its_refusal_after_the_whole_upload() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -221,7 +222,10 @@ async fn a_client_reads_its_refusal_after_the_whole_upload() {
             upload.len()
         );
         let mut client = h.raw(head.as_bytes()).await;
-        client.write_all(&upload).await.unwrap();
+        for part in upload.chunks(1 << 20) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            client.write_all(part).await.unwrap();
+        }
         let mut answer = String::new();
         client.read_to_string(&mut answer).await.unwrap();
         let status = if path == "/unknown" { "404" } else { "413" };
