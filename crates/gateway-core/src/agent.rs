@@ -193,22 +193,23 @@ pub enum CacheMiss {
 
 impl CacheMiss {
     /// `None` unless the provider reported a cache write and no cache read.
+    /// `compacts`: the request writes a compaction's summary.
+    /// `after_compaction`: it is the first one after a compaction.
     pub fn classify(
         cache_read_tokens: Option<u64>,
         cache_creation_tokens: Option<u64>,
-        compaction: Option<Compaction>,
-        after_compaction: Option<Compaction>,
+        compacts: bool,
+        after_compaction: bool,
     ) -> Option<Self> {
         let missed = cache_read_tokens == Some(0) && cache_creation_tokens.is_some_and(|n| n > 0);
-        missed.then(|| {
-            if compaction.is_some() {
-                Self::Compaction
-            } else if after_compaction.is_some() {
-                Self::AfterCompaction
-            } else {
-                Self::Unexplained
-            }
-        })
+        let reason = if compacts {
+            Self::Compaction
+        } else if after_compaction {
+            Self::AfterCompaction
+        } else {
+            Self::Unexplained
+        };
+        missed.then_some(reason)
     }
 
     /// Every reason, in the order metrics list them.
@@ -351,21 +352,13 @@ mod tests {
 
     #[test]
     fn cache_misses_are_explained_by_compaction_signals() {
-        let auto = Some(Compaction::Auto);
-        assert_eq!(CacheMiss::classify(Some(5), Some(9), None, None), None);
-        assert_eq!(CacheMiss::classify(Some(0), Some(0), None, None), None);
-        assert_eq!(CacheMiss::classify(None, None, None, None), None);
-        assert_eq!(
-            CacheMiss::classify(Some(0), Some(9), auto, None),
-            Some(CacheMiss::Compaction)
-        );
-        assert_eq!(
-            CacheMiss::classify(Some(0), Some(9), None, auto),
-            Some(CacheMiss::AfterCompaction)
-        );
-        assert_eq!(
-            CacheMiss::classify(Some(0), Some(9), None, None),
-            Some(CacheMiss::Unexplained)
-        );
+        let classify = CacheMiss::classify;
+        assert_eq!(classify(Some(5), Some(9), false, false), None);
+        assert_eq!(classify(Some(0), Some(0), false, false), None);
+        assert_eq!(classify(None, None, false, false), None);
+        let missed = |compacts, after| classify(Some(0), Some(9), compacts, after);
+        assert_eq!(missed(true, false), Some(CacheMiss::Compaction));
+        assert_eq!(missed(false, true), Some(CacheMiss::AfterCompaction));
+        assert_eq!(missed(false, false), Some(CacheMiss::Unexplained));
     }
 }

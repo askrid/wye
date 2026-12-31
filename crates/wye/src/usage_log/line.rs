@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use gateway_core::{
-    agent::{self, CacheMiss},
+    agent::{self, CacheMiss, RequestClass},
     pricing::{CostStatus, Pico, Pricing, Usd},
     prompt::HashKey,
     upgrade::Target,
@@ -281,8 +281,9 @@ pub(super) fn line<'a>(r: &'a Record, context: &Context<'a>) -> Line<'a> {
         cache_miss: CacheMiss::classify(
             usage.cache_read_input_tokens,
             usage.cache_creation_input_tokens,
-            headers.compaction,
-            headers.after_compaction,
+            // A summary written in the background has only the class.
+            headers.compaction.is_some() || headers.request_class == Some(RequestClass::Compaction),
+            headers.after_compaction.is_some(),
         ),
         prompt_hashes: r
             .info

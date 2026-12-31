@@ -123,6 +123,11 @@ async fn usage_records_carry_claude_code_agent_headers() {
         assert!(record.get(field).is_none(), "{field}");
     }
     assert_eq!(record["cache_miss"], "unexplained");
+
+    // A summary that Claude Code writes in the background says only its class.
+    let req = messages().header("x-claude-code-request-class", "compaction");
+    read_body(h.send(req, "{}").await).await;
+    assert_eq!(h.usage_record().await["cache_miss"], "compaction");
 }
 
 #[tokio::test]
