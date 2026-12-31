@@ -50,32 +50,32 @@ site/check.sh
 
 The last one builds the website and follows every link. GitHub runs the tests on both Linux and macOS. It also runs `cargo deny`, which looks at the licenses and known vulnerabilities of the dependencies, and the benchmark below.
 
-I push straight to `main`, and nothing runs on my machine when I commit or push. When a check fails on `main`, the next commit repairs it, and nothing is released until then.
+I push straight to `main`, and nothing runs on my machine when I commit or push. When a check fails on `main`, the next commit fixes it, and nothing is released until then.
 
 ### The gate
 
-Wye should never be what a request waits for, so GitHub measures a change to the code as well. It builds two versions and benchmarks them in turn on one machine, three rounds each. A pull request is compared with `main`. A push to `main` is compared with the last release, because small losses add up and each of them passes alone. If a request passes through the same code in both versions, there is nothing to measure. Tests, comments and the commands don't count as such code.
+Wye should never be what a request waits for, so GitHub also benchmarks each change to the code. That benchmark is the gate. It builds two versions and measures them in turn on one machine, three rounds each. A pull request is compared with `main`. A push to `main` is compared with the last release, because small losses add up and each of them passes alone. If a request passes through the same code in both versions, there is nothing to measure. Tests, comments and the commands don't count as such code.
 
-The benchmark fails when a request or stream fails, or when a number is worse by more than a set margin, twice in a row. For the time added to a small request the margin is 20% plus 40 µs. A single extra allocation per stream event is already too much.
+The gate fails when a request or stream fails, or when a number is worse by more than a set margin, twice in a row. For the time added to a small request the margin is 20% plus 40 µs. A single extra allocation per stream event is already too much.
 
-- When it fails, please repair the change or take it back. Loosening a test or a margin only leaves the problem to the next person, who is probably me.
+- When it fails, please fix the change or revert it. Loosening a test or a margin only leaves the problem for the next person.
 - `scripts/bench.sh gate <commit>` makes the same comparison on your machine. It takes about 10 minutes and keeps every core busy.
 - Some slowdowns are worth it. The commit then says why, with the numbers before and after, and ends with a line such as `Bench-accept: unary_added_p50_us`. That number may be worse until the next release.
 - An optimization goes in when it wins twice in `scripts/bench.sh ab <wye-a> <wye-b>`, which runs two builds in turn and prints every metric. If it makes something else worse, the commit says why it's worth it.
 
 ## Documentation
 
-`docs/` holds the documentation, and each file in it is a page of [the website](https://askrid.github.io/wye/docs/). `docs/README.md` lists them, and the site shows them in its order. What only matters to someone changing Wye is here, or beside the code it explains. The README is for people who have never heard of Wye, and leaves the rest to the site.
+`docs/` holds the documentation, and each file in it is a page of [the website](https://askrid.github.io/wye/docs/). `docs/README.md` lists them, and the site shows them in its order. What only matters to someone changing Wye is here, or next to the code it explains. The README is for people who have never heard of Wye, and leaves the rest to the site.
 
 `site/check.sh` writes the site to `site/out` and follows every link. `python3 -m http.server --directory site/out 8000` shows it on `http://localhost:8000`.
 
 - A change and its documentation go in one commit.
 - Each fact has one home, and other pages link to it. The settings live in `examples/wye.toml`, which the site turns into its Configuration page. Tests check that every setting is in it, and that every config in the documentation loads.
-- The site shows `main`. Something that isn't released yet says which version brings it.
+- The site describes `main`. Where the last release is different, say so in a sentence that names it, as in "Wye 0.2 has no such setting". The site then puts a line under the page's title that explains this to its readers.
 - Write as you would explain it to a guest, in whole sentences and plain words. Say what you don't know as plainly as what you know.
 - Describe what exists. Plans belong in the roadmap.
 - Take commands, output and messages from the program, not from memory.
-- Don't claim a speed without published results that others can repeat, and say when a number comes from a test.
+- Don't claim a speed without published results that others can reproduce, and say when a number comes from a test.
 - Say which API, provider and feature you mean, because the others often differ.
 - One line per paragraph and list item. Tables hold short values.
 - Link to another page by its file, as in `teams.md#limits`. That works on GitHub, and the build turns it into the page's address.
@@ -95,7 +95,7 @@ Requests have to arrive as they were sent, and that comes before speed. After th
 - Use a guard for anything that has to be given back, such as a permit, a counter, a share of a budget or the record of a request. Tokio cancels a task by dropping it, and then only a guard's `Drop` still runs.
 - Give every buffer, queue and wait a limit, and count what a thing really takes. A body sent byte by byte needs far more memory than its length, so each piece that's held counts as at least 1 KiB.
 - Closed sets are enums, matched without `dyn`. A trait needs two implementations, and a public item more than one user.
-- A new provider is a value of an enum. It doesn't get a crate.
+- A new provider is a variant of an enum. It doesn't get a crate.
 
 ### The path of a request
 
@@ -104,7 +104,7 @@ Requests have to arrive as they were sent, and that comes before speed. After th
 - Don't take a lock. Where one can't be avoided, never hold it across an `.await`.
 - Don't panic. `unwrap`, `expect` and indexing fail the lint outside tests.
 - Prepare at startup whatever doesn't depend on the request. A stream event should allocate nothing.
-- Each spawned task has an owner that waits for it or stops it. Each `select!` says what happens to the branch that loses.
+- Each spawned task has an owner that waits for it or stops it. At each `select!`, write down what happens to the branch that loses.
 - Usage records never slow a request. When their queue is full, they're dropped and counted.
 
 ### Everywhere
@@ -118,7 +118,7 @@ Requests have to arrive as they were sent, and that comes before speed. After th
 - A dependency needs a reason in its commit, and `default-features = false`.
 - Tests don't depend on real time or a real provider. Code that parses what strangers send gets property tests.
 - A fix comes with a test that fails without it.
-- Tuning such as `#[inline]`, SIMD or a build profile needs a measurement before and after. [How Wye works](docs/architecture.md#what-was-tried) says what was tried already.
+- Tuning such as `#[inline]`, SIMD or a build profile needs a measurement before and after. [How Wye works](docs/architecture.md#what-was-tried) lists what was tried already.
 
 ### Commands
 
@@ -150,7 +150,7 @@ Someone who has learned one command should be able to guess the next.
 | `upgrade` | The upgrade check |
 | `config` | Settings and their validation |
 | `cli` | Commands |
-| `bench`, `gate`, `testkit` | The benchmark, the commit checks, what tests share |
+| `bench`, `gate`, `testkit` | The benchmark, the comparison of two versions with it, what tests share |
 | `site`, `readme`, `changelog` | The site, the README, the changelog |
 | `release`, `deps` | Releases and the image, dependencies |
 
@@ -162,11 +162,11 @@ Leave the scope out when a change spans the repository.
 
 1. Raise `version` in `crates/wye/Cargo.toml`, and write it in `CHANGELOG.md` where it says `Unreleased`.
 2. Run `cargo test`. It fails until the commands in `docs/` name the new version too.
-3. Take out the notes on what the last version does differently: `grep -rn 'Wye 0\.' README.md docs examples`.
+3. Remove the notes on what the last version does differently: `grep -rn 'Wye 0\.' README.md docs examples`.
 4. Commit, push to `main`, and wait for `ci` to pass.
 5. `git tag -a v0.3.0 -m "wye 0.3.0" && git push origin v0.3.0`.
 
-When a release workflow has changed since the last release, I try it with a release candidate first. That's the same with the version `0.3.0-rc.1`, except that `CHANGELOG.md` and the documentation stay as they are. The installer and the image's `latest` pass over a release candidate.
+When a release workflow has changed since the last release, I try it with a release candidate first. The steps are the same with the version `0.3.0-rc.1`, except that `CHANGELOG.md` and the documentation stay as they are. The installer and the image's `latest` pass over a release candidate.
 
 GitHub Actions builds and publishes the archives, the installer and the container image. It publishes nothing if `ci` hasn't passed on that commit. `release.yml` is made by [dist](https://github.com/axodotdev/cargo-dist) from `dist-workspace.toml`, so change that and run `dist generate`.
 

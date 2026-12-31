@@ -1,12 +1,10 @@
 # How Wye works
 
-What Wye does with a request, step by step, and why.
+This page follows a request through Wye and gives the reason for each step. Most of the design comes from two decisions.
 
-Most of the design follows from two decisions.
+The first is that Wye passes each provider's own API through. It doesn't translate, so a new field or a new kind of event works the day the provider ships it, and Wye [has nothing to catch up with](compare.md#what-it-doesnt-do).
 
-**Wye passes each provider's own API through.** It doesn't translate, so a new field or a new kind of event works the day the provider ships it, and Wye [has nothing to catch up with](compare.md#what-it-wont-do).
-
-**It remembers nothing between requests.** A decision uses the request, its token, the config read at startup, and the time. Copies of a gateway agree without talking to each other, any of them can take any request, and there's no database. In return, Wye can't count anything across requests, so it has no rate limits and no budgets ([more on that](roadmap.md#decided-against)).
+The second is that it remembers nothing between requests. A decision uses the request, its token, the config read at startup, and the time. Copies of a gateway agree without talking to each other, any of them can take any request, and there's no database. In return, Wye can't count anything across requests, so it has no rate limits and no budgets ([more on that](roadmap.md#decided-against)).
 
 ## Terms
 
@@ -55,7 +53,7 @@ All held bodies together may take twice `max_request_body_bytes`, so that a sing
 A check is worth nothing if the provider then reads a different model from the same bytes. The scanner is strict for that reason:
 
 - JSON allows a key twice, and the last one often wins. So Wye reads on after the hold, and cancels the request at the provider when a second `model` turns up. It does this only under model permissions or an output limit. Without them, a second `model` gets around nothing.
-- `model` and the keys beside it can't be written with escapes. Upper and lower case count as the same, because some decoders treat them so.
+- `model` and the keys next to it can't be written with escapes. Upper and lower case count as the same, because some decoders treat them so.
 - Compressed bodies, and any character set but UTF-8, get a 415.
 - Bytes that can't occur in JSON are refused.
 
@@ -67,11 +65,11 @@ An output limit works the same way. Wye reads `max_tokens`, `max_output_tokens` 
 
 Everything else is passed on byte for byte. Adding to this list is a design decision.
 
-- **`model`**, for an alias or a provider's `model_prefix`. The new name replaces the old one in place, and `content-length` follows.
-- **The address**, `host`, and headers that concern only one connection.
-- **`accept-encoding`** becomes `identity`. Anthropic would otherwise answer with Brotli, which hides the token counts. An answer gets 10 to 30 KB larger that way. Unpacking a copy would cost about as much CPU per event as everything else together.
-- **The credential.** With a provider key, Wye puts it in place of the caller's, and a provider without a key gets no credential. It also drops the headers that choose who pays, adds the config's `workspace_id`, and takes the headers that name your account out of the answer.
-- **Cookies, and what a proxy in front of Wye adds** about the caller, are dropped too with a provider key. `is_proxys` in `upstream.rs` has the names.
+- `model`, for an alias or a provider's `model_prefix`. The new name replaces the old one in place, and `content-length` follows.
+- The address, `host`, and headers that concern only one connection.
+- `accept-encoding` becomes `identity`. Anthropic would otherwise answer with Brotli, which hides the token counts. An answer gets 10 to 30 KB larger that way. Unpacking a copy would cost about as much CPU per event as everything else together.
+- The credential. With a provider key, Wye puts it in place of the caller's, and a provider without a key gets no credential. It also drops the headers that choose who pays, adds the config's `workspace_id`, and takes the headers that name your account out of the answer.
+- Cookies, and what a proxy in front of Wye adds about the caller, are dropped too with a provider key. `is_proxys` in `upstream.rs` lists the names.
 
 ## Choosing an upstream
 
@@ -113,10 +111,10 @@ Wye asks the provider for the next piece once the client has taken the last. Whe
 
 The token counts are in a different place for each API, and each has its own scanner with a fixed amount of memory. Something that doesn't fit makes the count `unknown`, and the answer goes on.
 
-- **Messages** streams report at the start and at the end, so one that was cut off still has some counts.
-- **Responses** streams report only in their last event, which repeats the whole answer and can be megabytes long.
-- **Chat Completions** streams report at the end, if the request asked for it.
-- **JSON** answers have the counts after the text.
+- Messages streams report at the start and at the end, so one that was cut off still has some counts.
+- Responses streams report only in their last event, which repeats the whole answer and can be megabytes long.
+- Chat Completions streams report at the end, if the request asked for it.
+- JSON answers have the counts after the text.
 
 Wye adds something of its own in one case. If a Messages stream breaks between two events, it ends with an `overloaded_error` event, as Anthropic's own streams do, and clients try again. On the OpenAI APIs the stream just ends, which their clients recognize.
 
@@ -199,7 +197,7 @@ Vertex AI isn't built. It wants the model in the URL and `anthropic_version` in 
 
 You set `max_concurrent_requests` and `max_request_body_bytes`, and the others follow from those or are fixed, so that no two settings contradict each other. Open connections are limited to twice the number of requests, for the idle ones that clients keep. A client's connection takes a file descriptor and so does the provider's, which is why a full gateway needs about four times `max_concurrent_requests` open files.
 
-A client's connection has a 32 KiB buffer to read, which also limits its headers, and 128 KiB to send. Every fixed limit is a constant with its reason beside it.
+A client's connection has a 32 KiB buffer to read, which also limits its headers, and 128 KiB to send. Every fixed limit is a constant with its reason next to it.
 
 ## Rules
 
@@ -225,16 +223,16 @@ Over plain HTTP, nearly all of Wye's time goes to system calls. Over TLS, the la
 
 Two things helped besides what the sections above explain:
 
-- **Fixed buffers per client.** With 16 KiB to read, uploads took far more CPU. Left alone, the kernel gives 4 MiB to a client that doesn't read.
-- **`memchr` to find fields.** A loop over bytes put CPU per MB over [the gate's](../CONTRIBUTING.md#the-gate) limit.
+- Fixed buffers per client. With 16 KiB to read, uploads took far more CPU. Left alone, the kernel gives 4 MiB to a client that doesn't read.
+- `memchr` to find fields. A loop over bytes put CPU per MB over [the gate's](../CONTRIBUTING.md#the-gate) limit.
 
 These didn't:
 
-- **mimalloc** took more memory and more CPU per MB.
-- **Copying a request's kept pieces into one buffer** saved allocations and cost CPU and memory.
-- **Hashing the parts of a prompt**, to say later which one broke the cache, was an option in 0.1 and 0.2. It took a request like Claude Code's from 0.52 to 1.19 ms of CPU per MB, and nothing read the hashes.
-- **Thin LTO** saved a few percent of CPU, made rebuilds slower and the binary no smaller.
-- **Opening connections ahead of time** helps little. The first requests of a new process take 2.3 ms longer, mostly because the code runs for the first time.
+- mimalloc took more memory and more CPU per MB.
+- Copying a request's kept pieces into one buffer saved allocations and cost CPU and memory.
+- Hashing the parts of a prompt, to say later which one broke the cache, was an option in 0.1 and 0.2. It took a request like Claude Code's from 0.52 to 1.19 ms of CPU per MB, and nothing read the hashes.
+- Thin LTO saved a few percent of CPU, made rebuilds slower and the binary no smaller.
+- Opening connections ahead of time helps little. The first requests of a new process take 2.3 ms longer, mostly because the code runs for the first time.
 
 A smaller binary is undecided. Fat LTO makes it 7.1 MB instead of 10.2 and saves about 5% of CPU, and one codegen unit makes it 7.6 MB and saves 2%. With either, events got slower in one of two comparisons, and the gate would take one to four minutes longer.
 

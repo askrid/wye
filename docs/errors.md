@@ -2,7 +2,7 @@
 
 An error from the provider reaches you as the provider wrote it. When Wye itself has to refuse a request, or can't reach the provider, it answers in the same format, so agents and SDKs treat it like any other API error.
 
-`wye report` counts the errors at its top. This lists the latest requests that didn't end well, with their times in UTC:
+`wye report` counts the errors at its top. This command lists the latest requests that didn't end well, with their times in UTC:
 
 ```bash
 jq -r 'select(.outcome != "completed")
@@ -74,4 +74,4 @@ When you stop an answer yourself, Wye cancels it at the provider too. The record
 
 ## A 429 at the start of a session
 
-With a claude.ai login, many sessions begin with a 429. It comes from a small request that Claude Code makes on the side, marked `auxiliary` in the record, and nothing is wrong.
+With a claude.ai login, many sessions begin with a 429. It comes from a small request that Claude Code makes on the side, marked `auxiliary` in the record. Nothing is wrong, and you don't have to do anything.

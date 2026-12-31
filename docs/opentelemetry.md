@@ -1,6 +1,6 @@
 # OpenTelemetry
 
-Wye can send each request, as it finishes, to an OpenTelemetry collector or straight to a backend that takes OTLP over HTTP. The log still gets it too.
+When a request has finished, Wye can send its record to an OpenTelemetry collector, or straight to a backend that takes OTLP over HTTP. The usage log gets it as before.
 
 ```toml wye.toml
 [telemetry]
@@ -9,7 +9,7 @@ otlp_headers = { env = "OTLP_HEADERS" }   # for a backend that wants a key
 service_name = "wye"                      # the default
 ```
 
-It adds `/v1/logs`, `/v1/metrics` and `/v1/traces` to the endpoint and sends JSON, so a backend that takes only protobuf or gRPC needs a collector in between. Plain HTTP works only for a collector on the same machine.
+Wye adds `/v1/logs`, `/v1/metrics` and `/v1/traces` to the endpoint and sends JSON, so a backend that takes only protobuf or gRPC needs a collector in between. Plain HTTP works only for a collector on the same machine.
 
 Headers are written as `name=value`, with commas between them. If a value has a space or a comma in it, write `%20` or `%2C`, as in `Authorization=Basic%20abc`. That is the format of `OTEL_EXPORTER_OTLP_HEADERS`, so you can copy the line your backend shows you. When Wye runs as a service, keep them in a file, with `{ file = "otlp-headers" }`.
 
@@ -30,7 +30,7 @@ No prompt or answer is ever sent, and neither is a key. If the backend is down o
 | `wye.upgrade.issues` | next model, rule, name in the token |
 | `wye.records.dropped` | |
 
-They go out every 10 seconds and count from the gateway's start. Wye has no address for Prometheus to scrape, but a collector can offer one. No metric has the caller's name on it except the upgrade issues. For the cost per person, add up `wye.cost_usd` in the logs by `enduser.id`. It's sent as text to stay exact, so turn it into a number first.
+They go out every 10 seconds and count from the gateway's start. Wye has no address for Prometheus to scrape, but a collector can offer one. No metric has the caller's name on it except the upgrade issues. For the cost per person, add up `wye.cost_usd` in the logs by `enduser.id`. It is sent as text to stay exact, so it has to be turned into a number first.
 
 Several gateways can send to the same backend. Each picks a random `service.instance.id` when it starts, so the backend can tell their metrics apart and add them up. (Wye 0.2 doesn't send one, so give each gateway its own `service_name` there.)
 

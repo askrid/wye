@@ -81,7 +81,7 @@
 This release is about requests that fail on their way to the provider. Fewer of them do, and for the rest the usage log says what went wrong.
 
 - After a laptop has slept, Wye opens a new connection to the provider. It used to send the next request over one from before the sleep. The provider had usually closed that by then, and the request ended with a 502 after 15 to 21 seconds. Most of the 502s I had seen were of this kind.
-- Connections to a provider that nobody uses are closed after 90 to 180 seconds. They used to stay open until the next request.
+- Idle connections to a provider are closed after 90 to 180 seconds. They used to stay open until the next request.
 - A request moves to the next provider when the first one refuses its HTTP/2 stream, since a refused request was never processed. In the log that is `refused_stream`.
 - Breaking, records: the format is `"v":3`, and `upstream_error` names the cause. `connect` became `connect_dns`, `connect_refused`, `connect_unreachable`, `connect_timeout`, `connect_tls` and `connect_other`. `reset` became `closed`, `reset`, `lost`, `goaway`, `stream_reset`, `protocol` and `other`. A `truncated` record has a cause as well, and `h2_error_code` is the provider's own code after a `goaway` or a `stream_reset`. `wye report` reads the older formats too.
 - When none of these names fits, the gateway's messages say all that is known about the failure. Three had been logged as `other` before, which told me very little.
@@ -91,14 +91,14 @@ This release is about requests that fail on their way to the provider. Fewer of 
 
 ## 0.1.0
 
-The first release that isn't a candidate. I made the config and the commands smaller while nobody depended on them yet, so a config from 0.1.0-rc.2 needs changes. [The changelog of that day](https://github.com/askrid/wye/blob/v0.1.0/CHANGELOG.md#010) has every old name beside its new one.
+The first release that isn't a candidate. I made the config and the commands smaller while nobody depended on them yet, so a config from 0.1.0-rc.2 needs changes. [The changelog as it was at 0.1.0](https://github.com/askrid/wye/blob/v0.1.0/CHANGELOG.md#010) lists every old name with its new one.
 
 - An installer puts `wye` in `~/.local/bin` and needs no Rust. If you have another one in `~/.cargo/bin`, please remove that, and run `wye service install` again.
 - There is a container image for amd64 and arm64, `ghcr.io/askrid/wye`. Like the archives, it comes with a signed statement of which build made it.
 - The programs carry no debug information any more. The one for Linux on x86-64 went from 42.2 to 9.7 MB.
 - Breaking, config: there is one list of `[[upstreams]]`, and the `provider` of each entry decides which APIs it serves. An entry with `standby = true` gets a request only when the others fail. Moving a request to another provider needs no setting any more.
 - Breaking, config: every secret is written as `{ env = "..." }` or `{ file = "..." }`, and every length of time as in `"30s"` or `"8h"`. Limits that Wye can work out or fix by itself are no longer settings.
-- Breaking, config: signing keys are a plain list, `[auth] signing_keys`, and `issuer` is gone. Tokens from before have to be issued again. A token lives for 30 days at most.
+- Breaking, config: signing keys are a plain list, `[auth] signing_keys`, and `issuer` is gone. Older tokens have to be issued again. A token lives for 30 days at most.
 - `[server]` can be left out, and so can the `base_url` of Anthropic and OpenAI. `[pricing] version` can too.
 - Your own OpenAI API key can pass through Wye, as your Claude login could before. A ChatGPT login can't, so Codex needs an API key.
 - `wye serve --usage-log <path>` writes the usage log to a file, and starts a new one when that has 64 MiB. `wye report` finds them all by itself, and `--since 7d` leaves out what is older.
@@ -109,16 +109,16 @@ The first release that isn't a candidate. I made the config and the commands sma
 - With a provider key, answers no longer show the provider's name for your organization. A caller's own login stays out of HTTP/2's compression table, which other callers' requests to the same provider share.
 - `wye doctor` fails when others on the machine can read a secret file, and says how to change that.
 - Open client connections are limited to twice `max_concurrent_requests`, and the service gets a limit of 65,536 open files. macOS would have given it 256.
-- The published benchmark runs on new AWS machines, beside the other gateways. The numbers before were from my own laptop.
+- The published benchmark runs on new AWS machines, together with the other gateways. The earlier numbers were from my own laptop.
 
 ## 0.1.0-rc.2
 
-Each thing has one name since this version, in the config, in the records and in the commands, so a config from 0.1.0-rc.1 needs the new names. [The changelog of that day](https://github.com/askrid/wye/blob/v0.1.0-rc.2/CHANGELOG.md#010-rc2) has them beside the old ones.
+From this version on, each thing has one name in the config, the records and the commands, so a config from 0.1.0-rc.1 needs the new names. [The changelog as it was at 0.1.0-rc.2](https://github.com/askrid/wye/blob/v0.1.0-rc.2/CHANGELOG.md#010-rc2) lists them with the old ones.
 
 - The license is MIT, and no longer the WTFPL.
-- The prices I had printed as an example counted what Opus 5.5 and Sonnet 5.5 read from the cache at twice its cost. If you copied them, please set `cache_read` to `"0.20"` for Opus 5.5 and to `"0.10"` for Sonnet 5.5.
-- With an output limit, a request with a second JSON value behind the first is refused. On the OpenAI APIs it got through, and the provider might have read only the first value, which had no limit.
-- When the usage log isn't read fast enough, no more records are lost with OpenTelemetry than without it.
+- My example prices charged cache reads of Opus 5.5 and Sonnet 5.5 at twice their real price. If you copied them, please set `cache_read` to `"0.20"` for Opus 5.5 and to `"0.10"` for Sonnet 5.5.
+- Where an output limit applies, a request with a second JSON value after the first is now refused. On the OpenAI APIs it used to get through, and the provider might have read only the first value, which carried no limit.
+- OpenTelemetry no longer adds to the records that are lost when the program that reads the usage log falls behind.
 - `wye init` also writes a few tests, so `wye policy-test` has something to do from the start. A command without arguments does its work, or says what to type.
 - `examples/` has a folder for each use, for one developer, for a team and for an app.
 

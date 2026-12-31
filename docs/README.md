@@ -1,6 +1,6 @@
 # Wye's documentation
 
-These files are the pages of <https://askrid.github.io/wye/docs/>, where they are easier to read.
+These files are the pages of <https://askrid.github.io/wye/docs/>, where they are easier to read. They describe `main`, and say where the latest release is different.
 
 - [Get started](start.md)
 - [Coding agents](coding-agents.md)

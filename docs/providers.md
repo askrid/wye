@@ -81,16 +81,16 @@ In the log, `upstream` names the provider that answered, or the last one tried, 
 
 ## What counts as a second provider
 
-Anthropic sets rate limits per organization, so a second key from the same organization runs into the same limit. You need another organization or another platform. Claude Platform on AWS is run by Anthropic, has the same models, and has [capacity of its own](https://platform.claude.com/docs/en/build-with-claude/claude-platform-on-aws). A new account there starts with the lowest rate limits, so ask for higher ones before you need them.
+Anthropic sets rate limits per organization, so a second key from the same organization runs into the same limit. You need another organization or another platform. Claude Platform on AWS is run by Anthropic, has the same models, and has [capacity of its own](https://platform.claude.com/docs/en/build-with-claude/claude-platform-on-aws). A new account there starts with the lowest rate limits, so it helps to ask for higher ones before you need them.
 
 ## What a session loses when it moves
 
-- **The prompt cache.** It belongs to one account, so the turn that moves pays for its whole context again. The next turn goes back to the first provider.
-- **Earlier reasoning.** Opus 5.6, Sonnet 5.6, Sonnet 5.5, Haiku 5.5 and Fable 5.2 can read their own earlier thinking only in the account that wrote it. Another account answers [without it](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking#account-bound-thinking).
-- **Sometimes the answer.** Claude Code [can get a 403](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking#another-organization-403) when a conversation goes on in another organization, and an account at Claude Platform on AWS always has an organization of its own. If you get that error, send the prompt again once Anthropic takes requests, or start a new session.
-- **Stored OpenAI conversations.** If the first turn went to the second account, later turns that name it with `previous_response_id` go back to the first and get a 404. Use a single OpenAI upstream for apps that do this.
+- The prompt cache belongs to one account, so the turn that moves pays for its whole context again. The next turn goes back to the first provider.
+- Opus 5.6, Sonnet 5.6, Sonnet 5.5, Haiku 5.5 and Fable 5.2 can read their own earlier thinking only in the account that wrote it. Another account answers [without it](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking#account-bound-thinking).
+- Claude Code [can get a 403](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking#another-organization-403) when a conversation goes on in another organization, and an account at Claude Platform on AWS always has an organization of its own. If you get that error, send the prompt again once Anthropic takes requests, or start a new session.
+- OpenAI can store a conversation. If its first turn went to the second account, later turns that name it with `previous_response_id` go back to the first and get a 404. Use a single OpenAI upstream for apps that do this.
 
-I have tested moves against servers of my own, not with two real accounts, so try a move yourself before you count on it.
+I have tested such moves only against servers of my own, and never with two real accounts, so try one yourself before you rely on it.
 
 ## Sharing sessions between providers
 
@@ -106,10 +106,10 @@ When you add or remove a provider, or change its `id`, `models` or `weight`, som
 
 ## The providers
 
-- **`anthropic`** is Anthropic, or with a `base_url` any service that has its API. Wye sends the key as `x-api-key`. If your key isn't tied to a workspace, set `workspace_id`, which Wye 0.2 doesn't have here. In 0.2, an entry without `provider` is this one.
-- **`openai`** is OpenAI, or with a `base_url` any service that has its Responses or Chat Completions API. Wye sends the key as `Authorization: Bearer`.
-- **`claude-platform-aws`** needs the address with your region, a workspace id, and an API key from the AWS Console. AWS also has short-term keys, but they end after 12 hours at most, and Wye reads a key only when it starts.
-- **`bedrock`** takes a Bedrock API key and one of two addresses. AWS [recommends](https://docs.aws.amazon.com/bedrock/latest/userguide/endpoints.html) `https://bedrock-runtime.<region>.amazonaws.com/anthropic`. A model's name says there where it may run, so set `model_prefix = "us.anthropic."` for the US, or `"global.anthropic."` for anywhere. `https://bedrock-mantle.<region>.api.aws/anthropic` needs no `model_prefix`, but [doesn't have](https://docs.aws.amazon.com/bedrock/latest/userguide/models-endpoint-availability.html) Opus 5.6, Sonnet 5.6 and Fable 5.2. Wye 0.2 can use only this address. [Neither has](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-5.html) web search, web fetch or code execution.
+- `anthropic` is Anthropic, or with a `base_url` any service that has its API. Wye sends the key as `x-api-key`. If your key isn't tied to a workspace, set `workspace_id`, which Wye 0.2 doesn't have here. In 0.2, an entry without `provider` is this one.
+- `openai` is OpenAI, or with a `base_url` any service that has its Responses or Chat Completions API. Wye sends the key as `Authorization: Bearer`.
+- `claude-platform-aws` needs the address with your region, a workspace id, and an API key from the AWS Console. AWS also has short-term keys, but they end after 12 hours at most, and Wye reads a key only when it starts.
+- `bedrock` takes a Bedrock API key and one of two addresses. AWS [recommends](https://docs.aws.amazon.com/bedrock/latest/userguide/endpoints.html) `https://bedrock-runtime.<region>.amazonaws.com/anthropic`. A model's name says there where it may run, so set `model_prefix = "us.anthropic."` for the US, or `"global.anthropic."` for anywhere. `https://bedrock-mantle.<region>.api.aws/anthropic` needs no `model_prefix`, but [doesn't have](https://docs.aws.amazon.com/bedrock/latest/userguide/models-endpoint-availability.html) Opus 5.6, Sonnet 5.6 and Fable 5.2. Wye 0.2 can use only this address. [Neither has](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-5.html) web search, web fetch or code execution.
 
 I haven't yet run Claude Platform on AWS or Bedrock against the real services, and I haven't tried Microsoft Foundry on Azure at all. With Ollama, I've had answers from a small model in Claude Code, Codex, Goose and Aider. At OpenRouter, Groq, Google's Gemini API and ten more I've only run `wye doctor`, which found the address right. Google's Vertex AI is [planned](roadmap.md#next).
 

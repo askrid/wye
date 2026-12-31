@@ -35,7 +35,7 @@ If you have a request in a file, this tells you what to change in it:
 wye explain --target-model claude-sonnet-5-5 request.json
 ```
 
-Wye has rules for Claude's models from 4.6 up to Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2, and it refuses any other name here. Wye 0.2 takes every name, but has no rules for Opus 5.6, Sonnet 5.6 and Fable 5.2 yet, and finds nothing wrong with any request for them.
+Wye has rules for Claude's models from 4.6 up to Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2, and it refuses any other name here. Wye 0.2 takes every name. It has no rules for Opus 5.6, Sonnet 5.6 and Fable 5.2 yet, so it finds nothing wrong with any request for them.
 
 I took the rules from Anthropic's documentation, and each of them looks at one field. A request that breaks none of them can still be refused. Opus 5.6, Sonnet 5.6 and Fable 5.2, for example, answer 400 when an app [changes earlier messages](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks#outcomes) of a conversation with thinking in it.
 
@@ -50,11 +50,11 @@ model = "claude-sonnet-5"
 when = [{ subjects = ["support-bot-canary"], model = "claude-sonnet-5-5" }]
 ```
 
-`subjects` are the names in the tokens, so this works only with [tokens](teams.md). A name that ends in `*` stands for all names that begin the same way. When the new model has done well, change `model` and take out `when`.
+`subjects` are the names in the tokens, so this works only with [tokens](teams.md). A name that ends in `*` stands for all names that begin the same way. When the new model has done well, change `model` and remove `when`.
 
 ## With Claude Code
 
-Claude Code knows from Anthropic's name what a model can do. If it should send a name of yours instead, you can map one to the other in its settings:
+Claude Code works out what a model can do from Anthropic's name for it. If you want it to send a name of your own instead, you can map one to the other in its settings:
 
 ```json ~/.claude/settings.json
 { "modelOverrides": { "claude-opus-5-5": "claude-coding" } }
@@ -71,4 +71,4 @@ A program that asks the gateway for `/v1/models` gets the models you put in the 
 models = [{ id = "claude-opus-5-6", display_name = "Opus 5.6" }]
 ```
 
-Claude Code adds them to its `/model` list if you set `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1` for it. It shows only those with `claude` or `anthropic` in their names. OpenAI's SDKs can read the list from Wye 0.3 on.
+Claude Code adds them to its `/model` list if you set `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1` for it. It shows only those with `claude` or `anthropic` in their names. From Wye 0.3 on, OpenAI's SDKs can read this list too.

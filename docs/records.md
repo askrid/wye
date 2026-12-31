@@ -1,6 +1,6 @@
 # Usage records
 
-Wye writes one line of JSON for each request, when the answer has ended. This one is spread out to read it:
+Wye writes one line of JSON for each request, when the answer has ended. This one is spread over many lines so that it is easier to read:
 
 ```json
 {
@@ -102,7 +102,7 @@ The agent sends these in headers. Claude Code sends the agent ids always and the
 | `compaction`, `after_compaction` | On the request that shortens the conversation and the first one after it: `auto`, `manual`, `reactive` or `other` |
 | `tool_durations` | Tools that ran since the agent's last request, and for how long. A request that is sent again after an error has the same list, so `wye report` leaves out the failed ones |
 
-A caller can put anything in these headers. Use them to look at your own usage, and `subject` to tell people apart.
+A caller can put anything in these headers. They are good for looking at your own usage. To tell people apart, use `subject`, which comes from the token.
 
 ## What isn't recorded
 
