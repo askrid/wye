@@ -76,9 +76,9 @@ pub fn files(frame: &str, sources: &Sources) -> Result<Vec<(String, String)>, St
         files.push((format!("{}index.html", doc.address), html));
         files.push((doc.file.clone(), page.markdown));
     }
-    let (tagline, lede) = markdown::opening(sources.document("README.md")?)
+    let (tagline, body) = markdown::opening(sources.document("README.md")?)
         .ok_or("README.md has no bold tagline with a paragraph after it")?;
-    let lede = markdown::plain(lede);
+    let description = markdown::description(body);
     let values = Values::from([("sections", search::literal(&index))]);
     files.push((
         "docs/search.js".to_owned(),
@@ -86,7 +86,7 @@ pub fn files(frame: &str, sources: &Sources) -> Result<Vec<(String, String)>, St
     ));
     files.push((
         "llms.txt".to_owned(),
-        format!("# Wye\n\n> {tagline}\n\n{lede}\n\n## Docs\n\n{list}"),
+        format!("# Wye\n\n> {tagline}\n\n{description}\n\n## Docs\n\n{list}"),
     ));
     Ok(files)
 }
@@ -120,7 +120,7 @@ fn page(sources: &Sources, at: usize, doc: &Doc) -> Result<Page, String> {
             "over {COLUMNS} characters in a line of code: {line}"
         ));
     }
-    let description = markdown::plain(body.split("\n\n").next().unwrap_or_default());
+    let description = markdown::description(body);
     let article = markdown::to_html(body, |dest| link.url(dest));
     let next = sources.docs.get(at + 1).map_or_else(String::new, |next| {
         format!(

@@ -80,7 +80,7 @@ The benchmark fails when a request or stream fails, or when a number is worse by
 - Link to another page by its file, as in `teams.md#limits`. That works on GitHub, and the build turns it into the page's address.
 - Commands go in a `bash` block, which wraps, and a file in a block with its language and its name, as in `toml ~/.wye/wye.toml`, where a line has room for 79 characters. Each block gets a button that copies it, so it has to work when it's pasted as a whole.
 - In `examples/wye.toml`, a line that begins with `# ` explains what comes after it, `#key = value` without the space is a setting that is off, and a `#` alone starts a new paragraph.
-- The front page has sentences of its own. Where one repeats a fact, `{{check FILE|PHRASE}}` above it names the words it relies on, and the build fails once they're gone. Then read the sentence again, and don't just change the check.
+- The front page is README.md from its headline on, so a change to README.md changes the website too.
 
 ## Writing code
 

@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Wye: {{opening README.md|tagline}}</title>
-<meta name="description" content="{{opening README.md|text}}">
+<title>Wye: {{readme tagline}}</title>
+<meta name="description" content="{{readme description}}">
 <link rel="canonical" href="{{homepage}}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Wye">
 <meta property="og:url" content="{{homepage}}">
-<meta property="og:title" content="Wye: {{opening README.md|tagline}}">
-<meta property="og:description" content="{{opening README.md|text}}">
+<meta property="og:title" content="Wye: {{readme tagline}}">
+<meta property="og:description" content="{{readme description}}">
 <meta property="og:image" content="{{homepage}}assets/share.jpg">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
@@ -44,80 +44,21 @@
 </header>
 
 <main>
-<p class="tagline">{{opening README.md|tagline}}</p>
+<p class="tagline">{{readme tagline}}</p>
 
 <canvas role="img" aria-label="Four threads of syrup that fold into coils as they land on the page. Further down they lie straighter, and at the end they are the outline of a wye."></canvas>
 
-{{opening README.md|lede}}
-<p>It’s named after the pipe fitting.</p>
-{{code README.md|curl}}
-<p>And this runs it in the background, on your own machine (Mac or Linux):</p>
-{{code README.md|wye init}}
+<!-- The words of this page are README.md, from its tagline on. Its report is
+     from one log of Claude Code through Wye, October 30 to December 27, 2026.
+     The 102 requests came more than an hour after the last `main` one of their
+     session and read nothing from the cache. They wrote 52,295,528 tokens.
+     Counted from the last request of any kind there are 63, because Claude Code
+     often sends a small one of its own just before. -->
+{{readme body}}
 <p id="said" role="status"></p>
-{{check docs/start.md|Run the gateway on `127.0.0.1:8080` in the background}}
-{{check docs/coding-agents.md|The address is `http://127.0.0.1:8080`}}
-{{check README.md|`aider`, `codex`, `goose`, `kilo`, `opencode` and `qwen` work in place of `claude`. (Wye 0.2 needs `wye init --openai` for OpenAI's models, and has only `wye claude` and `wye codex`.)}}
-<p>Now <code>wye run claude</code> starts Claude Code through Wye, and <code>aider</code>, <code>codex</code>, <code>goose</code>, <code>kilo</code>, <code>opencode</code> and <code>qwen</code> work in place of <code>claude</code>. The installer still gives you Wye 0.2, which has only <code>wye claude</code> and <code>wye codex</code> and needs <code>wye init --openai</code> for OpenAI’s models. For any other agent you set the address <code>http://127.0.0.1:8080</code>, and the docs have <a href="docs/coding-agents/">the lines to copy</a> for Copilot CLI, Crush, Pi and others. <a href="docs/apps/">Your own code</a> can use it too.</p>
-{{check docs/start.md|The API key or Claude login your agent uses goes on to the provider, and Wye keeps neither}}
-{{check README.md|I've used Claude Code through Wye on a claude.ai subscription since October 30, 2026}}
-{{check docs/coding-agents.md|Codex needs an OpenAI API key here, since a ChatGPT login can't go through a gateway}}
-<p>Your normal API key or Claude login goes through, and Wye keeps neither. <a href="https://code.claude.com/docs/en/llm-gateway#subscriptions-and-gateways">A Claude subscription is fine</a>, I’m on one. A ChatGPT login can’t go through any gateway, so Codex needs an API key.</p>
-{{check docs/compare.md|Budgets, rate limits and filters.** [agentgateway]}}
-<p>It doesn’t translate between APIs. To call Claude through OpenAI’s API you want <a href="https://github.com/BerriAI/litellm">LiteLLM</a>, and for budgets and rate limits there’s <a href="https://agentgateway.dev">agentgateway</a> (also Rust). The docs have <a href="docs/compare/">a few more</a>.</p>
-
-<h2>The log</h2>
-<!-- The record and the report are real, from one log of Claude Code through
-     Wye, October 30 to December 27, 2026, with 19,934 requests. The record's
-     ids and its time are cut. -->
-{{check docs/usage.md|leaves one line in `~/.wye/usage.jsonl`, with its model, tokens and time, and none of its text}}
-<p>Every request gets a line in <code>~/.wye/usage.jsonl</code>, without any prompts or answers. This request came nine hours after the one before it in its session:</p>
-{{check docs/records.md|"v": 3,}}
-<div class="code"><pre class="line">{"event":"request",<wbr>"v":3,<wbr>"unix_ms":…,<wbr>"endpoint":"/v1/messages",<wbr>"status":200,<wbr>"outcome":"completed",<wbr>"duration_ms":12576.8,<wbr>"response_headers_ms":3440.83,<wbr>"upstream":"anthropic",<wbr>"session_id":"…",<wbr>"request_class":"main",<wbr>"prompt_id":"…",<wbr>"model":"claude-opus-5-6",<wbr>"usage_status":"complete",<wbr>"input_tokens":2,<wbr>"output_tokens":1346,<wbr>"cache_creation_input_tokens":859119,<wbr>"cache_read_input_tokens":0,<wbr>"tool_calls":{"Bash":1},<wbr>"cache_miss":"unexplained"}</pre></div>
-{{check docs/usage.md|for an hour on a Claude plan and for five minutes with an API key}}
-<p>By then Anthropic’s <a href="https://code.claude.com/docs/en/prompt-caching">prompt cache</a> had dropped the conversation, so all 859,119 tokens of it had to be processed again. With an API key that’s on your bill, and on a plan it <a href="https://code.claude.com/docs/en/costs#why-usage-climbs-in-a-long-session">counts toward your limits</a>.</p>
-<p><code>wye report</code> adds the lines up. This is two months of Claude Code:</p>
-{{code README.md|$ wye report}}
-{{check README.md|main            7520    18K   8.5M   3.6G    90M}}
-{{check README.md|all            19934    13M    20M   6.2G   141M}}
-<!-- The 102 are the `main` requests that came more than an hour after the last
-     `main` one of their session and read nothing from the cache. They wrote
-     52,295,528 of the 141,326,484 tokens. Counted from the last request of any
-     kind there are 63, because Claude Code often sends a small one of its own
-     just before. -->
-<p>I counted in the log how many were like the one above. 102 of the 7,520 main requests came after a break of more than an hour and found the cache gone, and they wrote 52M of the 141M tokens under cache write. The docs explain <a href="docs/usage/#reading-the-report">the other rows and columns</a>.</p>
-{{check docs/usage.md|`wye init` writes no prices}}
-<p>Dollars only show up once you <a href="docs/usage/#adding-prices">put prices in the config</a>. The same data can go <a href="docs/opentelemetry/">to OpenTelemetry</a> if you already have that running.</p>
-
-<h2>A second provider</h2>
-{{check docs/providers.md|A subscription can't move}}
-<p>This is for the days when Anthropic is overloaded. It takes an API key for each provider, a subscription only works at Anthropic:</p>
-{{code docs/providers.md|[[upstreams]]}}
-{{check docs/providers.md|when the first provider answers 429 or 529 or can't be reached, and only before any of the answer has gone to the client}}
-{{check docs/providers.md|The next turn goes back to the first provider}}
-<p>If Anthropic answers 429 or 529 or can’t be reached, the request goes to Claude Platform on AWS, and the next request tries Anthropic again. Otherwise a session stays where it started, because that’s where its prompt cache is. The docs say <a href="docs/providers/#what-a-session-loses-when-it-moves">what a session loses when it moves</a>.</p>
-{{check README.md|API keys, the other agents, Bedrock and Claude Platform on AWS have only been tested against mocks so far}}
-<p>I’ve only run plain API keys, the other agents, Bedrock and Claude Platform on AWS against mocks so far. If you try any of them, please <a href="{{repo}}/issues">tell me how it goes</a>.</p>
-
-<h2>A team</h2>
-{{check docs/teams.md|It holds the provider's API key, each developer gets a token instead}}
-<p>If other people should use it too, <a href="docs/teams/">run it on a server</a>. Everyone gets a token, and the API key stays on the server. (Put Caddy or something in front for TLS.)</p>
-
-<h2>Speed</h2>
-{{check README.md|adds about a third of a millisecond}}
-{{check docs/benchmarks.md|Added time, 1 MB (ms) | 1.8 |}}
-<p>Wye adds about a third of a millisecond to a small request, and about 2 ms to a request of 1 MB. I ran four other gateways on the same kind of AWS machine, same two cores, same fake provider, and divided their numbers by Wye’s:</p>
-{{table README.md|Speed}}
-{{check docs/benchmarks.md|moves large answers faster, 3.7 GB/s against 2.4}}
-{{check docs/benchmarks.md|is faster on the first requests after it starts}}
-<p>KrakenD is faster on big transfers, 3.7 GB/s where Wye does 2.4, and agentgateway on cold connections. The docs have <a href="docs/benchmarks/">the rest of the numbers</a>, and the command to run it all yourself.</p>
-
-<h2>News</h2>
-<!-- Written by hand at a release. -->
-<p>December 15, 2026: <a href="{{repo}}/releases/tag/v0.2.0">0.2.0</a>. I’ve had Claude Code going through Wye since October 30, and most of the 502s I got were right after opening the laptop, because the connections to Anthropic had died in its sleep and Wye kept using them. Now it opens new ones.</p>
-<p>November 12, 2026: <a href="{{repo}}/releases/tag/v0.1.0">0.1.0</a>, the first release.</p>
 
 <footer>
-<p>Wye is by <a href="https://github.com/askrid">askrid</a>, <a href="{{files}}/LICENSE">MIT license</a>. The threads fold the way syrup does on a moving belt, by the rule that Brun, Audoly, Ribe, Eaves and Lister give in <a href="https://doi.org/10.1103/PhysRevLett.114.174501">Liquid ropes</a>.</p>
+<p>Wye is by <a href="https://github.com/askrid">askrid</a>. The threads fold the way syrup does on a moving belt, by the rule that Brun, Audoly, Ribe, Eaves and Lister give in <a href="https://doi.org/10.1103/PhysRevLett.114.174501">Liquid ropes</a>.</p>
 </footer>
 </main>
 <script>{{script copy.js}}

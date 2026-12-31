@@ -1,5 +1,4 @@
-//! The Markdown the site reads from the repository: fenced blocks, sections,
-//! and tables found by what they say, and text rendered with its links
+//! The Markdown the site reads from the repository, rendered with its links
 //! pointed at the site's own pages, or else at GitHub.
 
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd, html};
@@ -22,62 +21,20 @@ pub fn escape(text: &str) -> String {
     out
 }
 
-/// The first fenced block whose first line starts with `start`: what stands
-/// after its fence, and its text.
-pub fn fence<'a>(doc: &'a str, start: &str) -> Option<(&'a str, String)> {
-    let mut lines = doc.lines();
-    while let Some(line) = lines.next() {
-        let Some(info) = line.strip_prefix("```") else {
-            continue;
-        };
-        let block: String = lines
-            .by_ref()
-            .take_while(|line| !line.starts_with("```"))
-            .map(|line| format!("{line}\n"))
-            .collect();
-        if block.starts_with(start) {
-            return Some((info, block));
-        }
-    }
-    None
-}
-
-/// The text under `## heading`, up to the next heading of level one or two.
-pub fn section<'a>(doc: &'a str, heading: &str) -> Option<&'a str> {
-    let marker = format!("## {heading}");
-    let (mut offset, mut start, mut in_fence) = (0, None, false);
-    for line in doc.split_inclusive('\n') {
-        let text = line.trim_end();
-        if text.starts_with("```") {
-            in_fence = !in_fence;
-        } else if !in_fence {
-            match start {
-                Some(start) if text.starts_with("# ") || text.starts_with("## ") => {
-                    return doc.get(start..offset);
-                }
-                None if text == marker => start = Some(offset + line.len()),
-                _ => {}
-            }
-        }
-        offset += line.len();
-    }
-    doc.get(start?..)
-}
-
-/// How a document opens, before its first section: its bold tagline
-/// (`**LLM gateway without bloat.**`) and the paragraph after it.
+/// README.md below its title and badges: its bold tagline
+/// (`**LLM gateway without bloat.**`), and all that follows.
 pub fn opening(doc: &str) -> Option<(&str, &str)> {
-    let head = doc.split("\n## ").next()?;
-    let (_, rest) = head.split_once("\n\n**")?;
-    let (tagline, rest) = rest.split_once("**\n\n")?;
-    let lede = rest.split("\n\n").next()?.trim();
-    (!lede.is_empty()).then_some((tagline, lede))
+    let (_, rest) = doc.split_once("\n\n**")?;
+    let (tagline, body) = rest.split_once("**\n\n")?;
+    let a_line = !tagline.contains('\n') && !tagline.contains("**");
+    (a_line && !body.starts_with('#')).then_some((tagline, body))
 }
 
-/// A paragraph as one line of plain text, for a page description: the words
-/// of links, code, and emphasis kept, and their markup dropped.
-pub fn plain(markdown: &str) -> String {
-    let text = words(Parser::new(markdown));
+/// The first paragraph as one line of plain text, for a page's description:
+/// the words of links, code, and emphasis kept, and their markup dropped.
+pub fn description(markdown: &str) -> String {
+    let paragraph = markdown.split("\n\n").next().unwrap_or_default();
+    let text = words(Parser::new(paragraph));
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -234,45 +191,25 @@ mod tests {
     use super::*;
     use crate::sources::tests::sources;
 
-    const DOC: &str = "# T\n\n```bash\nls\n```\n\n```\n$ wye report\n<ok>\n```\n\n## Status\n\nOne.\n\n```md\n## not a heading\n```\n\nTwo.\n\n## Next\n\nThree.\n";
-
-    #[test]
-    fn finds_a_fence_by_its_first_line() {
-        assert_eq!(
-            fence(DOC, "$ wye"),
-            Some(("", "$ wye report\n<ok>\n".to_owned()))
-        );
-        assert_eq!(fence(DOC, "ls"), Some(("bash", "ls\n".to_owned())));
-        assert_eq!(fence(DOC, "nothing"), None);
-    }
-
-    #[test]
-    fn a_section_ends_at_the_next_heading_outside_a_fence() {
-        let status = section(DOC, "Status").unwrap();
-        assert!(
-            status.contains("One.")
-                && status.contains("## not a heading")
-                && status.contains("Two.")
-        );
-        assert!(!status.contains("Three."));
-        assert_eq!(section(DOC, "Next"), Some("\nThree.\n"));
-        assert_eq!(section(DOC, "Missing"), None);
-    }
-
     #[test]
     fn an_opening_needs_its_tagline_and_a_paragraph() {
         assert_eq!(
-            opening("# T\n\n**Tag.**\n\nWhy\nso.\n\nMore.\n\n## Next\n"),
-            Some(("Tag.", "Why\nso."))
+            opening("# T\n\n[badge](b)\n\n**Tag.**\n\nWhy.\n\n## Next\n"),
+            Some(("Tag.", "Why.\n\n## Next\n"))
         );
-        assert_eq!(opening("# T\n\n**Tag.**\n\n## Next\n\nNo.\n"), None);
-        assert_eq!(opening(DOC), None);
+        for doc in [
+            "# T\n\n**Tag.**\n\n## Next\n\nNo.\n",
+            "# T\n\nNo.\n",
+            "# T\n\n**No:** one\n\ntwo **bold**\n\nNo.\n",
+        ] {
+            assert_eq!(opening(doc), None, "{doc}");
+        }
     }
 
     #[test]
-    fn plain_text_keeps_the_words_of_links_and_code() {
+    fn a_description_is_the_first_paragraph_in_plain_words() {
         assert_eq!(
-            plain("Adds **under** a [millisecond](#p) per\n`request`."),
+            description("Adds **under** a [millisecond](#p) per\n`request`.\n\nMore."),
             "Adds under a millisecond per request."
         );
     }

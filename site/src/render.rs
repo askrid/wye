@@ -1,4 +1,4 @@
-//! Page rendering: each `{{name ARG|ARG}}` in a page becomes text drawn from
+//! Page rendering: each `{{name ARG}}` in a page becomes text drawn from
 //! the repository (`sources.rs` reads it). One that cannot be filled fails
 //! the build, and the error names the directive as written.
 //!
@@ -10,16 +10,9 @@
 //!   element, so the page draws without waiting for a second file.
 //! - `{{script FILE}}`: the script site/pages/FILE without its comments, for a
 //!   `<script>` element, for the same reason.
-//! - `{{opening FILE|PART}}`: how FILE opens: its bold `tagline`, or the
-//!   paragraph after it, rendered (`lede`) or as plain `text`.
-//! - `{{code FILE|START}}`: the first fenced block whose first line starts
-//!   with START, as the documentation shows it, with its button.
-//! - `{{fence FILE|START}}`: only the code of that block, for a `<pre>`, with
-//!   the class `run` if the block is `bash` or `console`.
-//! - `{{table FILE|HEADING}}`: the table under `## HEADING`.
-//! - `{{check FILE|PHRASE}}`: nothing on the page, but the build fails unless
-//!   FILE says PHRASE. The page's own sentences restate what the documents
-//!   say; a check beside one has it read again when its source changes.
+//! - `{{readme PART}}`: README.md below its title, which is the text of the
+//!   front page: its bold `tagline`, the paragraph after it as plain words
+//!   (`description`), or all that follows the tagline, rendered (`body`).
 //! - `{{reference FILE}}`: a config file with a comment for every setting, as
 //!   Markdown (`reference.rs`).
 //!
@@ -27,7 +20,6 @@
 
 use std::collections::HashMap;
 
-use crate::code;
 use crate::markdown::{self, Link};
 use crate::reference;
 use crate::sources::Sources;
@@ -47,22 +39,16 @@ impl Sources {
             from,
             root,
         };
-        let (name, args) = directive.split_once(' ').unwrap_or((directive, ""));
-        let args: Vec<&str> = match (name, args.trim()) {
-            (_, "") => Vec::new(),
-            // A phrase can hold a `|`, as a row of a table does.
-            ("check", args) => args.splitn(2, '|').map(str::trim).collect(),
-            (_, args) => args.split('|').map(str::trim).collect(),
-        };
-        match (name, args.as_slice()) {
-            ("repo", []) => Ok(markdown::escape(&self.repo_url)),
-            ("files", []) => Ok(markdown::escape(&self.files_url())),
-            ("homepage", []) => Ok(markdown::escape(&self.homepage)),
+        let (name, arg) = directive.split_once(' ').unwrap_or((directive, ""));
+        match (name, arg.trim()) {
+            ("repo", "") => Ok(markdown::escape(&self.repo_url)),
+            ("files", "") => Ok(markdown::escape(&self.files_url())),
+            ("homepage", "") => Ok(markdown::escape(&self.homepage)),
             // Its files are named from the site's root.
-            ("style", [file]) => Ok(self
+            ("style", file) => Ok(self
                 .inline(file)?
                 .replace("url(\"", &format!("url(\"{root}"))),
-            ("script", [file]) => {
+            ("script", file) => {
                 let script = self.inline(file)?;
                 // Either would end the script, or hide its end, in HTML.
                 if ["</script", "<!--"].iter().any(|end| script.contains(end)) {
@@ -70,47 +56,19 @@ impl Sources {
                 }
                 Ok(script.to_owned())
             }
-            ("opening", [file, part]) => {
-                let (tagline, lede) = markdown::opening(self.document(file)?)
-                    .ok_or_else(|| format!("{file}: no bold tagline with a paragraph after it"))?;
-                match *part {
+            ("readme", part) => {
+                const FILE: &str = "README.md";
+                let (tagline, body) = markdown::opening(self.document(FILE)?)
+                    .ok_or("README.md has no bold tagline with a paragraph after it")?;
+                match part {
                     "tagline" => Ok(markdown::escape(tagline)),
-                    "lede" => Ok(markdown::to_html(lede, |dest| link(file).url(dest))),
-                    "text" => Ok(markdown::escape(&markdown::plain(lede))),
-                    _ => Err("the part is not tagline, lede, or text".to_owned()),
+                    "description" => Ok(markdown::escape(&markdown::description(body))),
+                    "body" => Ok(markdown::to_html(body, |dest| link(FILE).url(dest))),
+                    _ => Err("the part is not tagline, description, or body".to_owned()),
                 }
             }
-            ("code" | "fence", [file, start]) => {
-                let (info, text) = markdown::fence(self.document(file)?, start)
-                    .ok_or_else(|| format!("{file}: no fenced block starts with {start:?}"))?;
-                Ok(match name {
-                    "code" => code::block(info, &text),
-                    _ => code::lines(info, &text),
-                })
-            }
-            ("table", [file, heading]) => {
-                let section = markdown::section(self.document(file)?, heading)
-                    .ok_or_else(|| format!("{file}: no section \"## {heading}\""))?;
-                let in_table = |line: &&str| line.starts_with('|');
-                let lines = section.lines().skip_while(|line| !in_table(line));
-                let table: Vec<&str> = lines.take_while(in_table).collect();
-                if table.is_empty() {
-                    return Err(format!("{file}: no table under \"## {heading}\""));
-                }
-                Ok(markdown::to_html(&table.join("\n"), |dest| {
-                    link(file).url(dest)
-                }))
-            }
-            ("check", [file, phrase]) => {
-                if self.document(file)?.contains(phrase) {
-                    return Ok(String::new());
-                }
-                Err(format!(
-                    "{file} no longer says this: change the page to match it, then the check"
-                ))
-            }
-            ("reference", [file]) => Ok(reference::to_markdown(self.document(file)?, &link(file))),
-            _ => Err("no such directive with these arguments".to_owned()),
+            ("reference", file) => Ok(reference::to_markdown(self.document(file)?, &link(file))),
+            _ => Err("no such directive".to_owned()),
         }
     }
 
@@ -152,11 +110,7 @@ pub fn render(template: &str, sources: &Sources, values: &Values) -> Result<Stri
             .expand(directive, values)
             .map_err(|e| format!("{{{{{directive}}}}}: {e}"))?;
         out.push_str(&text);
-        // A line that only checks leaves none behind.
-        rest = match after.strip_prefix('\n') {
-            Some(next) if text.is_empty() => next,
-            _ => after,
-        };
+        rest = after;
     }
     out.push_str(rest);
     Ok(out)
@@ -211,62 +165,28 @@ mod tests {
     }
 
     #[test]
-    fn splits_the_opening_at_its_tagline() {
+    fn prints_the_readme_from_its_tagline_on() {
         assert_eq!(
-            page("{{opening README.md|tagline}}|{{opening README.md|text}}"),
+            page("{{readme tagline}}|{{readme description}}"),
             "LLM gateway without bloat.|Small and fast: one binary."
         );
-        assert_eq!(
-            page("{{opening README.md|lede}}"),
-            "<p>Small and \
-             <a href=\"https://github.com/askrid/wye/blob/81e7951/README.md#performance\">fast</a>: one\n\
-             <code>binary</code>.</p>\n"
+        let body = page("{{readme body}}");
+        assert!(
+            body.starts_with(
+                "<p>Small and \
+                 <a href=\"https://github.com/askrid/wye/blob/81e7951/README.md#performance\">fast</a>: one\n\
+                 <code>binary</code>.</p>\n<div class=\"code\">"
+            ),
+            "{body}"
         );
-    }
-
-    #[test]
-    fn prints_a_block_of_code() {
-        assert_eq!(
-            page("{{fence README.md|[server]}}"),
-            "<b>[server]</b>\nurl = <span class=\"s\">&quot;a&quot;</span>\n"
-        );
-        assert_eq!(
-            page("{{code README.md|[server]}}"),
-            code::block("toml", "[server]\nurl = \"a\"\n")
-        );
-    }
-
-    #[test]
-    fn prints_a_table() {
-        assert_eq!(
-            page("{{table README.md|Performance}}"),
-            "<div class=\"table\"><table><thead><tr><th>Gateway</th><th>Plain</th>\
-             <th>TLS &amp; h2</th></tr></thead><tbody>\n<tr><th scope=\"row\">\
-             <a href=\"https://github.com/askrid/wye/blob/81e7951/docs/b.md\">Other</a> 1.7</th>\
-             <td>2.8×</td><td></td></tr>\n</tbody></table>\n</div>\n"
-        );
-    }
-
-    #[test]
-    fn a_check_prints_nothing_and_fails_when_the_phrase_is_gone() {
-        assert_eq!(page("a\n{{check README.md|Small and}}\nb"), "a\nb");
-        assert_eq!(page("{{check README.md|1.7 | 2.8×}}"), "");
-        assert_eq!(
-            error("{{ check README.md|Large and }}"),
-            "{{check README.md|Large and}}: README.md no longer says this: \
-             change the page to match it, then the check"
-        );
+        assert!(!body.contains("without bloat"), "{body}");
     }
 
     #[test]
     fn refuses_what_it_cannot_fill() {
         for (template, reason) in [
-            ("{{opening README.md|title}}", "not tagline, lede, or text"),
-            ("{{fence README.md|no}}", "no fenced block starts with"),
-            ("{{table README.md|No}}", "no section \"## No\""),
-            ("{{table README.md|Empty}}", "no table under \"## Empty\""),
-            ("{{check docs/no.md|x}}", "does not read docs/no.md"),
-            ("{{table README.md}}", "no such directive"),
+            ("{{readme title}}", "not tagline, description, or body"),
+            ("{{reference docs/no.md}}", "does not read docs/no.md"),
             ("{{script b.js}}", "holds </script or <!--"),
             ("{{script c.js}}", "no such file"),
             ("{{title}}", "no such directive"),

@@ -9,9 +9,6 @@ h1 { font-size: 4rem; line-height: 1; letter-spacing: -0.04em; text-indent: -0.0
    cut, not stretched. */
 canvas { display: block; background: var(--paper); width: calc(100% + 2 * var(--side)); height: min(92vw, 62vh); margin: 0 calc(-1 * var(--side)) 1.6rem; object-fit: cover; }
 
-/* A line of the log is one line. It is printed here over many. */
-.line { white-space: normal; }
-
 @media (max-width: 40rem) {
   table { font-size: min(var(--small), 3.4vw); }
   th, td { padding-right: 0.5em; }
