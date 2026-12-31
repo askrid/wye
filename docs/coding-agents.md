@@ -65,6 +65,8 @@ With these lines, Claude Code can't work while the gateway is stopped. Delete al
 
 A claude.ai login works, and [your plan's limits and billing](https://code.claude.com/docs/en/llm-gateway#subscriptions-and-gateways) stay as they are. If `ANTHROPIC_API_KEY` is set in your shell, Claude Code uses the key instead and the API bills you, as it would without Wye. Remote Control doesn't work, because Claude Code turns it off behind any gateway.
 
+If Claude Code is set up for Amazon Bedrock, Google Cloud or Microsoft Foundry, it goes there by itself, past Wye. Put [that provider](providers.md) into Wye's config instead. `wye run claude` then turns Claude Code's own setting off for its session. If you use the lines above, delete the variable that begins with `CLAUDE_CODE_USE_` from Claude Code's settings or your shell. Claude Code also doesn't start without a login or a key. If you have neither, set `ANTHROPIC_AUTH_TOKEN` to any text, which Wye replaces with the provider's key.
+
 ## Cline
 
 For OpenAI's models:

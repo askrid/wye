@@ -11,17 +11,21 @@ use std::{
     ffi::OsStr,
     io::{BufRead, IsTerminal},
     path::Path,
-    process::Command,
+    process::{Command, Stdio},
 };
 
-use gateway_core::config::{is_cleartext_remote, is_loopback_host};
+use gateway_core::{
+    config::{is_cleartext_remote, is_loopback_host},
+    route::RouteId,
+};
 use http::Uri;
+use serde::Deserialize;
 use serde_json::json;
 
 use super::{
     AGENTS_PAGE, Env, Error, Exit,
     args::Parsed,
-    client::{accepts, answers, gateway_url, on_this_machine},
+    client::{accepts, answers, gateway_url, has_keys, on_this_machine},
     files,
     service::Start,
 };
@@ -32,6 +36,20 @@ const CLAUDE_SWITCHES: [&str; 2] = [
     "CLAUDE_CODE_GATEWAY_HINT_HEADERS",
     "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING",
 ];
+
+/// What sends Claude Code to a cloud provider, whatever address it has.
+const CLOUD_SWITCHES: [&str; 6] = [
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+    "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_USE_MANTLE",
+    "CLAUDE_CODE_USE_VERTEX",
+];
+
+/// What a program without a key sends to a gateway that has one: most don't
+/// start without any.
+const STAND_IN: &str = "wye-loopback";
 
 /// The variable Codex reads its key from (its `wye` provider's `env_key`).
 const CODEX_KEY: &str = "WYE_CODEX_TOKEN";
@@ -67,7 +85,7 @@ impl Way {
 }
 
 /// A program, and the gateway it goes through.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Launch<'a> {
     program: &'a str,
     args: &'a [&'a str],
@@ -77,6 +95,8 @@ struct Launch<'a> {
     /// A gateway token, which the program sends in place of its own login
     /// or key.
     token: Option<String>,
+    /// Whether it gets the [`STAND_IN`] for a login or key.
+    stands_in: bool,
 }
 
 impl<'a> Launch<'a> {
@@ -100,7 +120,14 @@ impl<'a> Launch<'a> {
             way: Way::of(program),
             gateway,
             token: files::caller_token(env)?,
+            stands_in: false,
         })
+    }
+
+    /// Whether the gateway needs no login or key of the program's for `route`:
+    /// it takes a token, or has the provider's key.
+    fn needs_no_key(&self, route: RouteId, env: &impl Env) -> bool {
+        self.token.is_some() || has_keys(&self.gateway, route, env)
     }
 
     /// The program's command, with the address and the token.
@@ -179,6 +206,12 @@ impl<'a> Launch<'a> {
         for switch in CLAUDE_SWITCHES {
             settings.insert(switch, env(switch).unwrap_or_else(|| "1".to_owned()));
         }
+        if self.needs_no_key(RouteId::Anthropic, env) {
+            settings.extend(CLOUD_SWITCHES.map(|switch| (switch, String::new())));
+        }
+        if self.stands_in {
+            settings.insert("ANTHROPIC_AUTH_TOKEN", STAND_IN.to_owned());
+        }
         settings.extend(self.no_proxy(env));
         command
             .arg("--settings")
@@ -189,6 +222,34 @@ impl<'a> Launch<'a> {
             // An API key would be sent too, and take precedence in Claude
             // Code.
             command.env_remove("ANTHROPIC_API_KEY");
+        }
+    }
+
+    /// Asks Claude Code how it would sign in, which its settings, its login and
+    /// the environment decide. An error if it would go past the gateway; else
+    /// whether it needs the [`STAND_IN`].
+    fn ask_claude(&self, env: &impl Env) -> Result<bool, String> {
+        #[derive(Deserialize)]
+        struct Status {
+            #[serde(rename = "authMethod")]
+            method: String,
+        }
+        let question = Self {
+            args: &["auth", "status"],
+            ..self.clone()
+        };
+        let answer = question.command(env)?.stdin(Stdio::null()).output();
+        let status = answer
+            .ok()
+            .and_then(|answer| serde_json::from_slice(&answer.stdout).ok());
+        match status.map(|Status { method }| method).as_deref() {
+            Some("third_party") => Err(format!(
+                "Claude Code is set up to use a cloud provider, as with CLAUDE_CODE_USE_BEDROCK or \
+                 CLAUDE_CODE_USE_VERTEX, and would go past Wye. Give the gateway that provider's \
+                 key instead: {AGENTS_PAGE}#claude-code"
+            )),
+            Some("none") => Ok(self.needs_no_key(RouteId::Anthropic, env)),
+            _ => Ok(false),
         }
     }
 
@@ -218,7 +279,7 @@ impl<'a> Launch<'a> {
                 .filter(|_| on_this_machine(&self.gateway))
         };
         let key = self.token.clone().or_else(own_key);
-        command.env(CODEX_KEY, key.as_deref().unwrap_or("wye-loopback"));
+        command.env(CODEX_KEY, key.as_deref().unwrap_or(STAND_IN));
     }
 
     /// OpenCode merges a config in a variable with its files. Its background
@@ -260,7 +321,7 @@ impl<'a> Launch<'a> {
 /// returns only if the program can't start; elsewhere the process exits with
 /// the program's status.
 pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
-    let launch = Launch::new(parsed, env)?;
+    let mut launch = Launch::new(parsed, env)?;
     let mut command = launch.command(env)?;
     if let Err(why) = answers(&launch.gateway, env) {
         if env.var("WYE_URL").is_some() {
@@ -277,6 +338,10 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
             launch.gateway
         )
         .into());
+    }
+    if launch.way == Way::Claude && launch.token.is_none() {
+        launch.stands_in = launch.ask_claude(env)?;
+        command = launch.command(env)?;
     }
     let program = launch.program;
     if launch.way == Way::Standard {
@@ -462,6 +527,18 @@ mod tests {
         assert_eq!(two, b"n\n", "what follows the answer is left alone");
     }
 
+    /// The variables that Claude Code gets in its settings.
+    fn settings(claude: &Started) -> BTreeMap<String, Option<String>> {
+        #[derive(Deserialize)]
+        struct Settings {
+            env: BTreeMap<String, Option<String>>,
+        }
+        assert_eq!(claude.args[0], "--settings");
+        serde_json::from_str::<Settings>(&claude.args[1])
+            .unwrap()
+            .env
+    }
+
     #[test]
     fn claude_gets_the_address_in_its_settings_too() {
         let claude = start(
@@ -469,31 +546,27 @@ mod tests {
             env(&[("WYE_URL", "https://gw"), ("WYE_TOKEN", "tok")]),
         )
         .unwrap();
+        assert_eq!(claude.args[2..], ["-p", "fix tests"]);
+        let named = |vars: &[(&str, Option<&str>)]| {
+            let owned = |(name, value): &(&str, Option<&str>)| {
+                ((*name).to_owned(), value.map(str::to_owned))
+            };
+            vars.iter().map(owned).collect::<BTreeMap<_, _>>()
+        };
+        let mut expected = named(&[
+            ("ANTHROPIC_BASE_URL", Some("https://gw")),
+            ("CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING", Some("1")),
+            ("CLAUDE_CODE_GATEWAY_HINT_HEADERS", Some("1")),
+        ]);
+        expected.extend(named(&CLOUD_SWITCHES.map(|switch| (switch, Some("")))));
+        assert_eq!(settings(&claude), expected);
         // The token isn't on the command line.
-        assert_eq!(
-            claude.args,
-            [
-                "--settings",
-                r#"{"env":{"ANTHROPIC_BASE_URL":"https://gw","CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING":"1","CLAUDE_CODE_GATEWAY_HINT_HEADERS":"1"}}"#,
-                "-p",
-                "fix tests"
-            ]
-        );
-        let set = |value: &str| Some(value.to_owned());
-        assert_eq!(
-            claude.vars,
-            BTreeMap::from([
-                ("ANTHROPIC_API_KEY".into(), None),
-                ("ANTHROPIC_AUTH_TOKEN".into(), set("tok")),
-                ("ANTHROPIC_BASE_URL".into(), set("https://gw")),
-                (
-                    "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING".into(),
-                    set("1")
-                ),
-                ("CLAUDE_CODE_GATEWAY_HINT_HEADERS".into(), set("1")),
-                ("WYE_TOKEN".into(), None),
-            ])
-        );
+        expected.extend(named(&[
+            ("ANTHROPIC_API_KEY", None),
+            ("ANTHROPIC_AUTH_TOKEN", Some("tok")),
+            ("WYE_TOKEN", None),
+        ]));
+        assert_eq!(claude.vars, expected);
         // The caller's own switch stays, and without a token their login.
         let own = start(
             &["claude"],
@@ -503,6 +576,48 @@ mod tests {
         assert_eq!(var(&own, "CLAUDE_CODE_GATEWAY_HINT_HEADERS").unwrap(), "0");
         assert!(own.args[1].contains(r#""CLAUDE_CODE_GATEWAY_HINT_HEADERS":"0""#));
         assert!(!own.vars.contains_key("ANTHROPIC_API_KEY"));
+    }
+
+    /// Where the gateway has the key, its owner has decided who gets the
+    /// requests. Claude Code's own way to a cloud provider would lead past it.
+    #[test]
+    fn claudes_cloud_provider_is_turned_off_for_a_gateway_with_a_key() {
+        let dir = wye_testkit::TempDir::new("run-cloud");
+        let home = dir.display().to_string();
+        let entry = |provider: &str, key: &str| {
+            format!("[[upstreams]]\nprovider = \"{provider}\"\nprovider_key = {key}\n")
+        };
+        let (own, callers) = ("{ env = \"KEY\" }", "\"caller\"");
+        let haiku = |entry: String| format!("{entry}models = [\"claude-haiku-*\"]\n");
+        let elsewhere = ("WYE_URL", "http://127.0.0.1:9000");
+        for (config, vars, off) in [
+            (entry("anthropic", own), vec![], true),
+            (entry("anthropic", callers), vec![], false),
+            // The caller's login still matters for some of the models.
+            (
+                entry("anthropic", own) + "id = \"b\"\n" + &haiku(entry("anthropic", callers)),
+                vec![],
+                false,
+            ),
+            (entry("openai", own), vec![], false),
+            ("not a config".to_owned(), vec![], false),
+            // That config says nothing about another gateway.
+            (entry("anthropic", own), vec![elsewhere], false),
+            (
+                entry("anthropic", callers),
+                vec![elsewhere, ("WYE_TOKEN", "tok")],
+                true,
+            ),
+        ] {
+            std::fs::write(dir.join("wye.toml"), &config).unwrap();
+            let vars = [&vars[..], &[("WYE_HOME", &*home)]].concat();
+            let claude = start(&["claude"], env(&vars)).unwrap();
+            for switch in CLOUD_SWITCHES {
+                let off = off.then(|| Some(String::new()));
+                assert_eq!(settings(&claude).get(switch), off.as_ref(), "{config}");
+                assert_eq!(claude.vars.get(switch), off.as_ref(), "{config}");
+            }
+        }
     }
 
     /// They would get what is for the gateway, with the caller's key in it.

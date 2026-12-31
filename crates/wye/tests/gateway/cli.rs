@@ -212,6 +212,14 @@ pub(super) fn err(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
+/// A program at `path` that stands in for another.
+#[cfg(unix)]
+fn stand_in(path: &Path, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn wye_run_becomes_the_program() {
@@ -221,17 +229,14 @@ async fn wye_run_becomes_the_program() {
     // A stand-in for claude that records what it was given and exits 3.
     let fake = dir.join("claude");
     let seen = dir.join("seen");
-    std::fs::write(
+    // Its first two arguments are the settings, which have a test of their own.
+    stand_in(
         &fake,
-        format!(
-            "#!/bin/sh\nprintf '%s|%s|%s|%s\\n' \"$ANTHROPIC_BASE_URL\" \"$ANTHROPIC_AUTH_TOKEN\" \"${{ANTHROPIC_API_KEY-unset}}\" \"$*\" > {}\nexit 3\n",
+        &format!(
+            "shift 2\nprintf '%s|%s|%s|%s\\n' \"$ANTHROPIC_BASE_URL\" \"$ANTHROPIC_AUTH_TOKEN\" \"${{ANTHROPIC_API_KEY-unset}}\" \"$*\" > {}\nexit 3",
             seen.display()
         ),
-    )
-    .unwrap();
-    let mut permissions = std::fs::metadata(&fake).unwrap().permissions();
-    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
-    std::fs::set_permissions(&fake, permissions).unwrap();
+    );
 
     let gateway = format!("http://{}", h.gateway);
     // Run the binary off the runtime, which also serves the gateway, in a
@@ -269,11 +274,7 @@ async fn wye_run_becomes_the_program() {
     );
     assert_eq!(
         std::fs::read_to_string(&seen).unwrap(),
-        // The URL and the switches also go in --settings, for background
-        // sessions; the credential never goes on the command line.
-        format!(
-            "{gateway}|{token}|unset|--settings {{\"env\":{{\"ANTHROPIC_BASE_URL\":\"{gateway}\",\"CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING\":\"1\",\"CLAUDE_CODE_GATEWAY_HINT_HEADERS\":\"1\"}}}} -p fix tests\n"
-        )
+        format!("{gateway}|{token}|unset|-p fix tests\n")
     );
 
     // Any program can be started, and one that Wye doesn't know may go past
@@ -319,6 +320,57 @@ async fn wye_run_becomes_the_program() {
     let output = run(&["true"], &gateway, Some("wye_old")).await.unwrap();
     assert!(output.status.success(), "{}", err(&output));
     assert_eq!(open.upstream_hits.load(Ordering::Relaxed), 0);
+}
+
+/// Claude Code has a login, a key or a cloud provider's credentials from places
+/// that Wye doesn't know, so it's asked. Without any, it wouldn't start.
+#[cfg(unix)]
+#[tokio::test]
+async fn claude_code_says_how_it_would_sign_in() {
+    let h = Harness::provider_key(ok()).await;
+    let with = |key: &str| {
+        let setup = Setup::new();
+        let config = format!(
+            "[server]\nlisten = \"{}\"\n[[upstreams]]\nprovider = \"anthropic\"\n\
+             provider_key = {key}\n",
+            h.gateway
+        );
+        std::fs::write(setup.home.join(".wye/wye.toml"), config).unwrap();
+        let claude = "case \"$*\" in *' auth status') printf '%s' \"$STATUS\";; \
+                      *) echo \"started: ${ANTHROPIC_AUTH_TOKEN-its own}\" \"$@\";; esac";
+        stand_in(&setup.repo.join("claude"), claude);
+        setup
+    };
+    let holds = with("{ env = \"KEY\" }");
+    let passes_on = with("\"caller\"");
+    let status = |method: &str| format!("{{\"loggedIn\":true,\"authMethod\":\"{method}\"}}");
+    let past = "Claude Code is set up to use a cloud provider";
+    for (setup, status, code, expected) in [
+        (&holds, status("none"), 0, "started: wye-loopback"),
+        (&holds, status("claude.ai"), 0, "started: its own"),
+        // What a company decides for its machines can't be turned off.
+        (&holds, status("third_party"), 1, past),
+        // Another version may not know the question.
+        (&holds, "Hello!".to_owned(), 0, "started: its own"),
+        // Claude Code then asks for a login, which the gateway passes on.
+        (&passes_on, status("none"), 0, "started: its own"),
+        (&passes_on, status("third_party"), 1, past),
+    ] {
+        let mut command = setup.wye(&["run", "./claude", "-p", "hi"]);
+        command
+            .env("STATUS", &status)
+            .env_remove("ANTHROPIC_AUTH_TOKEN");
+        // Off the runtime, which also serves the gateway.
+        let output = tokio::task::spawn_blocking(move || command.output().unwrap())
+            .await
+            .unwrap();
+        let said = format!("{}{}", out(&output), err(&output));
+        assert_eq!(output.status.code(), Some(code), "{status}: {said}");
+        assert!(said.contains(expected), "{status}: {said}");
+        // Background sessions have only the settings.
+        let in_settings = said.contains(r#""ANTHROPIC_AUTH_TOKEN":"wye-loopback""#);
+        assert_eq!(in_settings, expected.contains("wye-loopback"), "{said}");
+    }
 }
 
 /// For a pipe, or a container's log. Messages stay out of the data.

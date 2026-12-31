@@ -162,7 +162,7 @@ This command prints an access token for the account you use with `gcloud`, so ru
 
 To keep requests in the US, use `https://aiplatform.us.rep.googleapis.com/v1/projects/app/locations/us`, and for the EU the same with `eu` in both places. Either [costs 10% more](https://platform.claude.com/docs/en/about-claude/pricing#cloud-platform-pricing) than `global`.
 
-Agents and SDKs talk to Wye as if it were Anthropic. Wye puts the model into the address, where Vertex AI wants it, and writes `claude-haiku-4-5-20251001` as `claude-haiku-4-5@20251001` there. Some things are different from Anthropic's own API:
+Agents and SDKs talk to Wye as if it were Anthropic. In Claude Code, [turn off its own setting](coding-agents.md#claude-code) for Google Cloud if you've used that so far. Wye puts the model into the address, where Vertex AI wants it, and writes `claude-haiku-4-5-20251001` as `claude-haiku-4-5@20251001` there. Some things are different from Anthropic's own API:
 
 - Vertex AI has messages and token counting. Requests for files, batches and the list of models go to another provider with Anthropic's API, or get a 404 if there is none.
 - It [doesn't have every feature](https://platform.claude.com/docs/en/build-with-claude/claude-models-on-google-cloud/google-managed#feature-support). Web fetch and code execution are missing, for example. A beta feature that it doesn't know gets a 400, and Claude Code 2.1.314 or later then [asks again without it](https://code.claude.com/docs/en/llm-gateway-protocol#automatic-retry-and-error-forwarding). So the log can show a few of these errors at the start of a session.

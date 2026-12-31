@@ -3,7 +3,10 @@
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use bytes::Bytes;
-use gateway_core::config::{DEFAULT_LISTEN, is_loopback_host};
+use gateway_core::{
+    config::{DEFAULT_LISTEN, ProviderKey, is_loopback_host},
+    route::RouteId,
+};
 use http::{Request, Response, StatusCode, Uri, header::AUTHORIZATION, request};
 use rustls::{
     RootCertStore,
@@ -44,6 +47,22 @@ pub fn own_url(env: &impl Env) -> String {
         .and_then(|text| toml::from_str::<Config>(&text).ok())
         .map_or(DEFAULT_LISTEN, |config| config.server.listen);
     local_url(listen)
+}
+
+/// Whether the gateway at base URL `gateway` has what each provider of `route`
+/// wants, so that a program's own login or key is of no use there. It's known
+/// of the one on this machine, from its config.
+pub fn has_keys(gateway: &str, route: RouteId, env: &impl Env) -> bool {
+    if gateway != own_url(env) {
+        return false;
+    }
+    let Ok(found) = files::Found::home(env) else {
+        return false;
+    };
+    found.config.routes.route(route).is_some_and(|route| {
+        let mut upstreams = route.upstreams().iter();
+        upstreams.all(|upstream| upstream.provider_key != ProviderKey::ForwardCaller)
+    })
 }
 
 /// The URL of a gateway listening on `listen`, from this machine.
