@@ -10,6 +10,7 @@
 mod aliases;
 mod cli;
 mod config_lookup;
+mod endpoints;
 mod explain;
 mod failover;
 mod forwarding;

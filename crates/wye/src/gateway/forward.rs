@@ -8,7 +8,7 @@ use tokio::sync::oneshot::error::TryRecvError;
 use bytes::Bytes;
 use gateway_core::{
     admission::Refusal,
-    api::Api,
+    api::{Api, Kind},
     route::{FAILOVER_MAX_BODY_BYTES, FailoverReason, Ranking, affinity_key, sampled},
 };
 use http::{
@@ -22,7 +22,7 @@ use super::{
     ApiRoute, Gateway, ResBody,
     admit::{ModelSpan, NotAdmitted},
     content_length,
-    responses::{forward_error, overloaded, refuse, too_large},
+    responses::{forward_error, overloaded, refuse},
 };
 use crate::{
     failover::{FailoverBody, Handback, Resend},
@@ -50,10 +50,6 @@ impl Gateway {
                 overloaded(api, "gateway is at its concurrent request limit"),
             );
         };
-        if content_length(req.headers()).is_some_and(|len| len > self.max_request_body_bytes as u64)
-        {
-            return log.refused(info, too_large(api));
-        }
         // The awaits below read the body and wait for the upstream; if the
         // client leaves meanwhile, hyper drops this future and `pending`
         // records the request.
@@ -72,7 +68,7 @@ impl Gateway {
             }
         };
         let Some(route) = self.routes.get(api) else {
-            unreachable!("handle only forwards endpoints with a route")
+            unreachable!("own_answer refuses endpoints without a route")
         };
         let info = pending.info();
         // Cache affinity: prompt caches are per provider account.
@@ -82,7 +78,11 @@ impl Gateway {
         )
         .unwrap_or_default();
         let model = model_span.as_ref().map(|at| &*at.model);
-        let Some(ranking) = route.route.rank(key, model) else {
+        let ranking = match info.endpoint.kind {
+            Kind::Other => Some(route.route.fixed()),
+            _ => route.route.rank(key, model),
+        };
+        let Some(ranking) = ranking else {
             // The alias it was sent as, if any: what that maps to is config's
             // business.
             let sent = info.requested_model.as_deref().or(model);
@@ -172,7 +172,6 @@ impl Gateway {
             // sends it whole (a resend replays it from the start).
             let result = upstream
                 .forward(
-                    info.endpoint.path,
                     Request::from_parts(attempt, body),
                     info.upgrade.clone().filter(|slot| slot.get().is_none()),
                 )
@@ -209,6 +208,7 @@ impl Gateway {
     fn sample(&self, info: &mut RequestInfo) {
         if let Some(check) = &self.upgrade_check
             && info.endpoint.api == Api::Messages
+            && info.endpoint.kind != Kind::Other
             && sampled(
                 affinity_key(
                     info.session_id.as_ref().map(HeaderValue::as_bytes),

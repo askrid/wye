@@ -6,6 +6,7 @@ use std::{ops::Range, sync::Arc};
 
 use gateway_core::{
     admission::{self, BodyChecks, Refusal},
+    api::Kind,
     policy::PolicyError,
 };
 use http::{HeaderMap, HeaderValue, Response, StatusCode, header::CONTENT_LENGTH};
@@ -43,6 +44,9 @@ impl Gateway {
     /// otherwise it is held until its `model` is read, then replayed (with an
     /// alias replaced by its model, and `headers`' `content-length` adjusted)
     /// and, for permissions and ceilings, checked as it streams.
+    ///
+    /// What goes to an endpoint Wye doesn't know can be a file of any size.
+    /// Wye keeps nothing of it, so it needs no limit.
     pub(super) async fn admit_body(
         &self,
         body: Incoming,
@@ -50,20 +54,27 @@ impl Gateway {
         headers: &mut HeaderMap,
     ) -> Result<(RequestBody<ClientBody>, Option<ModelSpan>), Box<NotAdmitted>> {
         let api = info.endpoint.api;
-        let mut body = Limited::new(body, self.max_request_body_bytes);
+        if info.endpoint.kind == Kind::Other {
+            return Ok((RequestBody::new(Limited::new(body, usize::MAX)), None));
+        }
+        let refuse = |refusal| Box::new(NotAdmitted::Refused(responses::refuse(api, &refusal)));
+        let limit = self.max_request_body_bytes;
+        if content_length(headers).is_some_and(|len| len > limit as u64) {
+            return Err(refuse(Refusal::TooLarge));
+        }
+        let mut body = Limited::new(body, limit);
         let route = self.routes.get(api);
         let checks = BodyChecks::new(
             self.models.as_deref(),
             self.max_output_tokens,
             self.aliases.as_ref(),
             info.identity.as_deref(),
-            info.endpoint.generates,
+            info.endpoint.kind,
             route.is_some_and(|r| r.route.reads_model()),
         );
-        if !checks.hold() {
+        if !checks.hold(headers).map_err(refuse)? {
             return Ok((RequestBody::new(body), None));
         }
-        let refuse = |refusal| Box::new(NotAdmitted::Refused(responses::refuse(api, &refusal)));
         admission::check_readable(headers).map_err(refuse)?;
         let mut held = hold_until_model(
             &mut body,
@@ -77,19 +88,25 @@ impl Gateway {
         if !checks.checks_rest() {
             held.skip_rest_check();
         }
-        let Some(sent) = held.model() else {
-            return Err(refuse(Refusal::Invalid(PolicyError::Missing)));
-        };
         // Permissions and pricing apply to the model that runs.
         let subject = info.identity.as_ref().map(|i| &*i.subject);
-        let resolved = checks
-            .resolve(sent, subject)
+        let resolved = held
+            .model()
+            .and_then(|sent| checks.resolve(sent, subject))
             .map(|(name, model)| (Arc::clone(name), Arc::clone(model)));
         if let Some((name, _)) = &resolved {
             info.requested_model = Some(Arc::clone(name));
         }
-        let model = resolved.as_ref().map_or(sent, |(_, model)| &**model);
-        checks.permit(model, sent).map_err(refuse)?;
+        match held.model() {
+            Some(sent) => {
+                let model = resolved.as_ref().map_or(sent, |(_, model)| &**model);
+                checks.permit(model, sent).map_err(refuse)?;
+            }
+            None if checks.needs_model() => {
+                return Err(refuse(Refusal::Invalid(PolicyError::Missing)));
+            }
+            None => {}
+        }
         if let Some((_, model)) = &resolved {
             let spliced = self
                 .alias_models

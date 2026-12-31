@@ -43,7 +43,7 @@ A field that has nothing to say is left out. No record has a prompt, an answer o
 | `event` | `request`. Two others can come when the gateway stops, `usage_log_dropped` and `otlp_dropped`, with the number of `records` that were lost |
 | `v` | The version of this format, now 3. It goes up when a field is renamed or changes its meaning, but not when a field is added |
 | `unix_ms` | When the answer ended, in milliseconds since 1970 |
-| `endpoint` | The path, such as `/v1/messages` |
+| `endpoint` | The path, such as `/v1/messages`. For one that isn't [in this table](apps.md#what-goes-through) it's `/v1/*`, because such a path can have the id of a file in it |
 | `status` | The HTTP status the caller got, or 499 if the caller left before there was one |
 | `outcome` | [How it ended](#outcomes) |
 | `upstream_error`, `h2_error_code` | [Why the provider failed](errors.md#when-a-provider-fails) |
@@ -75,9 +75,9 @@ A field that has nothing to say is left out. No record has a prompt, an answer o
 | `input_tokens` | Prompt tokens that didn't come from the cache or go into it |
 | `cache_read_input_tokens`, `cache_creation_input_tokens` | Prompt tokens read from the cache, and written to it |
 | `output_tokens` | What the model wrote, its thinking included |
-| `usage_status` | `complete`, `partial` if the stream broke off first, `unknown` if Wye found no numbers, or `none` for an answer without any, such as an error |
+| `usage_status` | `complete`, `partial` if the stream broke off first, `unknown` if Wye found no numbers, or `none` where it expects none, as in an error or a list of files |
 | `cost_usd` | The cost, as an exact decimal |
-| `cost_status` | `complete`, `partial` if Wye [couldn't price all of it](usage.md#what-a-cost-leaves-out), or `unknown`, such as for a model without a price. An answer without any numbers has none |
+| `cost_status` | `complete`, `partial` if Wye [couldn't price all of it](usage.md#what-a-cost-leaves-out), or `unknown`, such as for a model without a price. If `usage_status` is `none`, this field is left out |
 | `pricing_version` | The [list of prices](usage.md#prices) it was counted with |
 
 OpenAI counts both as part of the input. Wye subtracts them, so the fields mean the same for both providers. Wye 0.2 doesn't know OpenAI's cache writes and leaves them in `input_tokens`.
@@ -106,7 +106,7 @@ A caller can put anything in these headers. They are good for looking at your ow
 
 ## What isn't recorded
 
-A request that gets a 404 from Wye leaves no record, because Wye doesn't serve its path or the config has no provider for it. A request for `/v1/models` doesn't either.
+A request that gets a 404 or a 426 from Wye leaves no record, because no provider could have had it. Neither does a request for `/v1/models` that Wye answers from the config.
 
 Records wait in memory until they are written, 4,096 at most. If the disk or a pipe is so slow that more pile up, the rest are lost. The same happens to the records of a write that fails, such as on a full disk. Wye says so in its messages and tries again with the next records. Requests never wait for the log. When the gateway stops, the log gets the number of records that are missing, and `wye report` shows it.
 

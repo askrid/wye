@@ -240,7 +240,7 @@ fn validate_telemetry(raw: RawTelemetry) -> Result<Telemetry, ConfigError> {
 fn validate_discovery(raw: RawDiscovery) -> Result<Discovery, ConfigError> {
     if raw.models.is_empty() {
         return Err(ConfigError::Invalid(
-            "discovery.models must not be empty; omit [discovery] to disable GET /v1/models",
+            "discovery.models must not be empty: list a model, or leave out [discovery]",
         ));
     }
     if raw.models.len() > MAX_DISCOVERY_MODELS {

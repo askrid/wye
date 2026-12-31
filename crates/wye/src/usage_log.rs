@@ -31,7 +31,7 @@ use gateway_core::{
     api::Endpoint, config::Provider, pricing::Pricing, route::FailoverReason, token::Identity,
     upgrade::Target, usage::Scanned,
 };
-use http::{HeaderValue, Response, StatusCode};
+use http::{HeaderValue, Method, Response, StatusCode};
 use tokio::{
     io::{AsyncWrite, AsyncWriteExt},
     sync::{Mutex, mpsc},
@@ -100,6 +100,8 @@ impl Outcome {
 pub(crate) struct RequestInfo {
     /// The proxied endpoint: its path and API.
     pub endpoint: Endpoint,
+    /// `POST`, but for endpoints Wye doesn't know.
+    pub method: Method,
     pub session_id: Option<HeaderValue>,
     /// W3C `traceparent`, the parent of the request's OTLP span.
     pub traceparent: Option<HeaderValue>,
@@ -143,8 +145,8 @@ pub(crate) struct Record {
 /// What observing a response body showed.
 struct Seen {
     headers_after: Duration,
-    /// The usage scan, for a successful response of an endpoint that
-    /// generates, in SSE or JSON.
+    /// The usage scan, for a successful response of an endpoint whose
+    /// answers cost something.
     scanned: Option<Scanned>,
 }
 

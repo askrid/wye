@@ -85,12 +85,12 @@ async fn requests_beyond_the_hold_budget_get_an_overload_error() {
     let _first = tokio::spawn(async move { client.request(held).await });
     let padding = format!(r#"{{"messages":[],"pad":"{}","#, "x".repeat(380));
     tx.send(Bytes::from(padding)).await.unwrap();
-    // Until the gateway has read those bytes the budget has room. Without a
+    // Until the gateway has read those bytes the budget has room. With such a
     // model, this body reaches no upstream either way: 400 with room, 529 without.
     const PAD: &str = "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789";
     let mut status = 0;
     for _ in 0..250 {
-        let body = format!(r#"{{"messages":[],"pad":"{PAD}"}}"#);
+        let body = format!(r#"{{"messages":[],"pad":"{PAD}","model":1}}"#);
         status = h.send(messages(), body).await.status().as_u16();
         if status == 529 {
             break;

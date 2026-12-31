@@ -72,14 +72,28 @@ client.messages.create(
 
 ## What goes through
 
-| Endpoint | Used by |
+Without tokens, Wye passes on every ordinary request in Anthropic's API and in OpenAI's, files and batches included. A gateway with [tokens](tokens.md) passes on these endpoints:
+
+| Endpoint | What it's for |
 |---|---|
-| `/v1/messages`, `/v1/messages/count_tokens` | Anthropic's SDKs, and agents with Claude models |
-| `/v1/responses` | OpenAI's SDKs, and agents with OpenAI's models |
-| `/v1/chat/completions` | OpenAI's SDKs, and everything that copies its older API |
+| `/v1/messages`, `/v1/messages/count_tokens` | Claude |
+| `/v1/responses`, also with `/compact` or `/input_tokens` after it | OpenAI's models |
+| `/v1/chat/completions`, `/v1/completions` | OpenAI's older APIs, and everything that copies them |
+| `/v1/embeddings`, `/v1/rerank` | Search. OpenAI itself has no `rerank`, but other services do |
+| `/v1/images/generations`, `/v1/images/edits`, `/v1/images/variations` | Images |
+| `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/audio/translations` | Sound |
+| `/v1/moderations`, `/v1/decisions` | Classification |
 
-Everything else gets a 404, including embeddings, batches and file uploads. Send those to the provider directly. `/v1/models` answers only if the config has [a list of models](models.md#a-list-of-models).
+Anything else gets a 404 there. All callers share your account at the provider, so through the other endpoints one service could list or delete the files and batches of another. If a service needs these, run [a gateway of its own](#one-gateway-for-one-app) without tokens for it, or let it call the provider directly. `/v1/models` answers if the config has [a list of models](models.md#a-list-of-models).
 
-A streamed chat completion reports its tokens only if the request has `stream_options={"include_usage": True}`. Wye doesn't add that, so without it the log has the request but no tokens.
+`/v1/files` and `/v1/models` exist in both APIs. A request with the header `anthropic-version`, which Anthropic's SDKs always send, goes to Anthropic, and any other to OpenAI.
+
+OpenAI's Realtime API doesn't go through, with tokens or without, because it needs a WebSocket. Wye answers that with a 426.
+
+Anthropic's SDKs read the results of a batch straight from Anthropic, at the address that its answer names. If only the gateway has the key, ask the gateway for `/v1/messages/batches/<id>/results` instead.
+
+The log has the tokens of each answer that reports them. For text and embeddings it also has the cost, but [not for images, sound and batches](usage.md#what-a-cost-leaves-out). A streamed chat completion reports its tokens only if the request has `stream_options={"include_usage": True}`. Wye doesn't add that, so without it the log has the request but no tokens.
+
+Wye 0.2 passes on only `/v1/messages`, `/v1/messages/count_tokens`, `/v1/responses` and `/v1/chat/completions`, with tokens and without.
 
 [examples/app/wye.toml](../examples/app/wye.toml) is a config for a product's backend, with a token per service, a second provider to fall back to, and model names that the config decides.

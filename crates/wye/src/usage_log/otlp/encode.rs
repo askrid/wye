@@ -201,11 +201,12 @@ pub(super) fn write_span(
         }
     };
     open_span(buf, span_id);
-    // The endpoint is one of the API's own, so it needs no escaping.
+    // The endpoint is one of Wye's own names, and no method can have a
+    // character that needs escaping.
     let _ = write!(
         buf,
-        r#""name":"POST {}","kind":2,"startTimeUnixNano":"{start_ns}","endTimeUnixNano":"{end_ns}","attributes":["#,
-        line.endpoint
+        r#""name":"{} {}","kind":2,"startTimeUnixNano":"{start_ns}","endTimeUnixNano":"{end_ns}","attributes":["#,
+        line.method, line.endpoint
     );
     buf.extend_from_slice(attributes);
     buf.extend_from_slice(br#"],"events":["#);
@@ -416,6 +417,16 @@ mod tests {
             spans(&line).len()
         };
         assert_eq!([529, 502, 200].map(attempt), [1, 1, 2]);
+    }
+
+    #[test]
+    fn a_span_is_named_by_method_and_endpoint() {
+        let line = Line {
+            method: "DELETE",
+            endpoint: "/v1/*",
+            ..Line::blank()
+        };
+        assert_eq!(spans(&line)[0]["name"], "DELETE /v1/*");
     }
 
     #[test]

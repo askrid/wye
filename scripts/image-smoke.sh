@@ -67,11 +67,10 @@ code=$(curl -s --max-time 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$p
 code=$(curl -s --max-time 10 -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$port/v1/messages" -d '{}')
 [ "$code" = 401 ] || { echo "unauthenticated request: $code"; exit 1; }
 
-# A token gets a 401 until it's in the config. After that this path is a 404,
-# since the config lists no models.
+# A token gets a 401 until it's in the config.
 with_token() {
     curl -s --max-time 10 -o /dev/null -w '%{http_code}' -H 'x-api-key: wye_a' \
-        "http://127.0.0.1:$port/v1/models"
+        "http://127.0.0.1:$port/healthz"
 }
 code=$(with_token)
 [ "$code" = 401 ] || { echo "an unknown token: $code"; exit 1; }
@@ -86,10 +85,10 @@ TOML
 mv "$work/wye/new" "$work/wye/wye.toml"
 for _ in $(seq 1 10); do
     code=$(with_token)
-    [ "$code" = 404 ] && break
+    [ "$code" = 200 ] && break
     sleep 1
 done
-[ "$code" = 404 ] || { docker logs "$name"; echo "the token in the config: $code"; exit 1; }
+[ "$code" = 200 ] || { docker logs "$name"; echo "the token in the config: $code"; exit 1; }
 # The commands of the documentation find the config by themselves.
 docker exec "$name" wye check --offline
 docker logs "$name" 2>/dev/null | docker exec -i "$name" wye report - >/dev/null

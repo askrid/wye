@@ -12,9 +12,9 @@ use http::{HeaderMap, HeaderName, HeaderValue, header::HOST};
 
 use gateway_core::{
     admission::{self, BodyChecks, Refusal},
-    api::{self, Api, Endpoint},
+    api::{self, Api, Endpoint, Kind},
     config::{Config, ProviderKey, Upstream},
-    policy,
+    policy::{self, PolicyError},
     pricing::{self, Pico, PriceEntry, Usd},
     route::{self, FAILOVER_MAX_BODY_BYTES, FailoverReason, Route},
     token::{Identity, Verifier},
@@ -64,7 +64,7 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
         .map(Target::new)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| Error::Usage(format!("--target-model: {e}")))?;
-    if !targets.is_empty() && api::endpoint(endpoint).is_some_and(|e| e.api != Api::Messages) {
+    if !targets.is_empty() && api::endpoint(endpoint).is_none_or(|e| e.api != Api::Messages) {
         return Err(Error::Usage(
             "--target-model is for requests to /v1/messages: Wye has no rules for other APIs"
                 .into(),
@@ -200,19 +200,35 @@ impl Explanation {
         self.steps.join("\n") + "\n"
     }
 
-    /// The endpoint `path` names and the route serving it.
-    fn endpoint<'c>(&mut self, config: &'c Config, path: &str) -> Stage<(Endpoint, &'c Route)> {
-        let Some(endpoint) = api::endpoint(path) else {
+    /// The endpoint `path` names.
+    fn endpoint(&mut self, path: &str, headers: &HeaderMap) -> Stage<Endpoint> {
+        if let Some(endpoint) = api::endpoint(path) {
+            self.step(format!("endpoint: POST {}", endpoint.path));
+            return Ok(endpoint);
+        }
+        let Some(other) = api::other_endpoint(path, headers) else {
             return Err(self.refuse_as(
                 &Refusal::NotProxied,
                 format!("{path} is not an endpoint Wye serves"),
             ));
         };
-        let Some(route) = config.routes.get(endpoint.api) else {
-            return Err(self.refuse_policy(&Refusal::NoRoute(endpoint)));
-        };
-        self.step(format!("endpoint: POST {}", endpoint.path));
-        Ok((endpoint, route))
+        self.step(format!(
+            "endpoint: {path}, which Wye doesn't know; the body is not read"
+        ));
+        Ok(other)
+    }
+
+    /// The route that serves `endpoint`, if the gateway passes it on.
+    fn route<'c>(
+        &mut self,
+        config: &'c Config,
+        endpoint: Endpoint,
+        headers: &HeaderMap,
+    ) -> Stage<&'c Route> {
+        admission::check_endpoint(endpoint, headers, config.auth.is_some())
+            .map_err(|refusal| self.refuse_policy(&refusal))?;
+        let route = config.routes.get(endpoint.api);
+        route.ok_or_else(|| self.refuse_policy(&Refusal::NoRoute(endpoint.api.route())))
     }
 
     /// The caller's identity, verified as the server verifies it; without
@@ -276,7 +292,8 @@ impl Explanation {
 
     /// Aliases, model permissions, and output-token ceilings, read from the
     /// body as the server's hold reads it. The result is the model as the
-    /// body names it, `None` when the server would not read it.
+    /// body names it, `None` when it names none or the server would not read
+    /// it.
     fn policy(
         &mut self,
         config: &Config,
@@ -293,7 +310,10 @@ impl Explanation {
             Some([]) => "none".to_owned(),
             Some(p) => model_list(p),
         };
-        if !checks.hold() {
+        let hold = checks
+            .hold(headers)
+            .map_err(|refusal| self.refuse_policy(&refusal))?;
+        if !hold {
             self.step(
                 "model aliases, permissions, and output-token ceiling: none apply; the body is not read"
                     .into(),
@@ -311,28 +331,33 @@ impl Explanation {
         let (start, rest) = body.split_at(held);
         scanner.feed(start);
         let sent = match scanner.finish() {
-            Ok(m) => m.to_owned(),
+            Ok(model) => Some(model.to_owned()),
+            Err(PolicyError::Missing) if !checks.needs_model() => None,
             Err(e) => return Err(self.refuse_policy(&Refusal::Invalid(e))),
         };
-        let subject = identity.map(|i| &*i.subject);
-        let model = match checks.resolve(&sent, subject) {
-            Some((_, resolved)) => {
-                self.step(format!(
-                    "alias: {sent} resolves to {resolved}{}; the body names {resolved} upstream",
-                    subject.map_or(String::new(), |s| format!(" for subject {s}"))
-                ));
-                resolved.to_string()
+        if let Some(sent) = &sent {
+            let subject = identity.map(|i| &*i.subject);
+            let model = match checks.resolve(sent, subject) {
+                Some((_, resolved)) => {
+                    self.step(format!(
+                        "alias: {sent} resolves to {resolved}{}; the body names {resolved} upstream",
+                        subject.map_or(String::new(), |s| format!(" for subject {s}"))
+                    ));
+                    resolved.to_string()
+                }
+                None => sent.clone(),
+            };
+            self.model = Some(model.clone());
+            self.step(format!(
+                "model: {model}; allowed by config: {}; by token: {}",
+                list(configured),
+                list(checks.granted)
+            ));
+            if let Err(refusal) = checks.permit(&model, sent) {
+                return Err(self.refuse_policy(&refusal));
             }
-            None => sent.clone(),
-        };
-        self.model = Some(model.clone());
-        self.step(format!(
-            "model: {model}; allowed by config: {}; by token: {}",
-            list(configured),
-            list(checks.granted)
-        ));
-        if let Err(refusal) = checks.permit(&model, &sent) {
-            return Err(self.refuse_policy(&refusal));
+        } else {
+            self.step("model: the body names none".into());
         }
         if let Err(refusal) =
             checks.check_output_ceiling(api, scanner.max_output_tokens(), rest.is_empty())
@@ -358,7 +383,7 @@ impl Explanation {
                 None => format!("{field}: absent (ceiling {limit}; the provider requires it)"),
             });
         }
-        Ok(Some(sent))
+        Ok(sent)
     }
 
     /// The upstream the route picks for this request (upstream selection),
@@ -367,12 +392,17 @@ impl Explanation {
     fn selection<'r>(
         &mut self,
         route: &'r Route,
+        kind: Kind,
         sent: Option<String>,
         session: Option<&[u8]>,
         identity: Option<&Identity>,
     ) -> Stage<&'r Upstream> {
         let key = route::affinity_key(session, identity.map(|i| &*i.subject)).unwrap_or_default();
-        let Some(ranking) = route.rank(key, self.model.as_deref()) else {
+        let ranking = match kind {
+            Kind::Other => Some(route.fixed()),
+            _ => route.rank(key, self.model.as_deref()),
+        };
+        let Some(ranking) = ranking else {
             let refusal = Refusal::Unserved(sent.unwrap_or_default().into());
             return Err(self.refuse_policy(&refusal));
         };
@@ -382,11 +412,11 @@ impl Explanation {
         };
         let id = &upstream.id;
         self.upstream = Some(id.to_string());
-        let model = self.model.as_deref().unwrap_or_default();
-        let picked = match ranking.iter().count() {
+        let picked = match (ranking.iter().count(), self.model.as_deref()) {
             _ if upstreams.len() == 1 => format!("{id}, the route's only one"),
-            1 => format!("{id}, the only one that serves {model}"),
-            serving => {
+            (1, Some(model)) => format!("{id}, the only one that serves {model}"),
+            (1, None) => format!("{id}, the one for requests whose model Wye can't tell"),
+            (serving, model) => {
                 let how = match (ranking.sharing(), session, identity) {
                     (0, _, _) => "all standby, in config order",
                     (1, _, _) => "the only one not standby",
@@ -394,10 +424,11 @@ impl Explanation {
                     (_, None, Some(_)) => "cache affinity by token subject",
                     (_, None, None) => "cache affinity by nothing: no session id or token",
                 };
-                let of = if serving < upstreams.len() {
-                    format!("{serving} that serve {model}")
-                } else {
-                    serving.to_string()
+                let of = match model {
+                    Some(model) if serving < upstreams.len() => {
+                        format!("{serving} that serve {model}")
+                    }
+                    _ => serving.to_string(),
                 };
                 format!("{id} of {of} ({how})")
             }
@@ -427,10 +458,12 @@ impl Explanation {
         Ok(upstream)
     }
 
-    /// Where the request goes and the credential it carries.
-    fn upstream(&mut self, upstream: &Upstream, path: &str) {
+    /// Where the request goes, with the method if only one is served there,
+    /// and the credential it carries.
+    fn upstream(&mut self, upstream: &Upstream, kind: Kind, path: &str) {
         self.step(format!(
-            "upstream: POST {}{}",
+            "upstream: {}{}{}",
+            if kind == Kind::Other { "" } else { "POST " },
             upstream.api_url(),
             api::unversioned(path)
         ));
@@ -451,14 +484,14 @@ impl Explanation {
         &mut self,
         config: &Config,
         upstream: &Upstream,
-        api: Api,
+        endpoint: Endpoint,
         output_ceiling: Option<u64>,
         body: &[u8],
     ) {
         // The gateway reads the model for a prefix even when no policy does;
         // explain reads it for the price too.
         let model = self.model.clone().or_else(|| {
-            let mut scanner = admission::scanner(api, output_ceiling);
+            let mut scanner = admission::scanner(endpoint.api, output_ceiling);
             scanner.feed(body);
             scanner.finish().ok().map(str::to_owned)
         });
@@ -470,7 +503,9 @@ impl Explanation {
                 "model_prefix: the body names {prefix}{model} upstream"
             ));
         }
-        if let Some(model) = &model {
+        if let Some(model) = &model
+            && endpoint.costs()
+        {
             let id = &upstream.id;
             let own = config.pricing.as_ref();
             self.step(
@@ -520,7 +555,7 @@ impl Explanation {
     }
 }
 
-/// Explains `POST path` with `headers` and `body`, and the `caller`'s
+/// Explains a request to `path` with `headers` and `body`, and the `caller`'s
 /// gateway token, at Unix time `now`. The client's session id is read from
 /// `headers`, as the server reads it; without a `Host`, the request is a
 /// local client's, which names the listen address. Upgrade checks run
@@ -540,26 +575,33 @@ pub fn explain(
     let _ = (|| -> Stage {
         // The server matches the path; the query string is forwarded.
         let path = path.split_once('?').map_or(path, |(path, _)| path);
-        let (endpoint, route) = out.endpoint(config, path)?;
-        let api = endpoint.api;
+        let endpoint = out.endpoint(path, headers)?;
+        let Endpoint { api, kind, .. } = endpoint;
         let session = session_id(headers).map(HeaderValue::as_bytes);
         let headers = with_host(headers, config.server.listen);
         let identity = out.token(config, caller, &headers, now)?;
-        out.body_size(config, body)?;
-        let checks = BodyChecks::new(
-            config.auth.as_ref().and_then(|a| a.models.as_deref()),
-            config.auth.as_ref().and_then(|a| a.max_output_tokens),
-            config.aliases.as_ref(),
-            identity.as_ref(),
-            endpoint.generates,
-            route.reads_model(),
-        );
-        let sent = out.policy(config, api, &checks, identity.as_ref(), &headers, body)?;
-        let upstream = out.selection(route, sent, session, identity.as_ref())?;
-        out.upstream(upstream, endpoint.path);
-        out.model_and_price(config, upstream, api, checks.output_ceiling, body);
-        if api == Api::Messages {
-            out.upgrade_check(config, body, targets);
+        let identity = identity.as_ref();
+        let route = out.route(config, endpoint, &headers)?;
+        if kind == Kind::Other {
+            let upstream = out.selection(route, kind, None, session, identity)?;
+            out.upstream(upstream, kind, path);
+        } else {
+            out.body_size(config, body)?;
+            let checks = BodyChecks::new(
+                config.auth.as_ref().and_then(|a| a.models.as_deref()),
+                config.auth.as_ref().and_then(|a| a.max_output_tokens),
+                config.aliases.as_ref(),
+                identity,
+                kind,
+                route.reads_model(),
+            );
+            let sent = out.policy(config, api, &checks, identity, &headers, body)?;
+            let upstream = out.selection(route, kind, sent, session, identity)?;
+            out.upstream(upstream, kind, path);
+            out.model_and_price(config, upstream, endpoint, checks.output_ceiling, body);
+            if api == Api::Messages {
+                out.upgrade_check(config, body, targets);
+            }
         }
         out.step(FORWARD.into());
         Ok(())

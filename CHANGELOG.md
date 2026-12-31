@@ -17,6 +17,9 @@
 - Breaking, config: `[cache_diagnostics]` is gone, and a config that has it doesn't start. It put hashes of a prompt's parts into the records, as `prompt_hashes`, and no command ever read them.
 - Of several entries with one `provider`, one can go without an `id`. Its name is the provider's.
 - Wye starts without a config. It then serves the programs on this machine, and passes on to Anthropic or OpenAI the login or key that each of them sends. An `[[upstreams]]` entry for one of the two needs nothing but its `provider`. With `[auth]`, its key is the one in `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`.
+- The rest of both APIs goes through too, such as embeddings, images, sound, files, batches and the provider's list of models. Until now, everything but four endpoints got a 404. With `[auth]`, all callers share the account behind the gateway's key, so there Wye still refuses what would let one of them list or delete what another has stored. Without `[auth]`, every program on the machine can now do that, if the gateway has the key.
+- Embeddings have a cost in the log.
+- A WebSocket gets a 426. Codex's built-in provider tries one first, and then goes on over HTTP at once. After the 404 of Wye 0.2 it tried six more times.
 - Breaking, config: the default address is `127.0.0.1:9930`. Port 8080, the old one, is popular with development servers. If your agents' settings name it, change it there, or keep it with `listen = "127.0.0.1:8080"` under `[server]`. `wye run` reads the address from the config.
 - Breaking, config: `provider_key = "caller"` takes the place of `forward_caller_credential = true`. Only a provider with a `base_url` needs it. Such an entry can now stand beside others for the same API, if they serve other models.
 - Breaking, CLI: the variable `WYE_CONFIG` is gone. Name the config with `-c`, or its folder with `WYE_HOME`.

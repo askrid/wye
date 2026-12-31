@@ -32,7 +32,8 @@ Everything else is passed on unchanged. If your proxy adds other headers that sa
 
 ## What it doesn't protect against
 
-- Other users of your machine can use a gateway [without tokens](tokens.md#without-tokens), because it serves everyone who is logged in there.
+- Other users of your machine can use a gateway [without tokens](tokens.md#without-tokens), because it serves everyone who is logged in there. If Wye holds the key, they can also read and delete what is stored in that account, such as files and batches.
+- Callers with tokens share your account at the provider. Wye doesn't let them [list or delete](apps.md#what-goes-through) what is stored there, but someone who knows the id of another caller's file or answer can name it in a request.
 - A stolen token works until you [delete its entry](tokens.md#ending-a-token) from the config. The commands that Claude Code runs can read the token, because they get its environment. With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, Claude Code [removes it there](https://code.claude.com/docs/en/env-vars#what-the-subprocess-environment-scrub-removes).
 - Whoever can write to the config can run programs as you, because a key can come from a command. `wye start` and `wye check` run it as well. If a config isn't yours, read it before you use it, or look at it with `wye check --offline`, which runs nothing from it.
 - Wye checks the request's own `model`, but [not one named further inside](tokens.md#models), such as for a tool.

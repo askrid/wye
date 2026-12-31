@@ -20,6 +20,7 @@ I would like to build these in this order:
 - Fuzzing for the parsers, which have property tests. It needs a nightly toolchain.
 - Another place to build the Linux programs of a release. GitHub's Ubuntu 22.04 does it now and goes away on April 17, 2027. Programs built on the next one need a newer glibc and may not start on Ubuntu 22.04 or Debian 12.
 - `stream_options.include_usage` for Chat Completions. Without it OpenAI sends no token counts in a stream, and I don't know yet which SDKs stumble over the extra message.
+- A comparison of large requests to Anthropic over HTTP/1.1 and HTTP/2. Its servers let a request send 64 KB before they allow more, so HTTP/2 may be the slower one. `scripts/upload-latency.sh` measures it, and needs an API key but costs nothing.
 - Benchmarks against current versions, LiteLLM's Rust gateway and Envoy AI Gateway, plus nginx to show what a proxy that does nothing costs. A separate machine for the load, to reach 10,000 streams, and a run of several hours.
 
 ## Known bugs
@@ -35,6 +36,7 @@ I am leaving these as they are for now, for the reason given with each.
 
 - A conversation stored at OpenAI breaks when a failover moves one of its turns, because the next turn goes back to a provider that doesn't have it. Wye would have to remember who answered, and it remembers nothing.
 - Model permissions read the request's `model`. A model named deeper inside isn't checked, such as that of OpenAI's `image_generation` tool, or of Anthropic's `advisor` tool and `fallbacks`. Each provider has several such places, some of them inside the messages, so a list would need constant care.
+- A streamed image, transcription or speech is in the log without its tokens, because each of these streams reports them in a form of its own.
 - A client that reads very slowly keeps its stream, because the timeout starts over with every byte it takes. A minimum speed would also cut off people on slow phones. `max_concurrent_requests` limits how many can do it.
 - An upload that stops halfway is reported as a timeout of the provider, after 10 minutes. If the provider had already answered, nothing ends it, and it keeps one of the gateway's connections until one side closes. A timer for uploads would run for every request and could end slow ones.
 - Wye sends no pings over HTTP/2. If a network path dies without a sign, its requests wait for their timeouts. Some providers close connections that ping too often, so I'd have to try it with each.

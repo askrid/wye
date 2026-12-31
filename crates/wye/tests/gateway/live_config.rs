@@ -133,7 +133,11 @@ async fn a_command_prints_the_next_key_while_the_gateway_runs() {
     });
     let (services, _) = spawn_counted(services).await;
     let dir = TempDir::new("live-key");
-    let save = |key: &str| std::fs::write(dir.join("key"), key).unwrap();
+    // Never a file that is half written.
+    let save = |key: &str| {
+        std::fs::write(dir.join("next"), key).unwrap();
+        std::fs::rename(dir.join("next"), dir.join("key")).unwrap();
+    };
     save("one\n");
     let provider = upstream(services, "").replace(
         "{ env = \"UNUSED\" }",
@@ -166,21 +170,32 @@ async fn a_command_prints_the_next_key_while_the_gateway_runs() {
             std::thread::sleep(Duration::from_millis(50));
         }
 
+        // A change can come between the two commands of a second, so either
+        // of them can be the first to notice.
+        let mut two_lines = || {
+            let mut lines = [said.next().unwrap(), said.next().unwrap()];
+            lines.sort();
+            lines
+        };
         std::fs::remove_file(dir.join("key")).unwrap();
-        let why = said.next().unwrap();
-        let expected = "wye: no new key, so the old one stays in use: upstreams \"anthropic\": \
-                        provider_key: the command failed (exit status: 1): cat: key: ";
-        assert!(why.starts_with(expected), "{why}");
-        let why = said.next().unwrap();
-        let expected = "wye: no new key, so the old one stays in use: telemetry: otlp_headers: ";
-        assert!(why.starts_with(expected), "{why}");
+        let settings = [
+            "telemetry: otlp_headers",
+            "upstreams \"anthropic\": provider_key",
+        ];
+        for (why, setting) in two_lines().iter().zip(settings) {
+            let expected = format!(
+                "wye: no new key, so the old one stays in use: {setting}: \
+                 the command failed (exit status: 1): cat: key: "
+            );
+            assert!(why.starts_with(&expected), "{why}");
+        }
         assert_eq!(key(), "two");
         save("three\n");
         assert_eq!(
-            [said.next().unwrap(), said.next().unwrap()],
+            two_lines(),
             [
-                "wye: there is a new key again: upstreams \"anthropic\"",
                 "wye: there is a new key again: telemetry",
+                "wye: there is a new key again: upstreams \"anthropic\"",
             ]
         );
         assert_eq!(key(), "three");

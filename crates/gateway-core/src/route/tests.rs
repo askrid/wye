@@ -222,6 +222,31 @@ fn the_model_decides_which_upstreams_serve() {
     );
 }
 
+/// What one request stores, the next one has to find, also through another
+/// replica: one upstream takes them all, and no other is tried after it.
+#[test]
+fn requests_whose_model_is_unknown_go_to_one_upstream() {
+    let (standby, listed) = ("standby = true", "models = [\"claude-*\"]");
+    for (upstreams, expected) in [
+        (&[("a", ""), ("b", "")][..], "a"),
+        (
+            &[("a", standby), ("b", listed), ("c", ""), ("d", "")][..],
+            "c",
+        ),
+        (&[("a", standby), ("b", listed), ("c", listed)][..], "b"),
+    ] {
+        let route = route_with(upstreams);
+        let fixed = route.fixed();
+        assert_eq!(upstreams[fixed.first()].0, expected, "{upstreams:?}");
+        assert!(!fixed.fails_over(), "{upstreams:?}");
+        // A route that picks by the model and gets none does the same.
+        for key in ["s-1", "s-2", "s-3"] {
+            let all: Vec<usize> = fixed.iter().collect();
+            assert_eq!(order(&route, key, None) == all, route.reads_model());
+        }
+    }
+}
+
 #[test]
 fn a_list_moves_no_session_between_the_upstreams_that_serve_it() {
     let lists = "models = [\"m*\"]";

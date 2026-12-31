@@ -241,7 +241,7 @@ async fn a_stalled_hold_is_refused_and_released() {
 }
 
 #[tokio::test]
-async fn refuses_beyond_the_budget_or_without_a_model() {
+async fn refuses_beyond_the_budget_or_the_limit() {
     // Other requests hold most of the budget: a retry may find room.
     let budget = Gauge::default();
     let max = 8 * MIN_CHUNK_CHARGE;
@@ -258,13 +258,6 @@ async fn refuses_beyond_the_budget_or_without_a_model() {
     assert!(matches!(error, HoldError::Overloaded), "{error:?}");
     assert_eq!(budget.current(), 7 * MIN_CHUNK_CHARGE);
 
-    let mut client = Client::of(&[r#"{"messages":[]}"#]);
-    let error = hold_until_model(&mut client, Api::Messages, &Gauge::default(), 1 << 20, None)
-        .await
-        .err()
-        .unwrap();
-    assert!(matches!(error, HoldError::Model(PolicyError::Missing)));
-
     let mut client = Limited::new(
         Client::of(&[r#"{"messages":[1,2,3,4], "#, r#""model":"m"}"#]),
         10,
@@ -274,6 +267,24 @@ async fn refuses_beyond_the_budget_or_without_a_model() {
         .err()
         .unwrap();
     assert!(matches!(error, HoldError::TooLarge));
+}
+
+/// Not every endpoint wants a model, so the hold ends with the body.
+#[tokio::test]
+async fn a_body_without_a_model_is_held_whole() {
+    let mut client = Client::of(&[r#"{"input":"#, r#""a cat"}"#]);
+    let held = hold_until_model(
+        &mut client,
+        Api::Responses,
+        &Gauge::default(),
+        1 << 20,
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(held.ended() && held.model().is_none());
+    let body = RequestBody::after_hold(held, client);
+    assert_eq!(collect(body).await.unwrap(), r#"{"input":"a cat"}"#);
 }
 
 #[tokio::test]

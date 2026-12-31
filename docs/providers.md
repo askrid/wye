@@ -45,6 +45,8 @@ models = ["qwen3*"]
 
 `wye run claude --model qwen3:8b` then talks to Ollama, and every other model goes to Anthropic. In `models`, a name can end in `*`, which stands for whatever follows. A provider without `models` gets what no other one lists. If each has a list and the model is on none, Wye answers 404.
 
+Requests that name no model, such as those for files and batches, all go to one provider, where the next one finds what the last one stored. It's the first without `models`, or if each has a list, the first of all.
+
 Claude Code assumes a context window of a million tokens for a model it doesn't know. [Tell it the real size](https://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id).
 
 What goes to Ollama stays there. If it can't answer, Wye doesn't send the request to Anthropic instead, and Ollama never gets your login.
@@ -89,6 +91,7 @@ Anthropic sets rate limits per organization, so a second key from the same organ
 - Opus 5.6, Sonnet 5.6, Sonnet 5.5, Haiku 5.5 and Fable 5.2 can read their own earlier thinking only in the account that wrote it. Another account answers [without it](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking#account-bound-thinking).
 - Claude Code [can get a 403](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking#another-organization-403) when a conversation goes on in another organization, and an account at Claude Platform on AWS always has an organization of its own. If you get that error, send the prompt again once Anthropic takes requests, or start a new session.
 - OpenAI can store a conversation. If its first turn went to the second account, later turns that name it with `previous_response_id` go back to the first and get a 404. Use a single OpenAI upstream for apps that do this.
+- An uploaded file is in one account too, and a request that names it fails at any other. Apps that use files need a single upstream for each API.
 
 I have tested such moves only against servers of my own, and never with two real accounts, so try one yourself before you rely on it.
 

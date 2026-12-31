@@ -77,7 +77,8 @@ pub struct Config {
     pub auth: Option<Auth>,
     /// OTLP export of usage records.
     pub telemetry: Option<Telemetry>,
-    /// Models listed at `GET /v1/models`; without it the endpoint is absent.
+    /// Models listed at `GET /v1/models`. Without it the provider answers
+    /// there, or with `auth` nobody.
     pub discovery: Option<Discovery>,
     /// `[[aliases]]`: names clients send, resolved to the model that runs.
     pub aliases: Option<Aliases>,

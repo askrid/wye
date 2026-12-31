@@ -68,7 +68,7 @@ Wye 0.2 calls a pause and another model unexplained too.
 
 ## Prices
 
-Wye knows what Anthropic and OpenAI charge for their models. I copied the prices from [Anthropic's page](https://platform.claude.com/docs/en/about-claude/pricing) and [OpenAI's](https://developers.openai.com/api/docs/pricing) on December 31, 2026, and the report names [the list](../crates/gateway-core/src/pricing/list.txt) by that day, `list-2026-12-31`. It comes with the program. For a model or a price that is newer, update Wye or enter the price yourself.
+Wye knows what Anthropic and OpenAI charge for text and embeddings. I copied the prices from [Anthropic's page](https://platform.claude.com/docs/en/about-claude/pricing) and [OpenAI's](https://developers.openai.com/api/docs/pricing) on December 31, 2026, and the report names [the list](../crates/gateway-core/src/pricing/list.txt) by that day, `list-2026-12-31`. It comes with the program. For a model or a price that is newer, update Wye or enter the price yourself.
 
 On a Claude or ChatGPT plan, the cost is what the API would have charged for the same tokens, not something you pay.
 
@@ -112,6 +112,11 @@ Wye can't see these, so a cost that looks complete can still be wrong:
 - OpenAI bills a shell in its own container by time
 - another service behind a [`base_url`](providers.md) can charge something else for the same model
 - Anthropic [doesn't bill some refusals](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/pricing) that come before any output, though it reports their tokens
+
+These have no cost in the log:
+
+- images and sound, which have several prices, such as one for the words in a prompt and another for the pictures (the log has their tokens if the provider reports them)
+- batches, videos and fine-tuning, which the provider bills some time after the request that started them, so the report can't add a `+` for them either
 
 ## The log file
 

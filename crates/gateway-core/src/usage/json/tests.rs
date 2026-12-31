@@ -133,3 +133,50 @@ fn reads_a_chat_completion_body() {
     assert_eq!(usage.cache_read_input_tokens, Some(10));
     assert_eq!(usage.output_tokens, Some(7));
 }
+
+/// An embedding writes nothing, so its price needs an output of zero. An
+/// answer that leaves out what it wrote stays without one.
+#[test]
+fn reads_what_an_embedding_took() {
+    let body = |usage: &str| {
+        format!(
+            r#"{{"object":"list","data":[{{"object":"embedding","index":0,"embedding":[0.1,-2e-3]}}],"model":"text-embedding-3-small","usage":{usage}}}"#
+        )
+    };
+    let read = |usage: &str| {
+        let s = scan(Api::ChatCompletions, &body(usage));
+        (s.usage().input_tokens, s.usage().output_tokens)
+    };
+    assert_eq!(
+        read(r#"{"prompt_tokens":8,"total_tokens":8}"#),
+        (Some(8), Some(0))
+    );
+    assert_eq!(
+        read(r#"{"prompt_tokens":8,"total_tokens":9}"#),
+        (Some(8), Some(1))
+    );
+    assert_eq!(read(r#"{"prompt_tokens":8}"#), (Some(8), None));
+    assert_eq!(
+        read(r#"{"prompt_tokens":8,"total_tokens":7}"#),
+        (Some(8), None)
+    );
+}
+
+/// Some models that write down speech are billed by the minute.
+#[test]
+fn a_usage_without_tokens_is_unknown() {
+    let transcript = |usage: &str| {
+        let body = format!(r#"{{"text":"hi","usage":{usage}}}"#);
+        scan(Api::Responses, &body).status()
+    };
+    assert_eq!(
+        transcript(r#"{"type":"duration","seconds":3}"#),
+        UsageStatus::Unknown
+    );
+    assert_eq!(
+        transcript(
+            r#"{"type":"tokens","input_tokens":14,"input_token_details":{"audio_tokens":14},"output_tokens":45,"total_tokens":59}"#
+        ),
+        UsageStatus::Complete
+    );
+}

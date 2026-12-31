@@ -59,6 +59,11 @@ fn the_list_makes_sense() {
         // An unknown model has no price rather than a wrong one.
         assert!(!name.contains('*'), "{name}");
         assert!(names.insert(name.clone()), "{name} is there twice");
+        if name.starts_with("text-embedding-") {
+            let p = entry.prices_for(0);
+            assert!(p.input > 0 && p.output == 0, "{name}: {p:?}");
+            continue;
+        }
         let mut below = 0;
         for prompt in [0, u64::MAX] {
             let p = entry.prices_for(prompt);

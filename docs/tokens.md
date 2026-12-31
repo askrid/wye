@@ -44,6 +44,8 @@ A caller may use a model if both the config's `models` and the token's allow it.
 
 Wye looks only at the request's own `model`. Some requests name a second model further inside, for a tool or as a fallback, and Wye doesn't check the second model. To keep a model out for good, block it at the provider, for the key that the gateway holds. An OpenAI project can [allow or deny models](https://developers.openai.com/api/docs/guides/admin-apis#restrict-model-access-for-projects), and an Anthropic workspace takes [a rate limit of zero](https://platform.claude.com/docs/en/manage-claude/rate-limits-api#set-workspace-rate-limits) for a group of models.
 
+A request can also be a form, as for a transcription or a change to an image. Wye doesn't read forms, so if the models are limited, it refuses them with a 403.
+
 ## Output tokens
 
 `max_output_tokens` limits what one request may ask for. It can stand under `[auth]`, for everyone, and in the entry of a token, and the lower number counts. Wye compares it with these fields:
@@ -53,6 +55,7 @@ Wye looks only at the request's own `model`. Some requests name a second model f
 | `/v1/messages` | `max_tokens` |
 | `/v1/responses` | `max_output_tokens` |
 | `/v1/chat/completions` | `max_completion_tokens` or `max_tokens` |
+| `/v1/completions` | `max_tokens` |
 
 Claude Code asks for 128,000 tokens with current models. Under a lower limit, all its requests get a 403 until you set [`CLAUDE_CODE_MAX_OUTPUT_TOKENS`](https://code.claude.com/docs/en/env-vars) to the same number.
 

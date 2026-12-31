@@ -191,6 +191,7 @@ impl Hold {
 }
 
 /// Reads `body` until its model is known (or it ends), holding what it read.
+/// Whether it may end without one is for the caller to say.
 ///
 /// Cancel safety: dropping the future drops the held chunks and releases
 /// their budget.
@@ -221,8 +222,10 @@ where
             .map_err(|_| HoldError::Stalled)?;
         let Some(frame) = frame else {
             hold.ended = true;
-            hold.scanner.finish().map_err(HoldError::Model)?;
-            break;
+            match hold.scanner.finish() {
+                Ok(_) | Err(PolicyError::Missing) => break,
+                Err(e) => return Err(HoldError::Model(e)),
+            }
         };
         // Request trailers carry nothing a provider reads; only data counts.
         let Ok(data) = frame.map_err(held_body_error)?.into_data() else {

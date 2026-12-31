@@ -25,8 +25,8 @@ const STALLED_EVENT: &[u8] = b"event: error\ndata: {\"type\":\"error\",\"error\"
 /// Response body wrapper that observes usage and emits a record on drop.
 pub(crate) struct Observed<B> {
     inner: B,
-    /// Present for successful responses of endpoints that generate: SSE
-    /// streams and JSON bodies.
+    /// Present for successful responses of endpoints whose answers cost
+    /// something.
     scanner: Option<UsageScanner>,
     /// The bytes forwarded so far end at an SSE event boundary.
     at_boundary: bool,
@@ -52,12 +52,11 @@ impl<B: Body> Observed<B> {
     ) -> Self {
         let headers_after = info.started.elapsed();
         let api = info.endpoint.api;
-        // count_tokens answers with a count, not usage.
         let scanner = match content_type.map(HeaderValue::as_bytes) {
-            _ if !status.is_success() || !info.endpoint.generates => None,
+            _ if !status.is_success() || !info.endpoint.costs() => None,
             Some(t) if t.starts_with(b"text/event-stream") => Some(UsageScanner::new(api)),
             Some(t) if t.starts_with(b"application/json") => Some(UsageScanner::json(api)),
-            _ => None,
+            _ => Some(UsageScanner::Mute),
         };
         // hyper never polls a body that is already at its end (a 204, a
         // `content-length: 0`): it is delivered with the headers.

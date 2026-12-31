@@ -98,7 +98,7 @@ pub fn answers(gateway: &str, env: &impl Env) -> Result<(), String> {
 /// Whether the gateway at base URL `gateway` accepts `token`. One without
 /// `[auth]` accepts any.
 pub fn accepts(gateway: &str, token: &str, env: &impl Env) -> Result<bool, String> {
-    let request = Request::get(format!("{gateway}/v1/models"))
+    let request = Request::get(format!("{gateway}{}", crate::HEALTH_PATH))
         .header(AUTHORIZATION, format!("Bearer {token}"));
     Ok(ask(gateway, request, env)?.status() != StatusCode::UNAUTHORIZED)
 }

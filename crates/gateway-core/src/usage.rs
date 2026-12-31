@@ -1,6 +1,6 @@
 //! Token usage extraction from responses: Anthropic Messages streams in
 //! `messages`, OpenAI Responses streams in `responses`, Chat Completions
-//! streams in `chat`, and non-streaming JSON bodies of all three in `json`;
+//! streams in `chat`, and non-streaming JSON bodies of all APIs in `json`;
 //! [`UsageScanner`] picks one per API and content type. HTTP chunk boundaries
 //! are not SSE boundaries: the stream scanners take lines split anywhere,
 //! including inside UTF-8.
@@ -172,19 +172,21 @@ fn count_tool(tools: &mut Option<Box<ToolCalls>>, name: &str) {
 }
 
 /// The usage scanner for one response body: an SSE stream of any of the APIs,
-/// or a non-streaming JSON body. An enum, so the per-chunk call is a match,
-/// not a virtual call; the other scanners are boxed, so Messages streams
-/// keep their size.
+/// a non-streaming JSON body, or neither. An enum, so the per-chunk call is a
+/// match, not a virtual call; the other scanners are boxed, so Messages
+/// streams keep their size.
 #[derive(Debug)]
 pub enum UsageScanner {
     /// An Anthropic Messages stream.
     Messages(MessagesUsageScanner),
     /// An OpenAI Responses stream.
     Responses(Box<ResponsesUsageScanner>),
-    /// An OpenAI Chat Completions stream.
+    /// An OpenAI Chat Completions stream, or one of the older Completions.
     Chat(Box<ChatUsageScanner>),
     /// A non-streaming JSON body of any of the APIs.
     Json(Box<JsonUsageScanner>),
+    /// Something that can't say what it took, such as a sound. Not read.
+    Mute,
 }
 
 impl UsageScanner {
@@ -193,7 +195,7 @@ impl UsageScanner {
         match api {
             Api::Messages => Self::Messages(MessagesUsageScanner::new()),
             Api::Responses => Self::Responses(Box::default()),
-            Api::ChatCompletions => Self::Chat(Box::default()),
+            Api::ChatCompletions | Api::Completions => Self::Chat(Box::default()),
         }
     }
 
@@ -209,6 +211,7 @@ impl UsageScanner {
             Self::Responses(s) => s.feed(chunk),
             Self::Chat(s) => s.feed(chunk),
             Self::Json(s) => s.feed(chunk),
+            Self::Mute => {}
         }
     }
 
@@ -219,6 +222,12 @@ impl UsageScanner {
             Self::Responses(s) => s.finish(),
             Self::Chat(s) => s.finish(),
             Self::Json(s) => s.finish(),
+            Self::Mute => Scanned {
+                model: None,
+                usage: Usage::default(),
+                status: UsageStatus::Unknown,
+                tool_calls: None,
+            },
         }
     }
 }

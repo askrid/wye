@@ -73,3 +73,7 @@ gpt-4.1                 2.00    8.00   0.50    2.00    2.00
 gpt-4.1-mini            0.40    1.60   0.10    0.40    0.40
 gpt-4o                  2.50   10.00   1.25    2.50    2.50
 gpt-4o-mini             0.15    0.60  0.075    0.15    0.15
+
+text-embedding-3-large  0.13    0.00      -       -       -
+text-embedding-3-small  0.02    0.00      -       -       -
+text-embedding-ada-002  0.10    0.00      -       -       -

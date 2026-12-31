@@ -71,4 +71,6 @@ A program that asks the gateway for `/v1/models` gets the models you put in the 
 models = [{ id = "claude-opus-5-6", display_name = "Opus 5.6" }]
 ```
 
+Without this list, the provider answers with its own, unless the gateway has [tokens](tokens.md). Then the program gets a 404. Wye 0.2 answers 404 in both cases.
+
 Claude Code adds them to its `/model` list if you set `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1` for it. It shows only those with `claude` or `anthropic` in their names. From Wye 0.3 on, OpenAI's SDKs can read this list too.

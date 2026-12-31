@@ -60,21 +60,25 @@ fn merge_openai(
     usage.output_tokens = output;
 }
 
-/// `usage`, as Chat Completions reports it.
+/// `usage`, as Chat Completions reports it, and Embeddings.
 #[derive(Deserialize)]
 pub(super) struct ChatUsage {
     prompt_tokens: Option<u64>,
     completion_tokens: Option<u64>,
+    total_tokens: Option<u64>,
     prompt_tokens_details: Option<InputDetails>,
 }
 
 impl ChatUsage {
-    /// Reasoning tokens are part of `completion_tokens`, as billed.
+    /// Reasoning tokens are part of `completion_tokens`, as billed. An
+    /// embedding has no such field, since its total is the prompt's.
     pub(super) fn merge_into(self, usage: &mut Usage) {
+        let written = || self.total_tokens?.checked_sub(self.prompt_tokens?);
+        let output = self.completion_tokens.or_else(written);
         merge_openai(
             usage,
             self.prompt_tokens,
-            self.completion_tokens,
+            output,
             self.prompt_tokens_details,
         );
         // Chat Completions writes for 30 minutes only, and reports no split.

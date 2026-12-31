@@ -16,8 +16,8 @@ use super::{
     upgrade_issues::UpgradeIssues,
 };
 
-/// The `usage_status` of a response that carries no usage: an error,
-/// `count_tokens`, a content type that is neither SSE nor JSON.
+/// The `usage_status` of a response that cost nothing, as far as Wye knows:
+/// an error, `count_tokens`, an endpoint it doesn't know.
 pub(crate) const NO_USAGE: &str = "none";
 
 /// The record format's version, every line's `v`: raised by any change that
@@ -45,6 +45,9 @@ pub(super) struct Line<'a> {
     pub(super) unix_ms: u64,
     /// The endpoint, such as `/v1/messages`; `http.route` in OTLP.
     pub(super) endpoint: &'a str,
+    /// For the name of the OTLP span; not part of the JSON line.
+    #[serde(skip)]
+    pub(super) method: &'a str,
     /// `gen_ai.provider.name` in OTLP; the JSON line has the `upstream`
     /// id, which config maps to its provider.
     #[serde(skip)]
@@ -150,6 +153,7 @@ impl Line<'_> {
             v: RECORD_VERSION,
             unix_ms: 0,
             endpoint: "/v1/messages",
+            method: "POST",
             provider_name: "anthropic",
             status: 200,
             outcome: Outcome::Completed,
@@ -270,8 +274,7 @@ fn cost<'a>(s: &Scanned, r: &Record, own: Option<&'a Pricing>) -> (Cost, Option<
 }
 
 /// The record as borrowed fields, written as a JSON line and as OTLP. One
-/// whose response carries no usage (an error, `count_tokens`, a response
-/// neither SSE nor JSON) has nothing to price, and no cost status.
+/// whose response cost nothing ([`NO_USAGE`]) has no cost status.
 pub(super) fn line<'a>(r: &'a Record, context: &Context<'a>) -> Line<'a> {
     let scanned = r.seen.as_ref().and_then(|seen| seen.scanned.as_ref());
     let usage = scanned.map(|s| s.usage).unwrap_or_default();
@@ -288,6 +291,7 @@ pub(super) fn line<'a>(r: &'a Record, context: &Context<'a>) -> Line<'a> {
         v: RECORD_VERSION,
         unix_ms: r.unix_ms,
         endpoint: r.info.endpoint.path,
+        method: r.info.method.as_str(),
         provider_name: r.info.provider.otel_name(),
         status: r.status.as_u16(),
         outcome: r.outcome,

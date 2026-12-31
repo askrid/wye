@@ -86,6 +86,7 @@ async fn explain_and_the_server_refuse_the_same_headers() {
         ("content-encoding", "identity"),
         ("content-encoding", "gzip"),
         ("content-type", "application/json; charset=utf-16"),
+        ("content-type", "multipart/form-data; boundary=x"),
     ] {
         let mut request = bearer(&token);
         let headers = request.headers_mut().unwrap();
@@ -105,7 +106,8 @@ async fn explain_and_the_server_refuse_the_same_headers() {
 }
 
 /// The same agreement on the OpenAI route, whose errors carry the kind as
-/// `code`, and for an API no route serves.
+/// `code`, for an API no route serves, and for an endpoint that callers who
+/// share an account don't get.
 #[tokio::test]
 async fn explain_and_the_server_answer_alike_on_responses() {
     let auth = auth_section("models = [\"gpt-5*\"]\nmax_output_tokens = 1000");
@@ -116,7 +118,7 @@ async fn explain_and_the_server_answer_alike_on_responses() {
     .await;
     let verifier = wye::verifier(&h.config, Path::new("/")).unwrap().unwrap();
     let open = token("alice");
-    let cases: [(&str, &str, &str); 6] = [
+    let cases: [(&str, &str, &str); 8] = [
         (
             "allowed",
             "/v1/responses",
@@ -143,10 +145,16 @@ async fn explain_and_the_server_answer_alike_on_responses() {
             r#"{"model":"gpt-5","max_output_tokens":5}{"x":1}"#,
         ),
         (
+            "no model",
+            "/v1/images/generations",
+            r#"{"prompt":"a cat"}"#,
+        ),
+        (
             "no route",
             "/v1/messages",
             r#"{"model":"claude-haiku-4-5","max_tokens":5}"#,
         ),
+        ("not shared", "/v1/files", "{}"),
     ];
     for (name, path, body) in cases {
         let explained = explain(
@@ -163,8 +171,8 @@ async fn explain_and_the_server_answer_alike_on_responses() {
             .header("authorization", format!("Bearer {open}"));
         let served = refusal(h.send(req, body.to_owned()).await).await;
         assert_eq!(served, owned(explained.refused), "{name}");
-        // A request no route serves is refused before it is recorded.
-        if name != "no route" {
+        // What no provider could get leaves no record.
+        if !["no route", "not shared"].contains(&name) {
             h.usage_record().await;
         }
     }

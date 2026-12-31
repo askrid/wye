@@ -121,7 +121,7 @@ fn explains_forwarding_and_each_refusal() {
     );
     let other = explain(
         &config,
-        "/v1/other",
+        "/v2/messages",
         CallerToken::None,
         &none(),
         haiku,
@@ -130,7 +130,7 @@ fn explains_forwarding_and_each_refusal() {
     );
     assert_eq!(
         other.refused.map(|(_, _, message)| message).as_deref(),
-        Some("/v1/other is not an endpoint Wye serves")
+        Some("/v2/messages is not an endpoint Wye serves")
     );
     let mut limited = config.clone();
     limited.auth.as_mut().unwrap().max_output_tokens = Some(100);
@@ -151,19 +151,19 @@ fn explains_forwarding_and_each_refusal() {
     .report();
     assert!(report.contains("max_tokens: 100 (ceiling 100)"), "{report}");
 
-    // An output-token ceiling alone still makes the server read the body, so a
-    // request without a model is refused, as `serve` refuses it.
+    // A ceiling needs no model to look at.
     let mut only_ceiling = limited.clone();
     let auth = only_ceiling.auth.as_mut().unwrap();
     (auth.models, auth.tokens[0].models) = (None, None);
-    assert_eq!(
-        refused(explain_messages(
-            &only_ceiling,
-            CallerToken::Token(t, &verifier(&only_ceiling)),
-            br#"{"max_tokens":10}"#
-        )),
-        Some((400, "invalid_request_error"))
-    );
+    for (body, decision) in [
+        (&br#"{"max_tokens":100}"#[..], None),
+        (br#"{"max_tokens":101}"#, Some((403, "permission_error"))),
+    ] {
+        let verifier = verifier(&only_ceiling);
+        let caller = CallerToken::Token(t, &verifier);
+        let explained = explain_messages(&only_ceiling, caller, body);
+        assert_eq!(refused(explained), decision);
+    }
 }
 
 #[test]
@@ -413,10 +413,90 @@ fn explains_responses_on_the_openai_route() {
     assert_eq!(
         messages.refused.as_ref().map(|r| r.2.as_str()),
         Some(
-            "no upstream serves /v1/messages: add an [[upstreams]] entry with \
+            "no upstream serves the Anthropic API: add an [[upstreams]] entry with \
              provider = \"anthropic\""
         )
     );
+}
+
+/// Two providers of the OpenAI API, the first of which lists its models. With
+/// `auth`, `[auth]` has these lines and one token, which every request has.
+fn explain_at_two(auth: Option<&str>, path: &str, headers: &[&str], body: &[u8]) -> Explanation {
+    let auth = auth.map_or(String::new(), |lines| {
+        let hash = token::hash("wye_a");
+        format!("[auth]\n{lines}\n[[auth.tokens]]\nname = \"alice\"\nsha256 = \"{hash}\"\n")
+    });
+    let config = Config::from_toml_str(&format!(
+        "[[upstreams]]\nprovider = \"openai\"\nid = \"local\"\nmodels = [\"qwen*\"]\n\
+         base_url = \"http://localhost:11434/v1\"\n\
+         [[upstreams]]\nprovider = \"openai\"\nid = \"cloud\"\n\
+         base_url = \"https://api.openai.com/v1\"\nprovider_key = {{ env = \"OPENAI_API_KEY\" }}\n\
+         {auth}"
+    ))
+    .unwrap();
+    let caller = match &config.auth {
+        Some(auth) => CallerToken::Trusted(auth.tokens[0].identity()),
+        None => CallerToken::None,
+    };
+    let headers = request_headers(headers).unwrap();
+    explain(&config, path, caller, &headers, body, NOW, &[])
+}
+
+/// A file goes to one upstream unread, whatever its size, unless others share
+/// the account.
+#[test]
+fn explains_an_endpoint_that_wye_does_not_know() {
+    let file = vec![b'x'; 40 << 20];
+    let report = |auth| explain_at_two(auth, "/v1/files?a=b", &[], &file).report();
+    assert_eq!(
+        report(None),
+        "endpoint: /v1/files, which Wye doesn't know; the body is not read\n\
+         gateway token: not required (no [auth]); a local client: a loopback Host, no Origin\n\
+         selection: upstream cloud, the one for requests whose model Wye can't tell\n\
+         upstream: https://api.openai.com/v1/files\n\
+         provider key: Authorization: Bearer from $OPENAI_API_KEY\n\
+         decision: forward\n"
+    );
+    let shared = report(Some(""));
+    assert!(
+        shared.ends_with(
+            "decision: refuse 404 not_found_error: the callers of this gateway share an \
+             account, so it passes on nothing that could show or delete what another one \
+             stored there\n"
+        ),
+        "{shared}"
+    );
+}
+
+/// Neither a form nor a request without a model says which upstream serves
+/// it, and a list of allowed models lets neither through.
+#[test]
+fn explains_a_request_without_a_readable_model() {
+    let models = "models = [\"gpt-*\"]";
+    for (path, headers, body, step, status) in [
+        (
+            "/v1/audio/transcriptions",
+            &["Content-Type: multipart/form-data; boundary=x"][..],
+            "--x",
+            "the body is not read\n",
+            403,
+        ),
+        (
+            "/v1/images/generations",
+            &[],
+            r#"{"prompt":"a cat"}"#,
+            "\nmodel: the body names none\n",
+            400,
+        ),
+    ] {
+        let run = |auth| explain_at_two(auth, path, headers, body.as_bytes());
+        let explained = run(None);
+        let report = explained.report();
+        assert!(report.contains(step), "{report}");
+        assert_eq!(explained.upstream.as_deref(), Some("cloud"), "{report}");
+        assert!(!report.contains("price"), "{report}");
+        assert_eq!(run(Some(models)).refused.unwrap().0, status);
+    }
 }
 
 /// The address is the one the provider gives for its SDK, whatever version

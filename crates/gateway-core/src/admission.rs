@@ -10,15 +10,16 @@
 use std::{fmt, sync::Arc};
 
 use http::{
-    HeaderMap, HeaderName,
-    header::{CONTENT_ENCODING, CONTENT_TYPE, HOST, ORIGIN},
+    HeaderMap, HeaderName, HeaderValue,
+    header::{CONTENT_ENCODING, CONTENT_TYPE, HOST, ORIGIN, UPGRADE},
 };
 
 use crate::{
     alias::Aliases,
-    api::{Api, Endpoint},
+    api::{Api, Endpoint, Kind},
     config::{Provider, is_loopback_host},
     policy::{self, ModelPattern, PolicyError, PolicyScanner},
+    route::RouteId,
     token::Identity,
 };
 
@@ -70,6 +71,36 @@ fn is_loopback_authority(authority: &str) -> bool {
         None => authority.split_once(':').unwrap_or((authority, "")),
     };
     port.bytes().all(|b| b.is_ascii_digit()) && is_loopback_host(host)
+}
+
+/// Whether a gateway passes on a request with `headers` for `endpoint`, where
+/// `shared` says whether it has `[auth]`.
+///
+/// Its callers then share the account behind the provider key. An endpoint
+/// Wye doesn't know could show one what another stored there, or delete it.
+pub fn check_endpoint(
+    endpoint: Endpoint,
+    headers: &HeaderMap,
+    shared: bool,
+) -> Result<(), Refusal> {
+    // Java's own client asks for `h2c` along with an ordinary request.
+    let websocket = |v: &HeaderValue| v.as_bytes().eq_ignore_ascii_case(b"websocket");
+    match endpoint.kind {
+        Kind::Free | Kind::Counted | Kind::Limited => Ok(()),
+        Kind::Other if headers.get(UPGRADE).is_some_and(websocket) => Err(Refusal::WebSocket),
+        Kind::Other if shared => Err(Refusal::Shared),
+        Kind::Other => Ok(()),
+    }
+}
+
+/// Whether the body is a form, as endpoints that take a sound or a picture
+/// want it.
+fn is_form(headers: &HeaderMap) -> bool {
+    const FORM: &[u8] = b"multipart/form-data";
+    let content_type = headers.get(CONTENT_TYPE).map(HeaderValue::as_bytes);
+    content_type
+        .and_then(|value| value.get(..FORM.len()))
+        .is_some_and(|start| start.eq_ignore_ascii_case(FORM))
 }
 
 /// Whether a body with `headers` means the same to Wye and to the provider.
@@ -129,7 +160,7 @@ pub struct BodyChecks<'a> {
     /// The token's own list, which can only narrow `configured`.
     pub granted: Option<&'a [ModelPattern]>,
     /// The output-token ceiling, the stricter of config's and the
-    /// token's; `None` for an endpoint that generates nothing.
+    /// token's; `None` for an endpoint whose output no field limits.
     pub output_ceiling: Option<u64>,
     /// `[[aliases]]`, applied before the model is checked.
     pub aliases: Option<&'a Aliases>,
@@ -141,17 +172,16 @@ pub struct BodyChecks<'a> {
 
 impl<'a> BodyChecks<'a> {
     /// The checks config's `[auth]` and `aliases`, and `identity`, set for
-    /// one request. `generates`: the endpoint generates output (not
-    /// `count_tokens`), so the output-token ceiling applies.
+    /// one request to an endpoint of `kind`.
     pub fn new(
         configured: Option<&'a [ModelPattern]>,
         configured_max_output_tokens: Option<u64>,
         aliases: Option<&'a Aliases>,
         identity: Option<&'a Identity>,
-        generates: bool,
+        kind: Kind,
         route_reads_model: bool,
     ) -> Self {
-        let output_ceiling = generates
+        let output_ceiling = (kind == Kind::Limited)
             .then(|| {
                 policy::output_ceiling(
                     configured_max_output_tokens,
@@ -168,10 +198,23 @@ impl<'a> BodyChecks<'a> {
         }
     }
 
-    /// Whether the body is held until its `model` is read; otherwise it is
-    /// forwarded unread.
-    pub fn hold(&self) -> bool {
-        self.checks_rest() || self.aliases.is_some() || self.route_reads_model
+    /// Whether a body with `headers` is held until its `model` is read;
+    /// otherwise it is forwarded unread. Wye reads JSON alone, so it refuses
+    /// a form that has to be checked, and leaves any other form as it is.
+    pub fn hold(&self, headers: &HeaderMap) -> Result<bool, Refusal> {
+        match (self.checks_rest(), is_form(headers)) {
+            (true, true) => Err(Refusal::Form),
+            (false, true) => Ok(false),
+            (checks_rest, false) => {
+                Ok(checks_rest || self.aliases.is_some() || self.route_reads_model)
+            }
+        }
+    }
+
+    /// Whether a request has to name its model: not every endpoint wants one,
+    /// but a permission needs one to look at.
+    pub fn needs_model(&self) -> bool {
+        self.configured.is_some() || self.granted.is_some()
     }
 
     /// Whether the rest of the body is checked as it streams (a repeated
@@ -179,7 +222,7 @@ impl<'a> BodyChecks<'a> {
     /// ceilings, not for an alias or the route alone, since lexing the rest
     /// costs CPU per uploaded MB.
     pub fn checks_rest(&self) -> bool {
-        self.configured.is_some() || self.granted.is_some() || self.output_ceiling.is_some()
+        self.needs_model() || self.output_ceiling.is_some()
     }
 
     /// The alias `sent` names and the model it resolves to for `subject`;
@@ -257,12 +300,18 @@ pub enum Refusal {
     /// The output-token maximum is above the ceiling, or missing where the
     /// ceiling requires it.
     OutputCeiling(OutputCeilingError),
-    /// A known endpoint whose API no route serves.
-    NoRoute(Endpoint),
+    /// An endpoint of an API that no upstream serves.
+    NoRoute(RouteId),
     /// A model that no upstream of the route serves, as the client named it.
     Unserved(Box<str>),
     /// A path or method the gateway does not proxy.
     NotProxied,
+    /// An endpoint that a gateway with `[auth]` doesn't pass on
+    /// ([`check_endpoint`]).
+    Shared,
+    /// A WebSocket. Codex goes on with ordinary requests after this answer,
+    /// and tries a few times more after any other.
+    WebSocket,
     /// A missing or invalid gateway token.
     Unauthenticated,
     /// A body past `server.max_request_body_bytes`, declared or sent.
@@ -271,6 +320,8 @@ pub enum Refusal {
     Compressed,
     /// A body that has to be read and may not be UTF-8 ([`check_readable`]).
     NotUtf8,
+    /// A body that has to be read and is a form ([`BodyChecks::hold`]).
+    Form,
     /// A request a web page may have sent, to a gateway without `[auth]`
     /// ([`check_local_client`]).
     WebPage,
@@ -282,10 +333,11 @@ impl Refusal {
         match self {
             Self::Invalid(_) => 400,
             Self::Unauthenticated => 401,
-            Self::Model(_) | Self::OutputCeiling(_) | Self::WebPage => 403,
-            Self::NoRoute(_) | Self::Unserved(_) | Self::NotProxied => 404,
+            Self::Model(_) | Self::OutputCeiling(_) | Self::WebPage | Self::Form => 403,
+            Self::NoRoute(_) | Self::Unserved(_) | Self::NotProxied | Self::Shared => 404,
             Self::TooLarge => 413,
             Self::Compressed | Self::NotUtf8 => 415,
+            Self::WebSocket => 426,
         }
     }
 
@@ -295,10 +347,18 @@ impl Refusal {
     pub fn fixed_message(&self) -> Option<&'static str> {
         match self {
             Self::NotProxied => Some("unsupported endpoint"),
+            Self::Shared => Some(
+                "the callers of this gateway share an account, so it passes on nothing that \
+                 could show or delete what another one stored there",
+            ),
+            Self::WebSocket => Some("Wye passes on no WebSockets, only ordinary requests"),
             Self::Unauthenticated => Some("invalid or missing gateway token"),
             Self::TooLarge => Some("request body exceeds the gateway limit"),
             Self::Compressed => Some("the request body must not be compressed"),
             Self::NotUtf8 => Some("the request body must be UTF-8 JSON"),
+            Self::Form => {
+                Some("this gateway allows only some models, and can't read which one a form names")
+            }
             Self::WebPage => Some(
                 "a gateway without [auth] serves programs on this machine, not web pages: \
                  a request needs a loopback Host and no Origin header",
@@ -314,10 +374,16 @@ impl Refusal {
     /// Anthropic's error type; on OpenAI's APIs the `code`.
     pub fn kind(&self) -> &'static str {
         match self {
-            Self::Invalid(_) | Self::Compressed | Self::NotUtf8 => "invalid_request_error",
+            Self::Invalid(_) | Self::Compressed | Self::NotUtf8 | Self::WebSocket => {
+                "invalid_request_error"
+            }
             Self::Unauthenticated => "authentication_error",
-            Self::Model(_) | Self::OutputCeiling(_) | Self::WebPage => "permission_error",
-            Self::NoRoute(_) | Self::Unserved(_) | Self::NotProxied => "not_found_error",
+            Self::Model(_) | Self::OutputCeiling(_) | Self::WebPage | Self::Form => {
+                "permission_error"
+            }
+            Self::NoRoute(_) | Self::Unserved(_) | Self::NotProxied | Self::Shared => {
+                "not_found_error"
+            }
             Self::TooLarge => "request_too_large",
         }
     }
@@ -329,10 +395,11 @@ impl fmt::Display for Refusal {
             Self::Invalid(e) => f.write_str(e.as_str()),
             Self::Model(model) => write!(f, "this gateway token may not use the model {model:?}"),
             Self::OutputCeiling(e) => e.fmt(f),
-            Self::NoRoute(Endpoint { api, path, .. }) => write!(
+            Self::NoRoute(route) => write!(
                 f,
-                "no upstream serves {path}: add an [[upstreams]] entry with provider = {:?}",
-                Provider::of_route(api.route()).as_str()
+                "no upstream serves {}: add an [[upstreams]] entry with provider = {:?}",
+                route.label(),
+                Provider::of_route(*route).as_str()
             ),
             Self::Unserved(model) => write!(
                 f,
@@ -340,10 +407,13 @@ impl fmt::Display for Refusal {
                  [[upstreams]] entry"
             ),
             Self::NotProxied
+            | Self::Shared
+            | Self::WebSocket
             | Self::Unauthenticated
             | Self::TooLarge
             | Self::Compressed
             | Self::NotUtf8
+            | Self::Form
             | Self::WebPage => f.write_str(self.fixed_message().unwrap_or_default()),
         }
     }

@@ -236,17 +236,16 @@ impl Upstream {
         })
     }
 
-    /// Forwards `req` to the endpoint at `path` and returns the upstream
+    /// Forwards `req` to the same endpoint at this upstream and returns the
     /// response with a streaming body. With an `upgrade` slot, the request
     /// body's upgrade-check findings land there.
     pub(crate) async fn forward(
         &self,
-        path: &'static str,
         req: Request<SendBody>,
         upgrade: Option<UpgradeSlot>,
     ) -> Result<Response<UpstreamBody<Incoming>>, ForwardError> {
         let (mut parts, body) = req.into_parts();
-        parts.uri = self.upstream_uri(path, parts.uri.path_and_query())?;
+        parts.uri = self.upstream_uri(&parts.uri)?;
         // TLS ALPN picks the upstream's protocol; this only resets the caller's
         // version so it cannot.
         parts.version = Version::HTTP_11;
@@ -316,16 +315,11 @@ impl Upstream {
         ))
     }
 
-    /// This upstream's address of the endpoint at `path`, with the query the
-    /// client `sent`.
-    fn upstream_uri(
-        &self,
-        path: &'static str,
-        sent: Option<&PathAndQuery>,
-    ) -> Result<Uri, ForwardError> {
+    /// This upstream's address for the endpoint and query the client `sent`.
+    fn upstream_uri(&self, sent: &Uri) -> Result<Uri, ForwardError> {
         // The upstream's prefix has its version.
-        let path = api::unversioned(path);
-        let path_and_query = match sent {
+        let path = api::unversioned(sent.path());
+        let path_and_query = match sent.path_and_query() {
             // Cheap clone: `PathAndQuery` is backed by shared `Bytes`.
             Some(pq) if pq.path().strip_prefix(&*self.path_prefix) == Some(path) => pq.clone(),
             sent => {

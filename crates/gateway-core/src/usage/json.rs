@@ -1,6 +1,7 @@
 //! Token usage from a non-streaming JSON response: the top-level `model`,
 //! `usage`, and tool calls of a Messages, Responses, or Chat Completions
-//! body (Chat's tool calls sit in `choices` and are not counted), read as the
+//! body, or of another endpoint's that reports its usage as one of these does
+//! (Chat's tool calls sit in `choices` and are not counted), read as the
 //! body streams with constant memory. A long completion makes the body
 //! large; only the small `usage` object is kept.
 
@@ -25,7 +26,7 @@ impl JsonUsageScanner {
         let items = match api {
             Api::Messages => Items::Content,
             Api::Responses => Items::Output,
-            Api::ChatCompletions => Items::None,
+            Api::ChatCompletions | Api::Completions => Items::None,
         };
         Self {
             api,
@@ -39,7 +40,8 @@ impl JsonUsageScanner {
     }
 
     /// The usage the body reported; `None` when absent, malformed, or cut
-    /// off by a body that ended early.
+    /// off by a body that ended early, and when it counts no tokens: some
+    /// models that write down speech are billed by the minute.
     fn read(&self) -> Option<Usage> {
         if self.fields.failed() {
             return None;
@@ -53,10 +55,13 @@ impl JsonUsageScanner {
             Api::Responses => serde_json::from_slice::<OpenAiUsage>(bytes)
                 .ok()?
                 .merge_into(&mut usage),
-            Api::ChatCompletions => serde_json::from_slice::<ChatUsage>(bytes)
-                .ok()?
-                .merge_into(&mut usage),
+            Api::ChatCompletions | Api::Completions => {
+                serde_json::from_slice::<ChatUsage>(bytes)
+                    .ok()?
+                    .merge_into(&mut usage);
+            }
         }
+        usage.input_tokens.or(usage.output_tokens)?;
         if self.api != Api::Messages {
             usage.unpriced |= super::unpriced_tier(self.fields.service_tier());
         }

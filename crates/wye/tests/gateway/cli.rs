@@ -310,6 +310,14 @@ async fn wye_run_becomes_the_program() {
         "{line}"
     );
     assert!(!seen.exists());
+
+    // Without `[auth]` any token will do, and the provider isn't asked.
+    let refuses = || full(StatusCode::UNAUTHORIZED, "");
+    let open = Harness::keyed(answering(refuses), "provider = \"openai\"").await;
+    let gateway = format!("http://{}", open.gateway);
+    let output = run(&["true"], &gateway, Some("wye_old")).await.unwrap();
+    assert!(output.status.success(), "{}", err(&output));
+    assert_eq!(open.upstream_hits.load(Ordering::Relaxed), 0);
 }
 
 /// For a pipe, or a container's log. Messages stay out of the data.

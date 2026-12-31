@@ -34,10 +34,10 @@ The code and the documentation use one name for each thing.
 `gateway-core` makes every decision and opens no socket. `wye` reads the sockets, hands over bytes and headers, and acts on the answer. In order, with files from `crates/wye/src` unless they say otherwise:
 
 1. `server.rs` accepts the connection and hands the request to the gateway that the config has made. When the config changes, `cli/serve/config_files.rs` makes another one, which gets the requests from then on.
-2. `gateway.rs` looks at the path. Four paths belong to an API and go on. Clients disagree about who adds the `/v1`, so any number of them at the start will do, and the provider gets exactly one. Health checks, the model list and Claude Code's warm-up request are answered here, and anything else gets a 404.
+2. `gateway.rs` looks at the path. `api.rs` in `gateway-core` lists the endpoints that Wye knows, and [any other](#what-wye-doesnt-read) under `/v1` goes on unread. Clients disagree about who adds the `/v1`, so any number of them at the start will do, and the provider gets exactly one. Health checks, the config's model list and Claude Code's warm-up request are answered here.
 3. `auth.rs` checks the token. Without `[auth]`, a request that a web page could have sent is refused instead.
-4. `gateway/forward.rs` takes one of the `max_concurrent_requests` places, which the request keeps until its answer ends. A body that is declared too long is refused.
-5. `gateway/admit.rs` holds the body if something needs its model, then applies aliases, model permissions and the output limit.
+4. `gateway/forward.rs` takes one of the `max_concurrent_requests` places, which the request keeps until its answer ends.
+5. `gateway/admit.rs` refuses a body that is declared too long, holds one if something needs its model, then applies aliases, model permissions and the output limit.
 6. `route.rs` in `gateway-core` ranks the upstreams that serve the model.
 7. `upstream.rs` sends the request, and `failover.rs` keeps it ready for the next upstream.
 8. `usage_log/observed.rs` wraps the answer. It passes on each piece as it arrives, reads the token counts on the way, and writes one record when it's dropped, however the request ended.
@@ -70,6 +70,12 @@ Everything else is passed on byte for byte. Adding to this list is a design deci
 - `accept-encoding` becomes `identity`. Anthropic would otherwise answer with Brotli, which hides the token counts. An answer gets 10 to 30 KB larger that way. Unpacking a copy would cost about as much CPU per event as everything else together.
 - The credential. With a provider key, Wye puts it in place of the caller's, and a provider without a key gets no credential. It also drops the headers that choose who pays, adds the config's `workspace_id`, and takes the headers that name your account out of the answer.
 - Cookies, and what a proxy in front of Wye adds about the caller, are dropped too with a provider key. `is_proxys` in `upstream.rs` lists the names.
+
+### What Wye doesn't read
+
+What one request stores under `/v1/files` or `/v1/batches`, a later one looks for. So every request to an endpoint that Wye doesn't know goes to the same upstream, at any size and without failover. With `[auth]` it gets a 404 instead, because one caller could list or delete what another has stored in the shared account.
+
+A form, such as a recording to transcribe, isn't read either, so under model permissions it gets a 403.
 
 ## Choosing an upstream
 
@@ -124,7 +130,7 @@ The record goes through a queue to one task that computes the cost, writes the l
 
 Wye's own errors have the format of the API, because clients decide from them whether to try again. An overload is a 529 on Messages and a 503 on the OpenAI APIs, each with `retry-after: 1`. A provider's error is passed on word for word, since Claude Code even looks at the wording.
 
-A held body has its own timeouts, described above. Beyond those there are six, and none for a request as a whole, because a long answer isn't an error:
+Besides those of a held body there are six timeouts, and none for a request as a whole, because a long answer isn't an error:
 
 - 10 seconds to connect, encryption included
 - 10 minutes until the answer starts, since an answer that isn't streamed sends nothing until it's complete
@@ -174,7 +180,7 @@ These come from its [guide for gateways](https://code.claude.com/docs/en/llm-gat
 
 From its source, at `970111f`:
 
-- `wye run codex` defines a provider of its own, because the built-in one tries WebSockets first.
+- Its built-in provider tries a WebSocket first, as OpenCode does. After a 426 it goes on over HTTP at once, and after a 404 it would try six more times. `wye run codex` defines a provider that doesn't try.
 - It sends the whole conversation each time and no `previous_response_id`, so any upstream can answer.
 - `thread-id` and `x-openai-subagent` name its subagents.
 - It tries again after a 5xx and never after a 429.
@@ -183,7 +189,7 @@ From its source, at `970111f`:
 
 Most [other agents](coding-agents.md#what-the-log-says) name their session in a header of their own. `usage_log/agent.rs` lists these headers, and Wye looks for all of them on every API. The first that has a value counts. For a subagent of OpenCode or Kilo Code that's `x-parent-session-id`, the session that started it. Copilot CLI has its session only in the body, as `prompt_cache_key`, and Wye would have to hold back a request to find it.
 
-Several agents first ask for paths that Wye doesn't have, such as `/props` or `/api/tags`, and go on after the 404. OpenCode tries a WebSocket at `/v1/responses` first, and then sends an ordinary request.
+Several agents first ask for paths that Wye doesn't have, such as `/props` or `/api/tags`, and go on after the 404.
 
 ## What differs between providers
 
@@ -232,12 +238,10 @@ These didn't:
 
 - mimalloc took more memory and more CPU per MB.
 - Copying a request's kept pieces into one buffer saved allocations and cost CPU and memory.
-- Hashing the parts of a prompt, to say later which one broke the cache, was an option in 0.1 and 0.2. It took a request like Claude Code's from 0.52 to 1.19 ms of CPU per MB, and nothing read the hashes.
+- Hashing the parts of a prompt, to say later which one broke the cache, took a request like Claude Code's from 0.52 to 1.19 ms of CPU per MB, and nothing read the hashes.
 - Thin LTO saved a few percent of CPU, made rebuilds slower and the binary no smaller.
 - Opening connections ahead of time helps little. The first requests of a new process take 2.3 ms longer, mostly because the code runs for the first time.
 
 A smaller binary is undecided. Fat LTO makes it 7.1 MB instead of 10.2 and saves about 5% of CPU, and one codegen unit makes it 7.6 MB and saves 2%. With either, events got slower in one of two comparisons, and the gate would take one to four minutes longer.
-
-Whether HTTP/2 slows large requests to Anthropic is open too. Its servers let a request send 64 KB before they allow more, which makes about 2 MB/s with a round trip of 30 ms unless they widen it. `scripts/upload-latency.sh` times 440 KB over HTTP/1.1 and HTTP/2. It needs your key in `ANTHROPIC_API_KEY`, and costs nothing because it only counts tokens.
 
 The measurements behind these are in `git log -p -- docs/research.md`.

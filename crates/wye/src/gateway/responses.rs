@@ -2,7 +2,10 @@
 
 use bytes::Bytes;
 use gateway_core::{admission::Refusal, api::Api};
-use http::{HeaderName, HeaderValue, Response, StatusCode, header::CONTENT_TYPE};
+use http::{
+    HeaderName, HeaderValue, Response, StatusCode,
+    header::{CONNECTION, CONTENT_TYPE, UPGRADE},
+};
 use http_body_util::{Either, Full};
 
 use super::ResBody;
@@ -74,10 +77,17 @@ pub(super) fn forward_error(api: Api, e: ForwardError) -> Response<ResBody> {
 /// reports.
 pub(super) fn refuse(api: Api, refusal: &Refusal) -> Response<ResBody> {
     let status = StatusCode::from_u16(refusal.status()).unwrap_or(StatusCode::FORBIDDEN);
-    match refusal.fixed_message() {
+    let mut res = match refusal.fixed_message() {
         Some(message) => error(api, status, refusal.kind(), message),
         None => error(api, status, refusal.kind(), &refusal.to_string()),
+    };
+    if *refusal == Refusal::WebSocket {
+        // A 426 has to name what the server speaks (RFC 9110, section 7.8).
+        let headers = res.headers_mut();
+        headers.insert(UPGRADE, HeaderValue::from_static("HTTP/1.1"));
+        headers.insert(CONNECTION, HeaderValue::from_static("upgrade"));
     }
+    res
 }
 
 /// A body past `server.max_request_body_bytes`, declared or sent.
@@ -92,7 +102,7 @@ pub(super) fn overloaded(api: Api, message: &str) -> Response<ResBody> {
         Api::Messages => {
             StatusCode::from_u16(OVERLOADED).unwrap_or(StatusCode::SERVICE_UNAVAILABLE)
         }
-        Api::Responses | Api::ChatCompletions => StatusCode::SERVICE_UNAVAILABLE,
+        Api::Responses | Api::ChatCompletions | Api::Completions => StatusCode::SERVICE_UNAVAILABLE,
     };
     let mut res = error(api, status, "overloaded_error", message);
     let headers = res.headers_mut();
@@ -127,7 +137,7 @@ pub(super) fn error(
         Api::Messages => {
             format!(r#"{{"type":"error","error":{{"type":"{kind}","message":{message}}}}}"#)
         }
-        Api::Responses | Api::ChatCompletions => {
+        Api::Responses | Api::ChatCompletions | Api::Completions => {
             let class = if status.is_server_error() {
                 "server_error"
             } else {

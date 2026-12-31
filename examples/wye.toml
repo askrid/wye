@@ -11,7 +11,7 @@
 # `[auth]`.
 listen = "127.0.0.1:9930"
 # The largest request in bytes, 32 MiB. Anthropic takes up to 128 MB, Claude
-# Platform on AWS 32 MB, and Bedrock 20 MB.
+# Platform on AWS 32 MB, and Bedrock 20 MB. Files for `/v1/files` can be larger.
 max_request_body_bytes = 33554432
 # How many requests Wye handles at once. It answers the next one with an
 # overload error, and Claude Code and the SDKs try again. Allow the process
@@ -89,7 +89,9 @@ http_version = "auto"
 
 # Who may use the gateway. Without this section, Wye serves every program on
 # its machine and nobody else. With it, each request needs a token
-# ([Tokens and permissions](https://askrid.github.io/wye/docs/tokens/)).
+# ([Tokens and permissions](https://askrid.github.io/wye/docs/tokens/)), and
+# [some endpoints](https://askrid.github.io/wye/docs/apps/#what-goes-through)
+# are off, because all callers share one account.
 #[auth]
 # The models that may be used, by name or by how the name begins. If you leave
 # it out, all may be used.
@@ -198,7 +200,8 @@ http_version = "auto"
 
 # [The models to
 # list](https://askrid.github.io/wye/docs/models/#a-list-of-models) at
-# `/v1/models`. A caller sees only those the token allows.
+# `/v1/models`. A caller sees only those the token allows. Without a list, the
+# provider answers there, or with `[auth]` nobody.
 #[discovery]
 # Up to 1000. Only the `id` is needed. There can be a `description` too. Claude
 # Code ignores a model without `claude` or `anthropic` in its `id`.

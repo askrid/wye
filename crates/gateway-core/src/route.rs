@@ -143,7 +143,7 @@ pub enum RouteId {
     /// Anthropic Messages: providers `anthropic`, `claude-platform-aws`, and
     /// `bedrock`.
     Anthropic,
-    /// OpenAI Responses and Chat Completions: provider `openai`.
+    /// OpenAI's: provider `openai`.
     OpenAi,
 }
 
@@ -195,9 +195,9 @@ impl Route {
     /// The upstreams that serve `model`, in the order a request with affinity
     /// `key` (the session id, else the gateway token's subject, else empty)
     /// tries them: those that are not standby by falling score, then the
-    /// standbys in config order. `None` when no upstream serves it. `model` is
-    /// `None` when it was not read, which takes a route that does not read it
-    /// ([`Self::reads_model`]).
+    /// standbys in config order. `None` when no upstream serves it. Without a
+    /// `model`, all of them serve the request, and on a route that needs it to
+    /// tell ([`Self::reads_model`]), the [`fixed`](Self::fixed) one alone.
     ///
     /// An upstream serves the models it lists. One without a list serves
     /// those that no upstream lists, a standby's list aside: it says what the
@@ -209,6 +209,9 @@ impl Route {
     /// its weight. Floating point only ranks; an exact tie, which needs equal
     /// 53-bit hashes, goes to the earlier upstream.
     pub fn rank(&self, key: &[u8], model: Option<&str>) -> Option<Ranking> {
+        if model.is_none() && self.reads_model() {
+            return Some(self.fixed());
+        }
         let lists = |u: &Upstream| match (&u.models, model) {
             (Some(models), Some(model)) => models.iter().any(|m| m.matches(model)),
             _ => false,
@@ -249,6 +252,26 @@ impl Route {
             });
         }
         (ranking.len > 0).then_some(ranking)
+    }
+
+    /// The upstream for requests whose model Wye can't tell and for endpoints
+    /// it doesn't know: the first that lists no models, else the first,
+    /// standbys aside. There is no other to try after it, and every replica
+    /// picks the same, so the next request finds what this one stores there.
+    pub fn fixed(&self) -> Ranking {
+        let sharing = self
+            .upstreams
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| !u.standby);
+        // Of several, the first.
+        let pick = sharing.min_by_key(|(_, u)| u.models.is_some());
+        Ranking {
+            // At most MAX_UPSTREAMS (16): fits a byte.
+            order: [pick.map_or(0, |(i, _)| i as u8); MAX_UPSTREAMS],
+            len: 1,
+            sharing: 1,
+        }
     }
 }
 

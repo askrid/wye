@@ -15,7 +15,7 @@ use bytes::Bytes;
 use gateway_core::{
     admission::{self, Refusal},
     alias::Aliases,
-    api::{self, Api},
+    api,
     config::{CLIENT_WRITE_TIMEOUT, Config, MAX_TOTAL_KEPT_BYTES, Provider, Routes, UpgradeCheck},
     policy::ModelPattern,
     pricing::Pricing,
@@ -28,7 +28,7 @@ use hyper::body::Incoming;
 
 use crate::{
     Resources, StartupError,
-    auth::authenticate,
+    auth::{authenticate, token_from},
     discovery::ModelCatalog,
     failover::Bounds,
     gauge::Gauge,
@@ -255,12 +255,20 @@ impl Gateway {
     }
 
     /// Endpoints Wye answers itself.
-    fn local(&self, method: &Method, path: &str) -> Response<ResBody> {
-        match (method, path) {
+    fn local(&self, req: &Request<Incoming>) -> Response<ResBody> {
+        match (req.method(), req.uri().path()) {
             // Claude Code's best-effort connection warm-up probe; carries no data.
             (&Method::HEAD, "/api/hello") => empty(StatusCode::OK),
-            // Uptime checkers ask with either method.
-            (&Method::GET | &Method::HEAD, crate::HEALTH_PATH) => empty(StatusCode::OK),
+            // Uptime checkers ask with either method. `wye run` sends its
+            // token along, to hear whether that is a good one.
+            (&Method::GET | &Method::HEAD, crate::HEALTH_PATH) => {
+                let token = self.verifier.is_some() && token_from(req.headers()).is_some();
+                empty(if token && self.identify(req.headers()).is_err() {
+                    StatusCode::UNAUTHORIZED
+                } else {
+                    StatusCode::OK
+                })
+            }
             (&Method::GET | &Method::HEAD, "/readyz") => {
                 empty(if self.draining.load(Ordering::Relaxed) {
                     StatusCode::SERVICE_UNAVAILABLE
@@ -298,24 +306,18 @@ impl Gateway {
     }
 
     pub(crate) async fn handle(&self, req: Request<Incoming>, log: &UsageLog) -> Response<ResBody> {
-        let endpoint = match (req.method(), req.uri().path()) {
-            (&Method::GET, path)
-                if api::unversioned(path) == "/models" && !is_codex_catalog(req.uri().query()) =>
-            {
-                return self.list_models(&req);
-            }
-            (&Method::POST, path) => match api::endpoint(path) {
-                Some(endpoint) if self.routes.get(endpoint.api).is_some() => endpoint,
-                Some(endpoint) => {
-                    return responses::refuse(endpoint.api, &Refusal::NoRoute(endpoint));
-                }
-                None => return self.local(req.method(), path),
-            },
-            (method, path) => return self.local(method, path),
+        let path = req.uri().path();
+        let known = match *req.method() {
+            Method::POST => api::endpoint(path),
+            _ => None,
+        };
+        let Some(endpoint) = known.or_else(|| api::other_endpoint(path, req.headers())) else {
+            return self.local(&req);
         };
         let api = endpoint.api;
         let mut info = RequestInfo {
             endpoint,
+            method: req.method().clone(),
             session_id: session_id(req.headers()).cloned(),
             traceparent: req.headers().get(TRACEPARENT).cloned(),
             agent: AgentHeaders::from_headers(req.headers()),
@@ -331,32 +333,42 @@ impl Gateway {
             Ok(identity) => info.identity = identity,
             Err(refusal) => return log.refused(info, responses::refuse(api, &refusal)),
         }
-        self.forward(req, info, log).await
+        match self.own_answer(&req, &info) {
+            Some(answer) => answer,
+            None => self.forward(req, info, log).await,
+        }
     }
 
-    /// The catalog this caller's credential may use. Admitted like a
-    /// proxied request, since the answer reveals the credential's
-    /// permissions. Not a usage record: nothing reaches the provider.
-    /// Without a catalog it still tells a good token, a 404, from a bad one,
-    /// a 401, which `wye run` asks for.
-    fn list_models(&self, req: &Request<Incoming>) -> Response<ResBody> {
-        let identity = match self.identify(req.headers()) {
-            Ok(identity) => identity,
-            Err(refusal) => return responses::refuse(Api::Messages, &refusal),
+    /// Wye's answer to a request that it doesn't pass on, if this is one:
+    /// the config's list of models, or why not. It leaves no record, since
+    /// no provider hears of the request.
+    fn own_answer(&self, req: &Request<Incoming>, info: &RequestInfo) -> Option<Response<ResBody>> {
+        let (endpoint, uri) = (info.endpoint, req.uri());
+        if let Some(catalog) = &self.catalog
+            && api::unversioned(uri.path()) == "/models"
+            && !is_codex_catalog(uri.query())
+        {
+            let identity = info.identity.as_deref();
+            return Some(responses::json(catalog.list(
+                identity.and_then(|i| i.models.as_deref()),
+                identity.map(|i| &*i.subject),
+            )));
+        }
+        let shared = self.verifier.is_some();
+        let refusal = match admission::check_endpoint(endpoint, req.headers(), shared) {
+            Err(refusal) => refusal,
+            // Its answer repeats the request as the provider got it, with
+            // the provider key.
+            Ok(()) if *req.method() == Method::TRACE => Refusal::NotProxied,
+            Ok(()) if self.routes.get(endpoint.api).is_some() => return None,
+            Ok(()) => Refusal::NoRoute(endpoint.api.route()),
         };
-        let Some(catalog) = &self.catalog else {
-            return responses::not_proxied();
-        };
-        let body = catalog.list(
-            identity.as_ref().and_then(|i| i.models.as_deref()),
-            identity.as_ref().map(|i| &*i.subject),
-        );
-        responses::json(body)
+        Some(responses::refuse(endpoint.api, &refusal))
     }
 }
 
 /// Codex asks `GET {base_url}/models?client_version=...` for its own catalog
-/// format, not Claude Code's: a 404 makes it use its bundled catalog.
+/// format, not Claude Code's. Without an answer it uses the one it brings.
 fn is_codex_catalog(query: Option<&str>) -> bool {
     query.is_some_and(|q| q.split('&').any(|pair| pair.starts_with("client_version=")))
 }

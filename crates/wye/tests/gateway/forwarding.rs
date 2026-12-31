@@ -236,6 +236,19 @@ async fn a_client_reads_its_refusal_after_the_whole_upload() {
     }
 }
 
+/// curl waits for a 100 before it uploads a large body.
+#[tokio::test]
+async fn a_body_with_a_length_over_the_limit_is_refused_before_it_is_sent() {
+    let h = Harness::provider_key(ok()).await;
+    let head = "POST /v1/messages HTTP/1.1\r\nhost: localhost\r\ncontent-length: 2048\r\n\
+                expect: 100-continue\r\n\r\n";
+    let mut client = h.raw(head.as_bytes()).await;
+    let mut status = [0; 12];
+    let answer = tokio::io::AsyncReadExt::read_exact(&mut client, &mut status);
+    tokio::time::timeout(WAIT, answer).await.unwrap().unwrap();
+    assert_eq!(&status, b"HTTP/1.1 413");
+}
+
 #[tokio::test]
 async fn a_body_without_a_length_is_refused_when_it_passes_the_limit() {
     let (handler, mut bodies) = recording(|seen| seen.body);
@@ -266,27 +279,31 @@ async fn local_endpoints_and_unknown_paths() {
             assert_eq!(h.send(request(path), "").await.status(), StatusCode::OK);
         }
     }
-    // An unknown path gets Anthropic's error shape.
-    let res = h.send(Request::post("/v1/unknown"), "{}").await;
-    assert_eq!(res.status(), StatusCode::NOT_FOUND);
-    assert!(
-        read_body(res)
-            .await
-            .starts_with(br#"{"type":"error","error":{"type":"not_found_error""#)
-    );
-    // A known endpoint without a route gets its own API's shape, naming the
-    // entry that would serve it.
-    let res = h.send(Request::post("/v1/chat/completions"), "{}").await;
-    assert_eq!(res.status(), StatusCode::NOT_FOUND);
-    let body = String::from_utf8(read_body(res).await.to_vec()).unwrap();
-    assert!(body.starts_with(r#"{"error":{"#), "{body}");
-    assert!(
-        body.contains(
-            "no upstream serves /v1/chat/completions: add an [[upstreams]] entry with \
-             provider = \\\"openai\\\""
-        ),
-        "{body}"
-    );
+    // A path that no API has gets Anthropic's error shape, also one that
+    // leads out of the provider's address.
+    for path in ["/", "/v2/messages", "/v1/../messages", "/v1/files/%2E%2e/x"] {
+        let res = h.send(Request::post(path), "{}").await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND, "{path}");
+        let body = read_body(res).await;
+        let expected =
+            br#"{"type":"error","error":{"type":"not_found_error","message":"unsupported"#;
+        assert!(body.starts_with(expected), "{path}: {body:?}");
+    }
+    // An endpoint without a route gets its own API's shape, naming the entry
+    // that would serve it.
+    for path in ["/v1/chat/completions", "/v1/files"] {
+        let res = h.send(Request::post(path), "{}").await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND, "{path}");
+        let body = String::from_utf8(read_body(res).await.to_vec()).unwrap();
+        assert!(body.starts_with(r#"{"error":{"#), "{body}");
+        assert!(
+            body.contains(
+                "no upstream serves the OpenAI API: add an [[upstreams]] entry with \
+                 provider = \\\"openai\\\""
+            ),
+            "{body}"
+        );
+    }
     assert_eq!(h.upstream_hits.load(Ordering::Relaxed), 0);
 }
 

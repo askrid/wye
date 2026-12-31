@@ -21,18 +21,19 @@ const NONE: BodyChecks<'static> = BodyChecks {
 
 #[test]
 fn the_body_is_held_for_any_check_and_lexed_on_for_permissions_and_ceilings() {
-    assert!(!NONE.hold());
+    let holds = |checks: &BodyChecks<'_>| checks.hold(&headers(&[])).unwrap();
+    assert!(!holds(&NONE));
     let aliases = aliases();
     let alias_only = BodyChecks {
         aliases: Some(&aliases),
         ..NONE
     };
-    assert!(alias_only.hold() && !alias_only.checks_rest());
+    assert!(holds(&alias_only) && !alias_only.checks_rest());
     let routed = BodyChecks {
         route_reads_model: true,
         ..NONE
     };
-    assert!(routed.hold() && !routed.checks_rest());
+    assert!(holds(&routed) && !routed.checks_rest());
     let haiku = patterns(&["claude-haiku-*"]);
     for checks in [
         BodyChecks {
@@ -48,8 +49,58 @@ fn the_body_is_held_for_any_check_and_lexed_on_for_permissions_and_ceilings() {
             ..NONE
         },
     ] {
-        assert!(checks.hold() && checks.checks_rest(), "{checks:?}");
+        assert!(holds(&checks) && checks.checks_rest(), "{checks:?}");
     }
+}
+
+/// Wye reads JSON alone. A form that nothing has to check goes on as it is,
+/// whatever an alias or a route would have done with its model.
+#[test]
+fn a_form_goes_on_unread_or_not_at_all() {
+    let aliases = aliases();
+    let unchecked = BodyChecks {
+        aliases: Some(&aliases),
+        route_reads_model: true,
+        ..NONE
+    };
+    let haiku = patterns(&["claude-haiku-*"]);
+    let checked = BodyChecks {
+        granted: Some(&haiku),
+        ..unchecked
+    };
+    for (content_type, form) in [
+        ("multipart/form-data; boundary=x", true),
+        ("Multipart/Form-Data;boundary=x", true),
+        ("multipart/mixed; boundary=x", false),
+        ("application/json", false),
+        ("form", false),
+    ] {
+        let sent = headers(&[("content-type", content_type)]);
+        assert_eq!(unchecked.hold(&sent), Ok(!form), "{content_type}");
+        let refusal = checked.hold(&sent).map_err(|refusal| refusal.status());
+        assert_eq!(
+            refusal,
+            if form { Err(403) } else { Ok(true) },
+            "{content_type}"
+        );
+    }
+}
+
+#[test]
+fn only_endpoints_without_a_view_of_the_account_are_shared() {
+    let known = crate::api::endpoint("/v1/embeddings").unwrap();
+    let other = crate::api::other_endpoint("/v1/files", &headers(&[])).unwrap();
+    let status = |endpoint, upgrade: &str, shared| {
+        let sent = headers(&[("upgrade", upgrade)]);
+        check_endpoint(endpoint, &sent, shared).map_err(|refusal| refusal.status())
+    };
+    for shared in [false, true] {
+        assert_eq!(status(known, "h2c", shared), Ok(()));
+        assert_eq!(status(other, "websocket", shared), Err(426));
+        assert_eq!(status(other, "WebSocket", shared), Err(426));
+    }
+    assert_eq!(status(other, "h2c", false), Ok(()));
+    assert_eq!(status(other, "h2c", true), Err(404));
 }
 
 #[test]
@@ -112,13 +163,14 @@ fn a_token_value_is_final_when_read_and_a_missing_one_at_the_end() {
 }
 
 #[test]
-fn the_ceiling_is_the_stricter_one_and_only_where_output_is_generated() {
-    let checks = |configured, generates| {
-        BodyChecks::new(None, configured, None, None, generates, false).output_ceiling
+fn the_ceiling_is_the_stricter_one_and_only_where_a_field_limits_the_output() {
+    let checks = |configured, kind| {
+        BodyChecks::new(None, configured, None, None, kind, false).output_ceiling
     };
-    assert_eq!(checks(Some(100), true), Some(100));
-    assert_eq!(checks(Some(100), false), None, "count_tokens");
-    assert_eq!(checks(None, true), None);
+    assert_eq!(checks(Some(100), Kind::Limited), Some(100));
+    assert_eq!(checks(Some(100), Kind::Counted), None, "embeddings");
+    assert_eq!(checks(Some(100), Kind::Free), None, "count_tokens");
+    assert_eq!(checks(None, Kind::Limited), None);
     let with_token = |configured, granted| {
         let identity = Identity {
             subject: "alice".into(),
@@ -126,7 +178,15 @@ fn the_ceiling_is_the_stricter_one_and_only_where_output_is_generated() {
             models: None,
             max_output_tokens: Some(granted),
         };
-        BodyChecks::new(None, Some(configured), None, Some(&identity), true, false).output_ceiling
+        BodyChecks::new(
+            None,
+            Some(configured),
+            None,
+            Some(&identity),
+            Kind::Limited,
+            false,
+        )
+        .output_ceiling
     };
     assert_eq!(with_token(100, 50), Some(50));
     assert_eq!(with_token(50, 100), Some(50));
