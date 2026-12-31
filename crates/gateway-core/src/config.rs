@@ -319,7 +319,14 @@ impl fmt::Display for ConfigError {
         match self {
             Self::Parse(msg) => write!(f, "invalid configuration: {msg}"),
             Self::InvalidListen(addr) => {
-                write!(f, "server.listen: invalid socket address {addr:?}")
+                write!(
+                    f,
+                    concat!(
+                        "server.listen: {:?} is not an IP address and a port, such as ",
+                        crate::default_listen!()
+                    ),
+                    addr
+                )
             }
             Self::NonLoopbackListen(addr) => write!(
                 f,

@@ -30,6 +30,7 @@ use super::{
 };
 use crate::{
     auth::token_from,
+    log_files::readable,
     usage_log::{CLAUDE_CODE_SESSION_ID, session_id},
 };
 
@@ -65,6 +66,12 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
         .map(Target::new)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| Error::Usage(format!("--target-model: {e}")))?;
+    if !targets.is_empty() && api::endpoint(endpoint).is_some_and(|e| e.api != Api::Messages) {
+        return Err(Error::Usage(
+            "--target-model is for requests to /v1/messages: Wye has no rules for other APIs"
+                .into(),
+        ));
+    }
     let body = match parsed.positional.first() {
         Some(&"-") => {
             let mut body = Vec::new();
@@ -81,6 +88,9 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
             )));
         }
     };
+    if token.is_none() && config.auth.is_some() {
+        super::tell("no gateway token given: --token-file, $WYE_TOKEN or -H names one\n");
+    }
     let caller = match (token.as_deref(), &verifier) {
         (Some(token), Some(verifier)) => CallerToken::Token(token, verifier),
         _ => CallerToken::None,
@@ -237,8 +247,10 @@ impl Explanation {
             CallerToken::Token(token, verifier) => match verifier.verify(token, now) {
                 Ok(verified) => {
                     self.step(format!(
-                        "gateway token: valid; subject {}, key id {}, expires at {}",
-                        verified.subject, verified.key_id, verified.expires_at
+                        "gateway token: valid until {}; subject {}, key id {}",
+                        readable(verified.expires_at),
+                        verified.subject,
+                        verified.key_id
                     ));
                     Ok(Some(verified))
                 }

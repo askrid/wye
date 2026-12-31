@@ -70,9 +70,7 @@ fn explains_forwarding_and_each_refusal() {
     // Wye's own tokens name their key by its thumbprint.
     let kid = token::thumbprint(key.public_key().as_ref().try_into().unwrap());
     assert!(
-        report.contains(&format!(
-            "\ngateway token: valid; subject alice, key id {kid}, expires at "
-        )),
+        report.contains(&format!(" UTC; subject alice, key id {kid}\n")),
         "{report}"
     );
     assert!(report.contains("by token: claude-haiku-*"), "{report}");

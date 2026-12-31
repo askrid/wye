@@ -356,6 +356,9 @@ fn summary(name: &str) -> &'static str {
 
 /// The error for an unknown command, with the closest known one.
 pub fn unknown_command(typed: &str) -> String {
+    if let "--version" | "-V" | "version" = typed {
+        return format!("`wye {typed}` takes no arguments");
+    }
     if typed.starts_with('-') {
         return format!("options go after the command: `wye <command> {typed}`");
     }

@@ -193,6 +193,10 @@ fn a_typo_gets_the_closest_command() {
         "options go after the command: `wye <command> -c`"
     );
     assert_eq!(
+        unknown_command("--version"),
+        "`wye --version` takes no arguments"
+    );
+    assert_eq!(
         unknown_command("claude"),
         "`wye claude` is now `wye run claude`, and everything after the name goes to claude, \
          without `--`"

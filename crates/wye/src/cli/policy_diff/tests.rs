@@ -434,6 +434,12 @@ fn exposure_and_new_routes_widen() {
             .report()
             .contains("widens: server.listen: 10.0.0.5:8080 -> 0.0.0.0:8080, on every interface")
     );
+    let local = config("127.0.0.1:8080", Some(&auth), "");
+    assert!(
+        policy_diff(&everywhere, &local).report().contains(
+            "narrows: server.listen: 0.0.0.0:8080 -> 127.0.0.1:8080, on this machine only"
+        )
+    );
     let openai = "provider = \"openai\"\nprovider_key = { env = \"O\" }";
     assert_eq!(
         between(&[A], &[A, openai]),

@@ -190,6 +190,10 @@ pub fn policy_diff(old: &Config, new: &Config) -> PolicyDiff {
         ));
     } else if to.ip().is_unspecified() && !from.ip().is_unspecified() {
         diff.widen(format!("server.listen: {from} -> {to}, on every interface"));
+    } else if to.ip().is_loopback() && !from.ip().is_loopback() {
+        diff.narrow(format!(
+            "server.listen: {from} -> {to}, on this machine only"
+        ));
     } else if from != to {
         diff.change(format!("server.listen: {from} -> {to}"));
     }

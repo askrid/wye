@@ -729,22 +729,20 @@ fn the_defaults_work_on_a_fresh_home() {
     let explained = explain.output().unwrap();
     assert_eq!(explained.status.code(), Some(0), "{}", err(&explained));
     assert!(
-        out(&explained).contains("\ngateway token: valid; subject alice, "),
+        out(&explained).contains(" UTC; subject alice, "),
         "{}",
         out(&explained)
     );
     let without = run(&["explain", "-c", "wye.toml", "policy-tests/messages.json"]);
     assert_eq!(without.status.code(), Some(3), "refused: {}", out(&without));
+    assert!(err(&without).contains("--token-file"), "{}", err(&without));
     // Or the token in the headers of a request, copied as the client sent it.
     for header in ["Authorization: Bearer", "x-api-key:"] {
         let header = format!("{header} {}", out(&issued).trim());
         let mut explain = setup.wye(&["explain", "-c", "wye.toml", "-H", &header]);
         explain.arg("policy-tests/messages.json");
         let explained = out(&explain.output().unwrap());
-        assert!(
-            explained.contains("\ngateway token: valid; subject alice, "),
-            "{explained}"
-        );
+        assert!(explained.contains(" UTC; subject alice, "), "{explained}");
     }
     // init -c names the config, and the next steps pass it on.
     let named = run(&["init", "-c", "other/wye.toml"]);
@@ -835,10 +833,20 @@ fn a_command_without_its_arguments_says_what_to_run() {
         "wye: missing <request.json>: a request body to explain, in a file, or - for \
          standard input\n"
     );
+    let target = [
+        "--endpoint",
+        "/v1/responses",
+        "--target-model",
+        "claude-opus-5-6",
+    ];
+    assert!(
+        line(&[&["explain", "-c", "wye.toml"], &target[..]].concat())
+            .starts_with("wye: --target-model is for requests to /v1/messages"),
+    );
     assert_eq!(
         exits(1, &["policy-test", "-c", "wye.toml"]),
         "wye: no policy tests in policy-tests: write <name>.json and <name>.expect.toml \
-         there (`wye init -c /tmp/wye/wye.toml` writes samples to copy)\n"
+         there, as on https://askrid.github.io/wye/docs/commands/#wye-policy-test\n"
     );
     std::fs::create_dir_all(setup.repo.join("policy-tests")).unwrap();
     std::fs::write(setup.repo.join("policy-tests/a.json"), "{}").unwrap();

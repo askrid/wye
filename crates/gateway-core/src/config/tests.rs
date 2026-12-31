@@ -72,6 +72,19 @@ fn rejects_non_loopback_listen() {
 }
 
 #[test]
+fn an_address_that_is_not_one_is_refused_with_an_example() {
+    for listen in ["localhost:8080", "8080", ":8080", "127.0.0.1", ""] {
+        let config = format!("[server]\nlisten = \"{listen}\"\n[[upstreams]]\n{FORWARDING}");
+        assert_eq!(
+            Config::from_toml_str(&config).unwrap_err().to_string(),
+            format!(
+                "server.listen: \"{listen}\" is not an IP address and a port, such as 127.0.0.1:8080"
+            )
+        );
+    }
+}
+
+#[test]
 fn rejects_unknown_fields() {
     let err = parse(&format!("{FORWARDING}api_key = \"sk-secret\"")).unwrap_err();
     assert!(matches!(err, ConfigError::Parse(_)));
