@@ -45,20 +45,26 @@ says() {
     exit 1
 }
 
+# Waits for the gateway, which starts again by itself. systemd tries it every
+# 5 seconds, and launchd every 10.
+comes_back() {
+    for _ in $(seq 1 30); do
+        sleep 1
+        curl -sf --max-time 2 -o /dev/null "$url/readyz" && break
+    done
+    says 0 "runs at $url, for" status
+}
+
 install_wye
 says 3 "Wye isn't running" status
 says 0 "Wye runs at $url now" start
 says 0 "runs at $url, for" status
 says 0 "Wye runs at $url already" start
 
-echo "The gateway crashes, and starts again by itself. launchd takes 10 seconds."
+echo "The gateway crashes."
 old=$(pid)
 kill -9 "$old"
-for _ in $(seq 1 30); do
-    sleep 1
-    curl -sf --max-time 2 -o /dev/null "$url/readyz" && break
-done
-says 0 "runs at $url, for" status
+comes_back
 new=$(pid)
 [[ $new != "$old" ]] || { echo "still process $old"; exit 1; }
 
@@ -78,19 +84,29 @@ got=$(ps eww -o command= -p "$(pid)")
 unset HTTPS_PROXY
 says 0 "Wye is stopped" stop
 
-echo "A key that a command prints, on a Mac from the keychain."
+# Writes a config whose key is `$1`.
+key_from() {
+    printf '[[upstreams]]\nprovider = "anthropic"\nprovider_key = { %s }\n' "$1" >"$HOME/.wye/wye.toml"
+}
+
+echo "It crashes, and its key can't be read for a while."
+echo sk-none >"$HOME/.wye/smoke.key"
+key_from 'file = "smoke.key"'
+says 0 "Wye runs at $url now" start
+rm "$HOME/.wye/smoke.key"
+kill -9 "$(pid)"
+sleep 8
+echo sk-none >"$HOME/.wye/smoke.key"
+comes_back
+says 0 "Wye is stopped" stop
+
+echo "A command prints the key, on a Mac from the keychain."
 if [[ $(uname) == Darwin ]]; then
     security add-generic-password -a "$USER" -s wye-smoke -w sk-none
-    command="security find-generic-password -s wye-smoke -w"
+    key_from 'command = "security find-generic-password -s wye-smoke -w"'
 else
-    echo sk-none >"$HOME/.wye/smoke.key"
-    command="cat smoke.key"
+    key_from 'command = "cat smoke.key"'
 fi
-cat >"$HOME/.wye/wye.toml" <<END
-[[upstreams]]
-provider = "anthropic"
-provider_key = { command = "$command" }
-END
 says 0 "Wye runs at $url now" start
 says 0 "Wye is stopped" stop
 says 3 "Wye isn't running" status

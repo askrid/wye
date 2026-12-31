@@ -188,11 +188,14 @@ impl Definition {
                         format!("Environment=\"{name}={}\"\n", value.replace('%', "%%"))
                     })
                     .collect();
+                // It gives up after 5 starts within 10 seconds. Without
+                // `RestartSec`, a gateway that can't start yet, such as one
+                // whose port is still in use, has those in one second.
                 format!(
                     "# {MARK} start; wye stop removes it.\n\
                      [Unit]\nDescription=Wye gateway\n\n\
                      [Service]\nExecStart={program} serve\n{variables}\
-                     Restart=on-failure\n\
+                     Restart=on-failure\nRestartSec=5\n\
                      StandardOutput=append:{messages}\nStandardError=append:{messages}\n\
                      TimeoutStopSec={stop_secs}\nLimitNOFILE={OPEN_FILES}\n\n\
                      [Install]\nWantedBy=default.target\n"
@@ -281,7 +284,8 @@ mod tests {
              [Service]\nExecStart=/home/a%%b/.local/bin/wye serve\n\
              Environment=\"WYE_HOME=/srv/wye\"\n\
              Environment=\"HTTPS_PROXY=http://a%%40b:<$x'\\\"\\\\>&@proxy.example\"\n\
-             Environment=\"NO_PROXY=a.example,.b.example\"\nRestart=on-failure\n\
+             Environment=\"NO_PROXY=a.example,.b.example\"\n\
+             Restart=on-failure\nRestartSec=5\n\
              StandardOutput=append:/home/a%%b/.wye/wye.log\n\
              StandardError=append:/home/a%%b/.wye/wye.log\n\
              TimeoutStopSec=35\nLimitNOFILE=65536\n\n\
