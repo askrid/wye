@@ -42,8 +42,10 @@ pub struct ModelPattern {
 
 impl ModelPattern {
     /// `None` for an empty pattern, a `*` anywhere but at the end, or one
-    /// longer than [`MAX_MODEL_BYTES`].
+    /// longer than [`MAX_MODEL_BYTES`]. Spaces around it, as after a comma in
+    /// a list, are not part of it.
     pub fn parse(pattern: &str) -> Option<Self> {
+        let pattern = pattern.trim();
         if pattern.is_empty() || pattern.len() > MAX_MODEL_BYTES {
             return None;
         }

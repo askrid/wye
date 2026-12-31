@@ -58,6 +58,16 @@ fn mistakes_are_named() {
         command("serve").parse(&["-c", "x", "--help"]),
         Err(ArgsError::Help)
     );
+    // As in `wye token issue "$NAME"` without a NAME: nobody's token.
+    for args in [&[""][..], &[" "], &["--", ""]] {
+        assert_eq!(
+            usage("token issue", args),
+            "an argument is empty (a variable that isn't set?)"
+        );
+    }
+    for args in [&["a", "--models", ""][..], &["a", "--models="]] {
+        assert_eq!(usage("token issue", args), "--models needs a <list>");
+    }
 }
 
 #[test]
@@ -68,7 +78,11 @@ fn what_follows_a_program_is_the_programs() {
         .unwrap();
     assert_eq!(parsed.value("url"), Some("https://gw"));
     assert_eq!(parsed.positional, ["claude", "-p", "fix", "--url", "x"]);
-    for line in [&["claude", "--", "--help"][..], &["codex", "--help"]] {
+    for line in [
+        &["claude", "--", "--help"][..],
+        &["codex", "--help"],
+        &["claude", "-p", ""],
+    ] {
         assert_eq!(run.parse(line).unwrap().positional, line);
     }
     // In front of the program they are Wye's.

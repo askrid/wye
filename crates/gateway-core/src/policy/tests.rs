@@ -44,10 +44,12 @@ fn patterns_match_exact_names_or_prefixes() {
     assert!(exact.matches("claude-sonnet-4-5"));
     assert!(!exact.matches("claude-sonnet-4-5-20250929"));
     assert!(ModelPattern::parse("*").unwrap().matches("anything"));
-    for bad in ["", "claude-*-4", "**", &"x".repeat(300)] {
+    for bad in ["", " ", "claude-*-4", "**", &"x".repeat(300)] {
         assert_eq!(ModelPattern::parse(bad), None, "{bad}");
     }
     assert_eq!(haiku.to_string(), "claude-haiku-*");
+    // As in `--models "claude-sonnet-*, claude-haiku-*"`.
+    assert_eq!(ModelPattern::parse(" claude-haiku-* "), Some(haiku));
 }
 
 #[test]

@@ -230,8 +230,8 @@ pub const COMMANDS: &[Command] = &[
                 "Write the token to this new file, readable only by you (default: stdout)",
             ),
         ],
-        notes: "The issuer, audience, and key id come from the config's [auth], the key id \
-                found by the signing key's public half.",
+        notes: "The audience and the longest lifetime come from the config's [auth]. The \
+                issuer is always `wye`, and the key is named by its thumbprint.",
         missing: "who the token is for, as in `wye token issue alice --out alice.token`",
         ..BASE
     },
@@ -267,7 +267,8 @@ pub const COMMANDS: &[Command] = &[
             },
         ],
         notes: "Offline: calls what the server calls. `-` reads the request from standard \
-                input.",
+                input. --header and --target-model can be given more than once. A gateway \
+                token in a header counts as it does at the gateway.",
         ..BASE
     },
     Command {

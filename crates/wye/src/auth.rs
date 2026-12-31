@@ -36,8 +36,7 @@ struct Verified {
     identity: Arc<Identity>,
 }
 
-/// Checks the token in `Authorization: Bearer` (Claude Code's
-/// `ANTHROPIC_AUTH_TOKEN`) or else `x-api-key` (`ANTHROPIC_API_KEY`).
+/// Checks the token in the request's `headers` ([`token_from`]).
 pub(crate) fn authenticate(
     verifier: &Verifier,
     headers: &HeaderMap,
@@ -51,7 +50,9 @@ pub(crate) fn authenticate(
     authenticate_at(verifier, token, now, connection)
 }
 
-fn token_from(headers: &HeaderMap) -> Option<&str> {
+/// The token in `Authorization: Bearer` (Claude Code's
+/// `ANTHROPIC_AUTH_TOKEN`) or else `x-api-key` (`ANTHROPIC_API_KEY`).
+pub(crate) fn token_from(headers: &HeaderMap) -> Option<&str> {
     let bearer = headers
         .get(AUTHORIZATION)
         .and_then(|v| v.to_str().ok())

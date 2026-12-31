@@ -709,6 +709,17 @@ fn the_defaults_work_on_a_fresh_home() {
     );
     let without = run(&["explain", "-c", "wye.toml", "policy-tests/messages.json"]);
     assert_eq!(without.status.code(), Some(3), "refused: {}", out(&without));
+    // Or the token in the headers of a request, copied as the client sent it.
+    for header in ["Authorization: Bearer", "x-api-key:"] {
+        let header = format!("{header} {}", out(&issued).trim());
+        let mut explain = setup.wye(&["explain", "-c", "wye.toml", "-H", &header]);
+        explain.arg("policy-tests/messages.json");
+        let explained = out(&explain.output().unwrap());
+        assert!(
+            explained.contains("\ngateway token: valid; subject alice, "),
+            "{explained}"
+        );
+    }
     // init -c names the config, and the next steps pass it on.
     let named = run(&["init", "-c", "other/wye.toml"]);
     assert!(named.status.success(), "{}", err(&named));

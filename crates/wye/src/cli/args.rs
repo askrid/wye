@@ -209,13 +209,14 @@ impl Command {
                 (None, Some(_)) => {
                     return Err(ArgsError::Usage(format!("--{} takes no value", opt.long)));
                 }
-                (Some(_), Some(value)) => value,
-                (Some(name), None) => {
-                    let value = args.get(i).ok_or_else(|| {
+                (Some(name), inline) => {
+                    let value = inline.or_else(|| {
+                        i += 1;
+                        args.get(i - 1).copied()
+                    });
+                    value.filter(|v| !v.trim().is_empty()).ok_or_else(|| {
                         ArgsError::Usage(format!("--{} needs a <{name}>", opt.long))
-                    })?;
-                    i += 1;
-                    value
+                    })?
                 }
             };
             // A repeated option would leave one of its values unused: a
@@ -227,6 +228,15 @@ impl Command {
                 )));
             }
             parsed.values.push((opt.long, value));
+        }
+        // The shell makes one of a variable that isn't set. What follows a
+        // program is the program's.
+        let ours = if self.starts_program { 1 } else { usize::MAX };
+        let mut args = parsed.positional.iter().take(ours);
+        if args.any(|arg| arg.trim().is_empty()) {
+            return Err(ArgsError::Usage(
+                "an argument is empty (a variable that isn't set?)".into(),
+            ));
         }
         let (fewest, most) = self.arity;
         let n = parsed.positional.len();
@@ -311,9 +321,9 @@ pub fn overview() -> String {
     out.push('\n');
     out.push_str(&wrap(
         "`wye <command> --help` shows a command's options. Exit status: 0 done; 1 failed, \
-         or a check found problems; 2 wrong usage; 3 done, with something to act on: \
-         explain's request would be refused, policy-diff found widened access, or service \
-         status found nothing installed.",
+         or a check found problems; 2 wrong usage; 3 done, but look at it (explain's \
+         request would be refused, policy-diff found widened access, or service status \
+         found the gateway stopped or not installed).",
         0,
     ));
     out

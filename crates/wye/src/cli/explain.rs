@@ -28,7 +28,10 @@ use super::{
     paint::{FORWARD, REFUSE},
     text::{model_list, plural, size},
 };
-use crate::usage_log::{CLAUDE_CODE_SESSION_ID, session_id};
+use crate::{
+    auth::token_from,
+    usage_log::{CLAUDE_CODE_SESSION_ID, session_id},
+};
 
 /// The gateway token a request carries.
 pub enum CallerToken<'a> {
@@ -49,10 +52,13 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
         &path,
         crate::startup::verifier(&config, files::config_dir(&path)),
     )?;
-    let token = files::caller_token(parsed.value("token-file"), env)?;
     let endpoint = parsed.value("endpoint").unwrap_or("/v1/messages");
     let headers =
         request_headers(parsed.value("session"), &parsed.values("header")).map_err(Error::Usage)?;
+    let token = match (parsed.value("token-file"), token_from(&headers)) {
+        (None, Some(token)) => Some(token.to_owned()),
+        (file, _) => files::caller_token(file, env)?,
+    };
     let targets = parsed
         .values("target-model")
         .into_iter()

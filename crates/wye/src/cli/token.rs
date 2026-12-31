@@ -154,7 +154,7 @@ pub fn run_issue(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
 
 /// `--models`: comma-separated model names or prefixes ending in `*`.
 fn models(list: &str) -> Result<Vec<&str>, String> {
-    let models: Vec<&str> = list.split(',').collect();
+    let models: Vec<&str> = list.split(',').map(str::trim).collect();
     match models.iter().find(|p| ModelPattern::parse(p).is_none()) {
         Some(bad) => Err(format!(
             "--models: {bad:?} is not a model name or a prefix ending in *"
@@ -301,7 +301,7 @@ mod tests {
             "--ttl 2h is longer than it accepts (1h, max_gateway_token_ttl)"
         );
         assert!(models("claude-*,a*b").unwrap_err().contains("a*b"));
-        assert_eq!(models("claude-*,m").unwrap(), ["claude-*", "m"]);
+        assert_eq!(models("claude-*, m").unwrap(), ["claude-*", "m"]);
         assert!(ceiling("0").is_err() && ceiling("8000") == Ok(8000));
         let (other, _) = signing_key(&dir.join("other.key")).unwrap();
         let unknown = issue(&Issue::default(), &other, &config, 0).unwrap_err();
