@@ -2,7 +2,7 @@
 // folds into coils, then into loops and waves, and lies straight once the belt
 // is as fast as the syrup. Here the page is the belt. It runs faster the
 // further down the reader is, and at the end the four threads are the walls of
-// a wye. On a phone they are laid once, above the words.
+// a wye. On a phone they are laid once, beside the name.
 //
 // The canvas lies on the page and scrolls with the words. A frame moves it back
 // into the window and draws what is there. With reduced motion the threads are

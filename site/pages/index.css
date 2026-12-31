@@ -1,14 +1,16 @@
 /* The front page: words beside four threads of syrup. */
 
 body { display: flow-root; position: relative; }
-body > header { flex-wrap: wrap; align-items: baseline; gap: 0 1.5rem; padding-top: 1.6rem; }
+body > :first-child { padding-top: 1.4rem; }
+/* On a phone the threads stand beside the name, and the words begin below. */
+body > header { display: block; width: 54%; min-height: 18.5rem; margin-inline: 0; padding-bottom: 1.6rem; }
 h1 { font-size: 4rem; line-height: 1; letter-spacing: -0.04em; text-indent: -0.03em; }
-.tagline { margin-block: 0.6rem 1.6rem; font-size: 1.5rem; line-height: 1.2; letter-spacing: -0.01em; }
+.tagline { margin-block: 0.6rem 1rem; font-size: clamp(1.2rem, 0.55rem + 3.2vw, 1.5rem); line-height: 1.2; letter-spacing: -0.01em; text-wrap: balance; }
 
-/* The threads, drawn by index.js in these colours, from edge to edge of the
-   page. A browser finds the place of a reopened page by what stood at the top
-   of the window, and that must not be the canvas, which moves along. */
-.threads { height: min(92vw, 62vh); margin: 0 calc(-1 * var(--side)) 1.6rem; overflow: hidden; overflow-anchor: none; background: var(--paper); }
+/* The threads come from the top edge of the page and are drawn by index.js in
+   these colours. A browser finds the place of a reopened page by what stood at
+   the top of the window, and that must not be the canvas, which moves along. */
+.threads { position: absolute; inset: 0 0 auto auto; width: 46%; height: 18.5rem; overflow: hidden; overflow-anchor: none; background: var(--paper); }
 canvas { display: block; width: 100%; height: 100%; }
 
 @media (max-width: 40rem) {
@@ -16,19 +18,22 @@ canvas { display: block; width: 100%; height: 100%; }
   th, td { padding-right: 0.5em; }
 }
 
-@media (min-width: 40rem) {
-  main > :not(.threads) { max-width: 40rem; margin-inline: auto; }
-  h1 { font-size: 4.5rem; }
-}
-
-/* The threads stay beside the words. */
-@media (min-width: 62rem) {
-  :root { --words: min(40rem, 50%); }
+/* Where there is room they stay beside the words, down to the foot of the
+   page. */
+@media (min-width: 44rem) {
+  :root { --side: 0rem; --left: max(2.5rem, 50% - 41rem); --words: clamp(30rem, 58%, 40rem); }
+  body > header { display: grid; grid-template-columns: 1fr auto; align-items: baseline; min-height: 0; padding-bottom: 0; }
   body > header, main { width: var(--words); margin-left: var(--left); }
-  .threads { position: absolute; inset: 0 0 auto auto; width: calc(100% - var(--left) - var(--words) - 2.5rem); height: 100%; min-height: 100vh; margin: 0; }
+  h1 { font-size: 4.5rem; }
+  .tagline { grid-area: 2 / 1 / auto / span 2; margin-bottom: 1.6rem; }
+  .threads { width: calc(100% - var(--left) - var(--words) - min(2.5rem, 3.5%)); height: 100%; min-height: 100vh; }
   canvas { height: 100vh; height: 100svh; }
+  /* The report has 69 characters to a line, and all of them fit. */
+  .code { container-type: inline-size; }
+  pre:not(.run) { font-size: min(var(--small), (100cqi - 2rem) / 43); }
 }
 
 @media print, (scripting: none) {
   .threads { display: none; }
+  body > header { width: auto; min-height: 0; }
 }
