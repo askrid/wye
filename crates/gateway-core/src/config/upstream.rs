@@ -133,7 +133,7 @@ impl Provider {
     pub(crate) fn takes_googles_token(self, host: &str) -> bool {
         match self {
             Self::Vertex => true,
-            Self::Anthropic => host.ends_with(".googleapis.com"),
+            Self::Anthropic => is_googles(host),
             Self::ClaudePlatformAws | Self::Bedrock | Self::OpenAi => false,
         }
     }
@@ -181,6 +181,11 @@ impl Provider {
             Self::Anthropic | Self::ClaudePlatformAws | Self::Vertex | Self::OpenAi => None,
         }
     }
+}
+
+/// Whether Google alone gets what is sent to `host`.
+pub(crate) fn is_googles(host: &str) -> bool {
+    host.ends_with(".googleapis.com")
 }
 
 /// What an upstream puts in front of a model's name, for a provider that has
@@ -231,7 +236,7 @@ pub enum UpstreamHttpVersion {
 /// login or key the caller sends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderKey {
-    /// Read with the config, from the environment or a file.
+    /// Read with the config, such as from the environment or a file.
     Secret(Secret),
     /// The caller's own login or key, unchanged (without `[auth]` only).
     ForwardCaller,

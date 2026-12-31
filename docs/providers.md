@@ -143,7 +143,7 @@ print(provide_token(region="us-west-2"))
 
 [Another package](https://github.com/aws/token-generator-for-aws-external-anthropic-python) makes keys for Claude Platform on AWS. Such a key ends together with the credentials it was made from. AWS gives a machine its next credentials [at least five minutes](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instance-metadata-security-credentials.html) before the old ones end, so a new key every four minutes is always in time.
 
-The command runs in `sh`, in the folder of the config, and has a minute to end. Wye looks for programs in `/usr/local/bin`, `/opt/homebrew/bin` and the system's own folders, so any other needs its whole path, like the Python above. A gateway in the background doesn't have your shell's variables, so write those that the command needs in front of it, as in `AWS_PROFILE=work`. The container image has no shell, so a key there comes from a variable or a file.
+The command runs in `sh`, in the folder of the config, and has a minute to end. Wye looks for programs in `/usr/local/bin`, `/opt/homebrew/bin` and the system's own folders, so any other needs its whole path, like the Python above. A gateway in the background doesn't have your shell's variables, so write those that the command needs in front of it, as in `AWS_PROFILE=work`. The container image has no shell, so a key there comes from a variable or a file, or [from Google Cloud](#claude-on-google-cloud).
 
 If the command fails while the gateway runs, the old key stays in use and Wye tries again after a minute. The gateway's messages say why. `wye check` runs the command too, and tells you whether it printed a key. Wye 0.2 takes a key only from a variable or a file.
 
@@ -176,6 +176,8 @@ provider_key = { command = "gcloud auth print-access-token" }
 
 This command prints an access token for the account you use with `gcloud`, so run `gcloud auth login` first if you never have. Such a token ends after an hour, and `gcloud` prints the same one again until a few minutes before that. So Wye runs the command every three minutes, unless `every` says otherwise.
 
+If Wye itself runs in Google Cloud, leave `provider_key` out. Virtual machines, GKE and Cloud Run have a [metadata server](https://docs.cloud.google.com/compute/docs/access/authenticate-workloads), which gives a program the token of the service account it runs as, and Wye asks there. That account needs the role `roles/aiplatform.user`. No command runs for this, so the container image can do it too.
+
 To keep requests in the US, use `https://aiplatform.us.rep.googleapis.com/v1/projects/app/locations/us`, and for the EU the same with `eu` in both places. Either [costs 10% more](https://platform.claude.com/docs/en/about-claude/pricing#cloud-platform-pricing) than `global`.
 
 Agents and SDKs talk to Wye as if it were Anthropic. In Claude Code, [turn off its own setting](coding-agents.md#claude-code) for Google Cloud if you've used that so far. Wye puts the model into the address, where Vertex AI wants it, and writes `claude-haiku-4-5-20251001` as `claude-haiku-4-5@20251001` there. Some things are different from Anthropic's own API:
@@ -185,7 +187,7 @@ Agents and SDKs talk to Wye as if it were Anthropic. In Claude Code, [turn off i
 - Opus 5.6 answers 403 until you [turn on data sharing](https://platform.claude.com/docs/en/build-with-claude/claude-models-on-google-cloud/google-managed#data-sharing).
 - Google sets the prices, so the log has no costs until you [enter them](usage.md#prices).
 
-Google Cloud also has [a service that Anthropic runs](https://platform.claude.com/docs/en/build-with-claude/claude-models-on-google-cloud/anthropic-managed), with Anthropic's own API. For that service, take `provider = "anthropic"`, the address `https://claude.googleapis.com/v1/projects/app/locations/global/workspaces/<workspace>/invoke`, and the command `gcloud auth application-default print-access-token`.
+Google Cloud also has [a service that Anthropic runs](https://platform.claude.com/docs/en/build-with-claude/claude-models-on-google-cloud/anthropic-managed), with Anthropic's own API. For that service, take `provider = "anthropic"`, the address `https://claude.googleapis.com/v1/projects/app/locations/global/workspaces/<workspace>/invoke`, and the command `gcloud auth application-default print-access-token`. In Google Cloud, it needs no `provider_key` either, and the role is `roles/claude.user`.
 
 ## Behind a company proxy
 

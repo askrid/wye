@@ -1,14 +1,15 @@
-//! Reads the secrets that the config names: from the environment, a file, or
-//! a command, which can run again while the gateway does.
+//! Reads the secrets that the config names: from the environment, a file, a
+//! command, or Google's metadata server. The last two can be read again while
+//! the gateway runs.
 
 use std::path::Path;
 
 use gateway_core::config::Secret;
 
-use super::{Renewable, StartupError, command, file_error};
+use super::{Renewable, StartupError, command, file_error, google};
 
-/// What `make` makes of `secret`, such as a header. It's read again if it
-/// comes from a command with `every`. `what` names the setting in an error.
+/// What `make` makes of `secret`, such as a header. It's read again if it has
+/// an `every`. `what` names the setting in an error.
 pub(super) fn renewable<T: 'static>(
     secret: &Secret,
     config_dir: &Path,
@@ -46,6 +47,9 @@ fn read(secret: &Secret, config_dir: &Path, what: &'static str) -> Result<String
             Ok(secret.to_owned())
         }
         Secret::Command { line, .. } => command::output(line, config_dir)
-            .map_err(|reason| StartupError::Command { what, reason }),
+            .map_err(|reason| StartupError::NoSecret { what, reason }),
+        Secret::GoogleAccount => {
+            google::token().map_err(|reason| StartupError::NoSecret { what, reason })
+        }
     }
 }

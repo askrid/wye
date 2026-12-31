@@ -20,6 +20,7 @@ use crate::{auth::LiveVerifier, proxy::Proxy};
 
 mod certificate;
 mod command;
+mod google;
 mod issuer_keys;
 mod renewable;
 mod secret;
@@ -44,9 +45,9 @@ pub enum StartupError {
         path: PathBuf,
         reason: String,
     },
-    /// A command the configuration names printed no secret, by the setting
-    /// that names it.
-    Command { what: &'static str, reason: String },
+    /// A command printed no secret, or Google's metadata server gave none, by
+    /// the setting that it's for.
+    NoSecret { what: &'static str, reason: String },
     /// The OTLP headers are not `key=value,...`.
     InvalidOtlpHeaders,
     /// The keys that an identity provider publishes could not be read.
@@ -83,7 +84,7 @@ impl fmt::Display for StartupError {
             Self::File { what, path, reason } => {
                 write!(f, "{what} {}: {reason}", path.display())
             }
-            Self::Command { what, reason } => write!(f, "{what}: {reason}"),
+            Self::NoSecret { what, reason } => write!(f, "{what}: {reason}"),
             Self::IssuerKeys { issuer, reason } => {
                 write!(f, "auth: can't read the keys of {issuer}: {reason}")
             }
@@ -266,7 +267,7 @@ fn secret_files(config: &Config) -> impl Iterator<Item = (&'static str, &PathBuf
         .into_iter()
         .filter_map(|(what, secret)| match secret {
             Secret::File(path) => Some((what, path)),
-            Secret::Env(_) | Secret::Command { .. } => None,
+            Secret::Env(_) | Secret::Command { .. } | Secret::GoogleAccount => None,
         })
         .chain(certificate.map(|certificate| ("server.key_file", &certificate.key_file)))
 }
@@ -297,7 +298,7 @@ pub(crate) fn env_secrets(config: &Config) -> Vec<String> {
         .into_iter()
         .filter_map(|(_, secret)| match secret {
             Secret::Env(name) => Some(name.clone()),
-            Secret::File(_) | Secret::Command { .. } => None,
+            Secret::File(_) | Secret::Command { .. } | Secret::GoogleAccount => None,
         })
         .collect();
     names.sort();
@@ -354,12 +355,13 @@ pub(crate) fn otlp_headers(
 }
 
 /// Whether [`Resources::resolve`] depends on more than files: on a command,
-/// which could ask for a password, or on an identity provider, which could be
-/// out of reach. `wye status` doesn't wait for either.
+/// which could ask for a password, or on Google's metadata server or an
+/// identity provider, which could be out of reach. `wye status` waits for none
+/// of them.
 pub(crate) fn asks_others(config: &Config) -> bool {
     let mut providers = config.auth.iter().flat_map(|auth| &auth.identity_providers);
     let mut secrets = secrets(config).into_iter();
-    secrets.any(|(_, secret)| matches!(secret, Secret::Command { .. }))
+    secrets.any(|(_, secret)| matches!(secret, Secret::Command { .. } | Secret::GoogleAccount))
         || providers.any(|provider| matches!(provider.keys, KeySource::Published(_)))
 }
 

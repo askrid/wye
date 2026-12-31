@@ -56,13 +56,14 @@ base_url = "https://api.anthropic.com"
 # `{ file = "anthropic.key" }`. [A command that prints
 # it](https://askrid.github.io/wye/docs/providers/#a-key-from-a-command) is
 # `{ command = "..." }`, and with `every = "1h"` it runs again each hour, for a
-# key that ends. For `vertex`, it runs every three minutes unless you set another
-# `every`. If you leave this out, Anthropic and OpenAI get what the caller
-# sends, such as your Claude login. With `[auth]`, callers send a token instead,
-# and Wye takes the key from `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`. A provider
-# on the gateway's own machine needs no key. For any other address, `"caller"`
-# says to send on what the caller sends. Only one entry for each API can do that,
-# and it can't share a model with the others.
+# key that ends. For `vertex`, it runs every three minutes unless you set
+# another `every`. If you leave this out, Anthropic and OpenAI get what the
+# caller sends, such as your Claude login. With `[auth]`, callers send a token
+# instead, and Wye takes the key from `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`. A
+# provider on the gateway's own machine needs no key, and neither does `vertex`
+# if the gateway runs in Google Cloud. For any other address, `"caller"` says to
+# send on what the caller sends. Only one entry for each API can do that, and it
+# can't share a model with the others.
 #provider_key = { env = "ANTHROPIC_API_KEY" }
 # The workspace that pays, whatever a caller asks for. `claude-platform-aws`
 # always needs one, and `anthropic` if the key isn't tied to a workspace. With

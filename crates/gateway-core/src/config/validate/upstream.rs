@@ -11,7 +11,10 @@ use serde::{
 };
 
 use super::*;
-use crate::route::{MAX_UPSTREAMS, MAX_WEIGHT, share_a_model};
+use crate::{
+    config::{secret::NEXT_GOOGLE_TOKEN, upstream::is_googles},
+    route::{MAX_UPSTREAMS, MAX_WEIGHT, share_a_model},
+};
 
 /// One `[[upstreams]]` entry.
 #[derive(Deserialize, Default)]
@@ -284,11 +287,6 @@ fn is_workspace_id(id: &str) -> bool {
     })
 }
 
-/// How often a command runs that prints one of Google's access tokens, if the
-/// config doesn't say. Google's metadata servers give out the same one again
-/// and again, and those on GKE do so until four minutes before its end.
-const NEXT_GOOGLE_TOKEN: Duration = Duration::from_secs(3 * 60);
-
 /// Why an entry for Vertex AI needs another `base_url`, or one at all.
 const VERTEX_URL: &str = "set base_url: a Vertex AI URL ends in its project and location, such as \
                           https://aiplatform.googleapis.com/v1/projects/my-project/locations/global";
@@ -405,11 +403,12 @@ fn validate_upstream(
         Provider::Vertex => return Err(ConfigError::Invalid(VERTEX_URL)),
         Provider::OpenAi => path,
     };
+    let googles_token = provider.takes_googles_token(authority.host());
     let provider_key = match raw.provider_key {
         Some(RawProviderKey::Secret(secret)) => {
             let mut secret = validate_secret(secret, "provider_key")?;
             if let Secret::Command { every, .. } = &mut secret
-                && provider.takes_googles_token(authority.host())
+                && googles_token
             {
                 every.get_or_insert(NEXT_GOOGLE_TOKEN);
             }
@@ -424,6 +423,10 @@ fn validate_upstream(
         Some(RawProviderKey::Caller) => ProviderKey::ForwardCaller,
         // Ollama and the like take requests without one.
         None if is_loopback_host(authority.host()) => ProviderKey::None,
+        // In Google Cloud, the gateway's machine has an account of its own.
+        None if googles_token && is_googles(authority.host()) => {
+            ProviderKey::Secret(Secret::GoogleAccount)
+        }
         // At the provider's own address, the key that its SDK would send, or
         // the login or key that the caller has for it.
         None => match provider.own_key(&authority) {

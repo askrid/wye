@@ -565,6 +565,44 @@ fn a_prefix_goes_in_front_of_the_names_that_need_it() {
     }
 }
 
+/// A machine in Google Cloud has an account there, whose token goes to Google
+/// alone.
+#[test]
+fn in_google_cloud_an_entry_needs_no_key() {
+    let project = "/v1/projects/p/locations/global";
+    let entry = |rest: &str, provider: &str, host: &str| {
+        Config::from_toml_str(&format!(
+            "{rest}[[upstreams]]\nprovider = \"{provider}\"\nbase_url = \"https://{host}\"\n"
+        ))
+    };
+    for rest in ["", TOKEN] {
+        for (provider, host) in [
+            ("vertex", "aiplatform.googleapis.com"),
+            ("vertex", "aiplatform.eu.rep.googleapis.com"),
+            ("anthropic", "claude.googleapis.com"),
+        ] {
+            let config = entry(rest, provider, &format!("{host}{project}")).unwrap();
+            let key = &anthropic(&config).upstreams()[0].provider_key;
+            assert_eq!(key, &ProviderKey::Secret(Secret::GoogleAccount), "{host}");
+            assert_eq!(key.to_string(), "Google's metadata server");
+        }
+        for (provider, host) in [
+            ("vertex", "llm.example"),
+            ("vertex", "googleapis.com.example"),
+            // An API key of Google's goes there.
+            ("openai", "generativelanguage.googleapis.com"),
+        ] {
+            let error = entry(rest, provider, &format!("{host}{project}")).unwrap_err();
+            let start = format!("upstreams \"{provider}\": set provider_key to");
+            assert!(error.to_string().starts_with(&start), "{host}: {error}");
+        }
+    }
+    assert_eq!(
+        Secret::GoogleAccount.every(),
+        Some(Duration::from_secs(180))
+    );
+}
+
 /// Each has its own rules for the address, and for where a key goes.
 #[test]
 fn an_address_in_a_cloud_names_its_region_or_project() {

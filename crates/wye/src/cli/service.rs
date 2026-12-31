@@ -472,8 +472,8 @@ mod tests {
         }
     }
 
-    /// A command may ask for a password, and an identity provider be out of
-    /// reach.
+    /// A command may ask for a password, and an identity provider or Google's
+    /// metadata server be out of reach.
     #[test]
     fn others_are_asked_before_a_start_and_not_for_a_look() {
         let dir = wye_testkit::TempDir::new("service-asks");
@@ -509,5 +509,9 @@ mod tests {
         assert_eq!(publisher.reads(), 0);
         let why = with_config(&text, false).unwrap_err();
         assert!(why.contains("/keys: not a JSON Web Key Set: "), "{why}");
+
+        let text = "[[upstreams]]\nprovider = \"vertex\"\n\
+                    base_url = \"https://aiplatform.googleapis.com/v1/projects/p/locations/eu\"\n";
+        assert_eq!(with_config(text, true), Ok(()));
     }
 }

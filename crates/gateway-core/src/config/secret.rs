@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// How often one of Google's access tokens is read again, if the config
+/// doesn't say. Its metadata servers give out the same one again and again,
+/// and those on GKE do so until four minutes before its end.
+pub(super) const NEXT_GOOGLE_TOKEN: Duration = Duration::from_secs(3 * 60);
+
 /// A secret config names: `{ env = "NAME" }`, `{ file = "path" }` or
 /// `{ command = "..." }`. The binary reads it, never this crate.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +23,9 @@ pub enum Secret {
         /// How often it runs again, for a key that ends.
         every: Option<Duration>,
     },
+    /// An access token for the account that the gateway's machine has in
+    /// Google Cloud. An entry for Google without a key gets it.
+    GoogleAccount,
 }
 
 impl Secret {
@@ -25,6 +33,7 @@ impl Secret {
     pub fn every(&self) -> Option<Duration> {
         match self {
             Self::Command { every, .. } => *every,
+            Self::GoogleAccount => Some(NEXT_GOOGLE_TOKEN),
             Self::Env(_) | Self::File(_) => None,
         }
     }
@@ -38,6 +47,7 @@ impl fmt::Display for Secret {
             Self::Env(name) => write!(f, "${name}"),
             Self::File(path) => write!(f, "{}", path.display()),
             Self::Command { .. } => f.write_str("a command"),
+            Self::GoogleAccount => f.write_str("Google's metadata server"),
         }
     }
 }

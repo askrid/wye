@@ -233,7 +233,7 @@ fn found(secret: &Secret, config_dir: &Path) -> Result<String, String> {
             Some(why) => Err(why),
             None => Ok(format!("{} read", path.display())),
         },
-        Secret::Command { .. } => Ok("from a command".to_owned()),
+        Secret::Command { .. } | Secret::GoogleAccount => Ok(format!("from {secret}")),
     }
 }
 

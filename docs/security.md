@@ -14,7 +14,7 @@ There is no database and no admin page. Someone who takes over the machine gets 
 
 ## Where it connects
 
-Wye connects only to the providers in the config, to your OpenTelemetry collector if you set one, and to the [sign-in services](teams.md#signing-in-with-company-accounts) whose tokens you accept, for their public keys. If `HTTPS_PROXY` is set, Wye goes there [through that proxy](providers.md#behind-a-company-proxy), which learns only their names unless you name its certificate in `ca_file`. Wye doesn't look for updates, report crashes or count its users, and no request can make it connect anywhere else.
+Wye connects only to the providers in the config, to your OpenTelemetry collector if you set one, and to the [sign-in services](teams.md#signing-in-with-company-accounts) whose tokens you accept, for their public keys. In Google Cloud, it also asks the metadata server there for a token, if an entry for [Claude on Google Cloud](providers.md#claude-on-google-cloud) has no key. If `HTTPS_PROXY` is set, Wye goes there [through that proxy](providers.md#behind-a-company-proxy), which learns only their names unless you name its certificate in `ca_file`. Wye doesn't look for updates, report crashes or count its users, and no request can make it connect anywhere else.
 
 ## What the provider gets
 
