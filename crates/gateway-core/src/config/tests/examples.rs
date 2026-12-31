@@ -66,7 +66,8 @@ fn the_reference_has_every_setting() {
         config.insert_str(at, "unheard_of = 0\n");
         let error = Config::from_toml_str(&config).unwrap_err().to_string();
         let (_, names) = error.split_once("`unheard_of`, expected ").unwrap();
-        let names = names.lines().next().unwrap().split('`');
+        // The last name is the table's.
+        let names = names.split(" in `").next().unwrap().split('`');
         names.skip(1).step_by(2).map(str::to_owned).collect()
     };
     let has_table = |name: &str| {

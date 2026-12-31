@@ -46,15 +46,14 @@ fn auth_allows_network_listen_and_validates_keys() {
     );
     assert_eq!(
         error(key, "signing_keys = [\"not-a-key\"]"),
-        "auth: signing_keys: \"not-a-key\" is not an Ed25519 public key, 32 bytes in \
-         unpadded base64url"
+        "auth: signing_keys[0] is not an Ed25519 public key, 32 bytes in unpadded base64url"
     );
     assert_eq!(
         error(
             key,
             &format!("signing_keys = [\"{PUBLIC_KEY}\", \"{PUBLIC_KEY}\"]")
         ),
-        format!("auth: signing_keys: \"{PUBLIC_KEY}\" is listed twice")
+        "auth: signing_keys[1] is listed twice"
     );
     // Wye's own tokens always name the issuer "wye", and keys need no id.
     assert!(error(key, &format!("{keys}\nissuer = \"wye\"")).contains("unknown field"));

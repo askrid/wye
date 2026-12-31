@@ -77,6 +77,67 @@ fn rejects_unknown_fields() {
     assert!(matches!(err, ConfigError::Parse(_)));
 }
 
+/// A key pasted where the config names its source, or a password in a URL,
+/// would go from the message into a log that others read.
+#[test]
+fn an_error_does_not_repeat_what_may_be_a_secret() {
+    let upstream = |line: &str| format!("[[upstreams]]\nprovider = \"anthropic\"\n{line}");
+    let section = |lines: &str| format!("[[upstreams]]\n{FORWARDING}{lines}");
+    for (config, says) in [
+        (
+            upstream("provider_key = \"sk-SECRET\""),
+            "invalid configuration: line 3: invalid type: string, expected \
+             { env = \"NAME\" } or { file = \"path\" } in `upstreams.provider_key`",
+        ),
+        (
+            upstream("provider_key = { env = \"sk-SECRET\" }"),
+            "upstreams \"anthropic\": provider_key: env must be the name of an environment \
+             variable (letters, digits and _), not its value",
+        ),
+        (
+            upstream("provider_key = { value = \"sk-SECRET\" }"),
+            "line 3: unknown field `value`",
+        ),
+        (upstream("provider_key = sk-SECRET"), "line 3: "),
+        (
+            upstream("api_key = \"sk-SECRET\""),
+            "line 3: unknown field `api_key`",
+        ),
+        (
+            upstream("forward_caller_credential = \"sk-\\\"SECRET\\\", expected \""),
+            "line 3: invalid type: string, expected a boolean",
+        ),
+        (
+            upstream("base_url = \"https://me:SECRET@proxy.example\""),
+            "base_url: credentials in the URL are not allowed",
+        ),
+        (
+            upstream("base_url = \"https://proxy.example/?key=SECRET\""),
+            "base_url: query strings are not allowed",
+        ),
+        (
+            section("[telemetry]\notlp_endpoint = \"https://me:SECRET@otel.example\""),
+            "telemetry.otlp_endpoint: credentials",
+        ),
+        (
+            section("[cache_diagnostics]\nhash_key = \"SECRET\""),
+            "line 5: invalid type: string",
+        ),
+        (
+            section("[auth]\naudience = \"a\"\nsigning_keys = [\"MC4SECRET\"]"),
+            "auth: signing_keys[0] is not an Ed25519 public key",
+        ),
+        (
+            section("[auth]\nsigning_keys = \"MC4SECRET\""),
+            "line 5: invalid type: string",
+        ),
+    ] {
+        let error = Config::from_toml_str(&config).unwrap_err().to_string();
+        assert!(error.contains(says), "{config}\n{error}");
+        assert!(!error.contains("SECRET"), "{config}\n{error}");
+    }
+}
+
 #[test]
 fn a_provider_key_or_forwarding_exactly() {
     let error = |lines: &str| {
@@ -96,10 +157,7 @@ fn a_provider_key_or_forwarding_exactly() {
     );
     assert_eq!(
         parse("provider = \"anthropic\"\nprovider_key = { env = \"1BAD\" }").unwrap_err(),
-        in_upstream(ConfigError::InvalidEnvName {
-            field: "provider_key",
-            name: "1BAD".into()
-        })
+        in_upstream(ConfigError::InvalidEnvName("provider_key"))
     );
     // The old shapes are gone: one shape for every secret.
     for old in [
@@ -249,10 +307,7 @@ fn cache_diagnostics_require_a_key() {
     assert!(matches!(with(""), Err(ConfigError::Parse(_))));
     assert_eq!(
         with("hash_key = { env = \"a-b\" }").unwrap_err(),
-        ConfigError::InvalidEnvName {
-            field: "cache_diagnostics.hash_key",
-            name: "a-b".into()
-        }
+        ConfigError::InvalidEnvName("cache_diagnostics.hash_key")
     );
     for none_or_both in ["hash_key = {}", "hash_key = { env = \"K\", file = \"k\" }"] {
         assert_eq!(
@@ -380,8 +435,7 @@ fn telemetry_endpoint_gets_the_logs_path() {
         with("otlp_endpoint = \"http://collector:4318\"")
             .unwrap_err()
             .to_string(),
-        "telemetry.otlp_endpoint \"http://collector:4318\": plain http is allowed only for \
-         loopback hosts"
+        "telemetry.otlp_endpoint: plain http is allowed only for loopback hosts"
     );
 }
 

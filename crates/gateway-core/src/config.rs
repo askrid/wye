@@ -254,9 +254,12 @@ impl Server {
 
 /// Why a config is refused. A `&'static str` names the config key, as in
 /// `server.drain_delay`; [`fmt::Display`] writes the message the CLI shows.
+/// It doesn't repeat a value that may be a key pasted in the wrong place, or a
+/// URL with a password in it: messages end up in logs that others read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
-    /// Not TOML, or not the config's shape: the TOML parser's message.
+    /// Not TOML, or not the config's shape: the line, and what the TOML
+    /// parser says.
     Parse(String),
     /// `server.listen` is not a socket address.
     InvalidListen(String),
@@ -268,18 +271,11 @@ pub enum ConfigError {
     InvalidUrl {
         /// The config key.
         field: &'static str,
-        /// The URL as written.
-        url: String,
         /// What is wrong with it.
         reason: &'static str,
     },
     /// A secret's `env` that is not an environment variable name.
-    InvalidEnvName {
-        /// The config key.
-        field: &'static str,
-        /// The name as written.
-        name: String,
-    },
+    InvalidEnvName(&'static str),
     /// A secret naming no source, or both.
     Secret(&'static str),
     /// An empty string or path.
@@ -327,13 +323,11 @@ impl fmt::Display for ConfigError {
                 "server.listen: {addr} is not a loopback address; network exposure requires an [auth] section"
             ),
             Self::Auth(msg) => write!(f, "auth: {msg}"),
-            Self::InvalidUrl { field, url, reason } => write!(f, "{field} {url:?}: {reason}"),
-            Self::InvalidEnvName { field, name } => {
-                write!(
-                    f,
-                    "{field}: {name:?} is not a valid environment variable name"
-                )
-            }
+            Self::InvalidUrl { field, reason } => write!(f, "{field}: {reason}"),
+            Self::InvalidEnvName(field) => write!(
+                f,
+                "{field}: env must be the name of an environment variable (letters, digits and _), not its value"
+            ),
             Self::Secret(field) => write!(
                 f,
                 "{field} must name one source: {{ env = \"NAME\" }} or {{ file = \"path\" }}"
@@ -380,8 +374,32 @@ impl Config {
     /// Parses and validates a TOML document.
     pub fn from_toml_str(source: &str) -> Result<Self, ConfigError> {
         toml::from_str(source)
-            .map_err(|e| ConfigError::Parse(e.to_string()))
+            .map_err(|e| ConfigError::Parse(parse_error(source, e)))
             .and_then(validate::config)
+    }
+}
+
+/// The line of `source` that `error` is about and the parser's message,
+/// without the line's text or a string the message quotes.
+fn parse_error(source: &str, mut error: toml::de::Error) -> String {
+    let line = error
+        .span()
+        .and_then(|span| source.get(..span.start))
+        .map(|before| before.matches('\n').count() + 1);
+    // Without its input the error leaves out the line, and names the key.
+    error.set_input(None);
+    let text = error.to_string();
+    let text = match text
+        .split_once("string \"")
+        .zip(text.rsplit_once("\", expected "))
+    {
+        Some(((before, _), (_, expected))) => format!("{before}string, expected {expected}"),
+        None => text,
+    };
+    let text = text.trim_end().replace('\n', " ");
+    match line {
+        Some(line) => format!("line {line}: {text}"),
+        None => text,
     }
 }
 

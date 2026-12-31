@@ -102,18 +102,17 @@ fn validate_own(audience: String, raw_keys: Vec<String>) -> Result<OwnIssuer, Co
         return Err(err("audience must not be empty".into()));
     }
     let mut keys: Vec<PublicKey> = Vec::with_capacity(raw_keys.len());
-    for encoded in raw_keys {
-        let Some(key) = PublicKey::decode(&encoded) else {
+    for (i, encoded) in raw_keys.iter().enumerate() {
+        let Some(key) = PublicKey::decode(encoded) else {
             return Err(err(format!(
-                "signing_keys: {encoded:?} is not an Ed25519 public key, 32 bytes in \
-                 unpadded base64url"
+                "signing_keys[{i}] is not an Ed25519 public key, 32 bytes in unpadded base64url"
             )));
         };
         if keys
             .iter()
             .any(|k| k.ed25519_public_key == key.ed25519_public_key)
         {
-            return Err(err(format!("signing_keys: {encoded:?} is listed twice")));
+            return Err(err(format!("signing_keys[{i}] is listed twice")));
         }
         keys.push(key);
     }

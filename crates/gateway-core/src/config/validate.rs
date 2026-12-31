@@ -62,9 +62,12 @@ struct RawCacheDiagnostics {
     sample_percent: Option<u8>,
 }
 
-/// A secret's source: `{ env = "NAME" }` or `{ file = "path" }`.
+/// A secret's source.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(
+    deny_unknown_fields,
+    expecting = "{ env = \"NAME\" } or { file = \"path\" }"
+)]
 struct RawSecret {
     env: Option<String>,
     file: Option<PathBuf>,
@@ -183,11 +186,7 @@ fn validate_secret(raw: RawSecret, field: &'static str) -> Result<Secret, Config
 /// request carries (a key, OTLP headers, prompts) never crosses a network
 /// in the clear. `field` names it in errors.
 fn parse_url(field: &'static str, url: &str) -> Result<(Scheme, Authority, String), ConfigError> {
-    let invalid = |reason| ConfigError::InvalidUrl {
-        field,
-        url: url.to_owned(),
-        reason,
-    };
+    let invalid = |reason| ConfigError::InvalidUrl { field, reason };
     let parts = url
         .parse::<Uri>()
         .map_err(|_| invalid("not a valid URL"))?
@@ -213,11 +212,6 @@ fn parse_url(field: &'static str, url: &str) -> Result<(Scheme, Authority, Strin
 
 fn validate_telemetry(raw: RawTelemetry) -> Result<Telemetry, ConfigError> {
     const FIELD: &str = "telemetry.otlp_endpoint";
-    let invalid = |reason| ConfigError::InvalidUrl {
-        field: FIELD,
-        url: raw.otlp_endpoint.clone(),
-        reason,
-    };
     let (scheme, authority, base) = parse_url(FIELD, &raw.otlp_endpoint)?;
     let signal_uri = |signal: &str| {
         Uri::builder()
@@ -225,7 +219,10 @@ fn validate_telemetry(raw: RawTelemetry) -> Result<Telemetry, ConfigError> {
             .authority(authority.clone())
             .path_and_query(format!("{base}/v1/{signal}"))
             .build()
-            .map_err(|_| invalid("not a valid URL"))
+            .map_err(|_| ConfigError::InvalidUrl {
+                field: FIELD,
+                reason: "not a valid URL",
+            })
     };
     Ok(Telemetry {
         otlp_logs_uri: signal_uri("logs")?,
@@ -301,7 +298,7 @@ fn env_name(name: String, field: &'static str) -> Result<String, ConfigError> {
     if valid {
         Ok(name)
     } else {
-        Err(ConfigError::InvalidEnvName { field, name })
+        Err(ConfigError::InvalidEnvName(field))
     }
 }
 

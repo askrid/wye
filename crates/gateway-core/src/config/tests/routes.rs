@@ -203,11 +203,11 @@ fn upstreams_are_validated() {
                 "provider_key = { env = \"K\" }",
                 "provider_key = { env = \"1K\" }",
             ),
-            "upstreams \"a\": provider_key: \"1K\" is not a valid",
+            "upstreams \"a\": provider_key: env must be the name of",
         ),
         (
             entry("id = \"a\"\nbase_url = \"http://x.example\""),
-            "upstreams \"a\": base_url \"http://x.example\": plain http",
+            "upstreams \"a\": base_url: plain http",
         ),
         (
             // One key per upstream: a second is a duplicate.
