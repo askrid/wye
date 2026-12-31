@@ -30,6 +30,7 @@
 - `wye explain` reads the gateway token from a header given with `-H`, as the gateway does. It used to say that the request had no token.
 - `wye run`, `wye probe` and `wye service status` notice if another program answers at the gateway's address, such as a development server on port 8080. An agent could send its login there. `wye service install` stops before it changes anything if its port is taken.
 - Breaking, OpenTelemetry: `gen_ai.usage.input_tokens` counts the whole prompt, as OpenTelemetry defines it. Until now it left out what was read from the cache or written to it. `gen_ai.usage.cache_creation.input_tokens` is `gen_ai.usage.cache_write.input_tokens` now, which is the name OpenTelemetry has today.
+- `%20` in `otlp_headers` is a space, as in the lines that OpenTelemetry backends publish for their users. Until now it was sent as written.
 - A trace shows a tool call once, also if its request is tried again.
 - Metrics of several gateways no longer mix. Each sends a `service.instance.id` of its own.
 - If a collector doesn't take the records, the gateway's messages say why. Until now they were only counted.

@@ -452,18 +452,39 @@ impl fmt::Debug for UpstreamAuth {
     }
 }
 
-/// Parses `key1=value1,key2=value2` (the `OTEL_EXPORTER_OTLP_HEADERS` format)
-/// into headers whose values are marked sensitive.
+/// Parses `key1=value1,key2=value2` (the `OTEL_EXPORTER_OTLP_HEADERS` format,
+/// where a space in a value is `%20`) into headers whose values are marked
+/// sensitive.
 fn parse_headers(spec: &str) -> Option<HeaderMap> {
     let mut headers = HeaderMap::new();
     for pair in spec.split(',').map(str::trim).filter(|p| !p.is_empty()) {
         let (name, value) = pair.split_once('=')?;
         let name = http::HeaderName::from_bytes(name.trim().as_bytes()).ok()?;
-        let mut value = HeaderValue::from_str(value.trim()).ok()?;
+        let mut value = HeaderValue::from_bytes(&percent_decoded(value.trim())).ok()?;
         value.set_sensitive(true);
         headers.append(name, value);
     }
     Some(headers)
+}
+
+/// `text` with every `%` and two hex digits replaced by the byte they name.
+fn percent_decoded(text: &str) -> Vec<u8> {
+    let mut parts = text.split('%');
+    let mut out = parts.next().unwrap_or_default().as_bytes().to_vec();
+    for part in parts {
+        let rest = match part.split_at_checked(2) {
+            Some((hex, rest)) if hex.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                out.extend(u8::from_str_radix(hex, 16));
+                rest
+            }
+            _ => {
+                out.push(b'%');
+                part
+            }
+        };
+        out.extend_from_slice(rest.as_bytes());
+    }
+    out
 }
 
 #[cfg(test)]
@@ -476,6 +497,12 @@ mod tests {
         assert_eq!(headers["api-key"], "secret");
         assert!(headers["api-key"].is_sensitive());
         assert_eq!(headers["x-team"], "research");
+        // As vendors publish it, and a key that only looks like it.
+        let headers = parse_headers("Authorization=Basic%20YTpi%3D%3d,k=5%,l=%+1%zz%é").unwrap();
+        assert_eq!(headers["authorization"], "Basic YTpi==");
+        assert_eq!(headers["k"], "5%");
+        assert_eq!(headers["l"], "%+1%zz%é".as_bytes());
+        assert!(parse_headers("two-lines=a%0Ab").is_none());
         assert!(parse_headers("no-equals-sign").is_none());
         assert!(parse_headers("").unwrap().is_empty());
     }

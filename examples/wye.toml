@@ -173,7 +173,8 @@ http_version = "auto"
 #[telemetry]
 # Where it takes OTLP over HTTP. Beyond this machine it has to be `https`.
 #otlp_endpoint = "http://localhost:4318"
-# Headers it wants, such as an API key, as `name=value` with commas between.
+# Headers it wants, such as an API key, as `name=value` with commas between. A
+# space in a value is `%20`.
 #otlp_headers = { env = "OTLP_HEADERS" }
 # What Wye is called there. The default is `wye`.
 #service_name = "wye"
