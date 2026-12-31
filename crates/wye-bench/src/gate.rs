@@ -187,6 +187,10 @@ fn join(names: &BTreeSet<String>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::{fs::Permissions, os::unix::fs::PermissionsExt};
+
+    use wye_testkit::TempDir;
+
     use super::*;
 
     fn comparison(passed: bool, failed: &[&str]) -> Comparison {
@@ -207,6 +211,44 @@ mod tests {
                      --only alloc_x: matches no gated metric\n";
         let failed: Vec<String> = failed_metrics(table).into_iter().collect();
         assert_eq!(failed, ["sse_failed_streams", "unary_added_p50_us"]);
+    }
+
+    /// Compares with stand-ins for both commits' `wye-bench`: each prints its
+    /// table and exits with its status.
+    fn compared(current: (&str, u8), reference: (&str, u8)) -> Comparison {
+        let dir = TempDir::new("bench-gate");
+        let side = |name: &str, (table, status): (&str, u8)| {
+            let side = Side::of_checkout(name, &dir.join(name));
+            let script = format!("#!/bin/sh\necho '{table}'\nexit {status}\n");
+            std::fs::create_dir_all(side.bench.parent().unwrap()).unwrap();
+            std::fs::write(&side.bench, script).unwrap();
+            std::fs::set_permissions(&side.bench, Permissions::from_mode(0o755)).unwrap();
+            side
+        };
+        let plan = Alternate {
+            sides: vec![side("reference", reference), side("current", current)],
+            rounds: 1,
+            repeat: 1,
+            out: dir.to_path_buf(),
+        };
+        compare(&plan, &[])
+    }
+
+    /// A commit that loosens a limit is judged by the limit it had.
+    #[test]
+    fn a_metric_past_either_commits_limit_fails() {
+        const OK: (&str, u8) = ("m 1.00 2.00 3.00 ok", 0);
+        const PAST: (&str, u8) = ("m 1.00 2.00 1.50 REGRESSED", 1);
+        let both = compared(OK, OK);
+        assert!(both.passed && both.failed.is_empty(), "{both:?}");
+        for (current, reference) in [(PAST, OK), (OK, PAST)] {
+            let past = compared(current, reference);
+            assert!(!past.passed, "{past:?}");
+            assert_eq!(Vec::from_iter(past.failed), ["m"]);
+        }
+        // An older reference that doesn't know a flag names no metric.
+        let old = compared(OK, ("usage: wye-bench compare", 2));
+        assert!(old.passed && old.failed.is_empty(), "{old:?}");
     }
 
     #[test]
