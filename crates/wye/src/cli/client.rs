@@ -4,6 +4,7 @@
 use std::{
     error::Error,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
+    sync::Arc,
     time::Duration,
 };
 
@@ -24,6 +25,7 @@ use rustls::pki_types::CertificateDer;
 use serde::Deserialize;
 
 use super::{Env, files};
+use crate::proxy::{Proxy, ViaProxy};
 
 /// Each check, the connection included, must finish within this.
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -73,7 +75,7 @@ pub fn on_this_machine(gateway: &str) -> bool {
 
 /// Whether a gateway answers at base URL `gateway`, which may have a path;
 /// else why it doesn't.
-pub fn answers(gateway: &str) -> Result<(), String> {
+pub fn answers(gateway: &str, env: &impl Env) -> Result<(), String> {
     let url = format!("{gateway}{}", crate::HEALTH_PATH);
     let uri: Uri = url.parse().map_err(|_| format!("{url}: not a valid URL"))?;
     if !matches!(uri.scheme_str(), Some("http" | "https")) {
@@ -81,7 +83,7 @@ pub fn answers(gateway: &str) -> Result<(), String> {
             "{url}: the URL must start with http:// or https://"
         ));
     }
-    let answer = ask(Request::get(uri)).map_err(|why| format!("{gateway}: {why}"))?;
+    let answer = ask(gateway, Request::get(uri), env).map_err(|why| format!("{gateway}: {why}"))?;
     if !answer.status().is_success() {
         return Err(format!("{url}: {}", answer.status()));
     }
@@ -95,26 +97,51 @@ pub fn answers(gateway: &str) -> Result<(), String> {
 
 /// Whether the gateway at base URL `gateway` accepts `token`. One without
 /// `[auth]` accepts any.
-pub fn accepts(gateway: &str, token: &str) -> Result<bool, String> {
+pub fn accepts(gateway: &str, token: &str, env: &impl Env) -> Result<bool, String> {
     let request = Request::get(format!("{gateway}/v1/models"))
         .header(AUTHORIZATION, format!("Bearer {token}"));
-    Ok(ask(request)?.status() != StatusCode::UNAUTHORIZED)
+    Ok(ask(gateway, request, env)?.status() != StatusCode::UNAUTHORIZED)
 }
 
-/// The answer to a single request.
-fn ask(request: request::Builder) -> Result<Response<Bytes>, String> {
+/// The answer of `gateway` to a single request.
+fn ask(
+    gateway: &str,
+    request: request::Builder,
+    env: &impl Env,
+) -> Result<Response<Bytes>, String> {
+    // One on this machine is found even if the proxy's variable is wrong.
+    let proxy = if on_this_machine(gateway) {
+        None
+    } else {
+        Proxy::from_env(env)?
+    };
     let runtime = super::current_thread().map_err(|e| e.to_string())?;
-    runtime.block_on(async { Checker::new(&[])?.ask(request).await })
+    runtime.block_on(async { Checker::new(&[], proxy)?.ask(request).await })
 }
 
 /// An HTTP and HTTPS client for checks, built once for any number of them.
-pub struct Checker(Client<HttpsConnector<HttpConnector>, Empty<Bytes>>);
+pub struct Checker {
+    client: Client<HttpsConnector<ViaProxy<HttpConnector>>, Empty<Bytes>>,
+    proxy: Option<Arc<Proxy>>,
+}
 
 impl Checker {
-    /// A checker that trusts the built-in web PKI roots and `roots`.
-    pub fn new(roots: &[CertificateDer<'static>]) -> Result<Self, String> {
-        let https = crate::tls::https_connector(roots).map_err(|e| e.to_string())?;
-        Ok(Self(Client::builder(TokioExecutor::new()).build(https)))
+    /// A checker that trusts the built-in web PKI roots and `roots`, and goes
+    /// through `proxy` where it leads.
+    pub fn new(
+        roots: &[CertificateDer<'static>],
+        proxy: Option<Arc<Proxy>>,
+    ) -> Result<Self, String> {
+        let https = crate::tls::https_connector(roots, proxy.clone()).map_err(|e| e.to_string())?;
+        Ok(Self {
+            client: Client::builder(TokioExecutor::new()).build(https),
+            proxy,
+        })
+    }
+
+    /// The proxy on the way to `uri`, if there is one.
+    pub fn proxy_to(&self, uri: &Uri) -> Option<&Proxy> {
+        self.proxy.as_deref().filter(|proxy| proxy.leads_to(uri))
     }
 
     /// The answer to `request`, which has no body, read to its end within
@@ -127,11 +154,12 @@ impl Checker {
             request.headers_mut().insert(CONTENT_LENGTH, none);
         }
         tokio::time::timeout(TIMEOUT, async {
-            let res = self.0.request(request).await.map_err(|e| {
+            let res = self.client.request(request).await.map_err(|e| {
                 if refused(&e) {
                     "nothing listens there".to_owned()
                 } else {
-                    crate::error_chain(&e)
+                    // Its own text is "client error (Connect)", as for all.
+                    e.source().map_or_else(|| e.to_string(), crate::error_chain)
                 }
             })?;
             let (head, body) = res.into_parts();
@@ -167,8 +195,20 @@ mod tests {
 
     #[test]
     fn a_url_is_one_of_http() {
-        let why = answers("ftp://127.0.0.1").unwrap_err();
+        let answers = |gateway| answers(gateway, &|_: &str| None).unwrap_err();
+        let why = answers("ftp://127.0.0.1");
         assert!(why.contains("http:// or https://"), "{why}");
-        assert!(answers("a b").unwrap_err().contains("not a valid URL"));
+        assert!(answers("a b").contains("not a valid URL"));
+    }
+
+    /// A proxy that Wye can't use matters only on the way to another machine.
+    #[test]
+    fn a_gateway_here_is_found_whatever_the_proxy() {
+        let env = |name: &str| (name == "HTTPS_PROXY").then(|| "socks5://127.0.0.1:1".to_owned());
+        // Nothing listens on that port.
+        let why = answers("http://127.0.0.1:9", &env).unwrap_err();
+        assert_eq!(why, "http://127.0.0.1:9: nothing listens there");
+        let why = answers("https://wye.example", &env).unwrap_err();
+        assert!(why.contains("$HTTPS_PROXY begins with socks5://"), "{why}");
     }
 }

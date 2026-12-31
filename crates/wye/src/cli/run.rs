@@ -262,14 +262,14 @@ impl<'a> Launch<'a> {
 pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
     let launch = Launch::new(parsed, env)?;
     let mut command = launch.command(env)?;
-    if let Err(why) = answers(&launch.gateway) {
+    if let Err(why) = answers(&launch.gateway, env) {
         if env.var("WYE_URL").is_some() {
             return Err(format!("the gateway that $WYE_URL names doesn't answer ({why})").into());
         }
         offer_to_start(&why, env)?;
     }
     if let Some(token) = &launch.token
-        && !accepts(&launch.gateway, token)?
+        && !accepts(&launch.gateway, token, env)?
     {
         return Err(format!(
             "the gateway at {} doesn't accept the token in $WYE_TOKEN. Whoever runs it can make \

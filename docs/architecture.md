@@ -191,8 +191,6 @@ The enum `config::Provider` holds it. Anthropic and Bedrock take the key as `x-a
 
 Bedrock has two endpoints, `bedrock-mantle` and `bedrock-runtime`, and both speak the Messages API. The default prefix, `anthropic.`, is what the first wants. At the second, most names also say where a request may run, such as `us.anthropic.claude-opus-5-6`. If a name for Bedrock doesn't begin with `claude-`, Wye takes it for one of Bedrock's own and leaves it alone.
 
-Vertex AI isn't built. It wants the model in the URL and `anthropic_version` in the body, so Wye would have to cut one field and add another.
-
 ## The upgrade check
 
 `upgrade.rs` has a table of what each Claude model rejects, with the page of Anthropic's docs that says so. If the config asks for it, Wye reads the few fields that the table names while a request passes through, and only reports. `sample_percent` limits this to a share of the sessions. A hash of the session id decides which, so copies of the gateway choose the same ones.
@@ -215,7 +213,7 @@ Every change has to keep these. One [known bug](roadmap.md#known-bugs) breaks th
 6. The token and the model are checked before the provider hears of a request. If a later part of the body breaks a rule, the provider never gets the whole request.
 7. No decision depends on another request, except that the gateway as a whole has limits.
 8. Counting tokens never changes or delays an answer.
-9. Only the config says where requests go.
+9. Only the config says where requests go, and only the environment through which proxy.
 10. Prompts, keys and tokens never appear in an answer, a record or telemetry.
 11. `wye explain` says what the gateway would do, because both call the same functions.
 

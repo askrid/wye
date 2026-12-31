@@ -110,6 +110,7 @@ impl Gateway {
             return Err(StartupError::UpstreamCount);
         }
         let otlp_roots = resources.all_extra_roots();
+        let proxy = resources.proxy;
         // Resources come in `Routes::upstreams` order: Claude's, then OpenAI's.
         let mut resolved = resources.upstreams.into_iter();
         let pool_clock = PoolClock::default();
@@ -119,7 +120,7 @@ impl Gateway {
                 .iter()
                 .zip(resolved.by_ref())
                 .map(|(upstream, r)| {
-                    Upstream::new(upstream, r.auth, &r.extra_roots, &pool_clock)
+                    Upstream::new(upstream, r.auth, &r.extra_roots, proxy.clone(), &pool_clock)
                         .map_err(|e| e.in_upstream(upstream))
                 })
                 .collect::<Result<_, _>>()?;
@@ -162,7 +163,10 @@ impl Gateway {
             otlp: config
                 .telemetry
                 .as_ref()
-                .map(|telemetry| OtlpTarget::new(telemetry, &otlp_roots, resources.otlp_headers))
+                .map(|telemetry| {
+                    let headers = resources.otlp_headers;
+                    OtlpTarget::new(telemetry, &otlp_roots, proxy.clone(), headers)
+                })
                 .transpose()?
                 .map(Arc::new),
             pricing: config.pricing.clone().map(Arc::new),

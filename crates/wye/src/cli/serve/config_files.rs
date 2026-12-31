@@ -11,7 +11,7 @@ use std::{
 use tokio::sync::watch;
 
 use crate::{
-    Gateway, Resources,
+    Gateway, Proxy, Resources,
     cli::{
         Env,
         files::{Found, tilde},
@@ -29,6 +29,8 @@ const LOOK_EVERY: Duration = Duration::from_secs(1);
 pub(super) struct ConfigFiles {
     config: File,
     named: Vec<File>,
+    /// What every gateway goes through, whatever its config.
+    proxy: Option<Arc<Proxy>>,
     /// Their stamps at the last look.
     last: Vec<Option<Stamp>>,
 }
@@ -55,10 +57,11 @@ impl File {
 
 impl ConfigFiles {
     /// The config at `path`, which may be missing.
-    pub(super) fn new(path: PathBuf) -> Self {
+    pub(super) fn new(path: PathBuf, proxy: Option<Arc<Proxy>>) -> Self {
         Self {
             config: File::read(path),
             named: Vec::new(),
+            proxy,
             last: Vec::new(),
         }
     }
@@ -72,7 +75,7 @@ impl ConfigFiles {
         let (config, dir) = (&found.config, found.dir());
         let named = startup::files(config, dir);
         self.named = named.into_iter().map(File::read).collect();
-        let resources = found.named(Resources::resolve(config, dir))?;
+        let resources = found.named(Resources::resolve(config, dir, self.proxy.clone()))?;
         for warning in key_file_warnings(config, dir) {
             message(format_args!("warning: {warning}"));
         }
@@ -182,7 +185,7 @@ mod tests {
 
     /// The files of a gateway that has just started.
     fn started(path: PathBuf) -> ConfigFiles {
-        let mut files = ConfigFiles::new(path.clone());
+        let mut files = ConfigFiles::new(path.clone(), None);
         files
             .gateway(|| Found::home(&home(&path)))
             .map(|_| ())

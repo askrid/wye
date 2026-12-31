@@ -45,9 +45,9 @@ A session started with `--bg` doesn't get the gateway token either. If your gate
 
 The gateway in the background is a service of your own, a LaunchAgent on macOS and a systemd user unit on Linux. It needs no `sudo`, and `wye stop` removes it again.
 
-The service is `wye serve` without any option, so it has the config in `~/.wye`, if you wrote one. It doesn't get your shell's variables, so an API key goes in a file next to the config, as in `provider_key = { file = "anthropic.key" }`.
+The service is `wye serve` without any option, so it has the config in `~/.wye`, if you wrote one. Of your shell's variables it gets only those for [a proxy](providers.md#behind-a-company-proxy), so an API key goes in a file next to the config, as in `provider_key = { file = "anthropic.key" }`.
 
-After an update of Wye, or when the config has a new `listen`, run `wye start` again. It checks the config before it touches the gateway that runs, and then restarts it. Answers in progress have 30 seconds to finish, or the `shutdown_grace` in your config. Any other change to the config [applies by itself](config.md).
+After an update of Wye, or when the config has a new `listen` or your shell another proxy, run `wye start` again. It checks the config before it touches the gateway that runs, and then restarts it. Answers in progress have 30 seconds to finish, or the `shutdown_grace` in your config. Any other change to the config [applies by itself](config.md).
 
 On Linux, the gateway stops when you log out, unless you run `loginctl enable-linger` once.
 
@@ -115,6 +115,7 @@ A `wye.toml` in the folder you are in counts only if you name it with `-c`. A co
 | `WYE_HOME` | The folder for your files, instead of `~/.wye` |
 | `WYE_URL` | The gateway for `wye run` and `wye status`, if it isn't the one on this machine |
 | `WYE_TOKEN` | The gateway token for `wye run` and `wye explain` |
+| `HTTPS_PROXY`, `NO_PROXY` | [The proxy](providers.md#behind-a-company-proxy) that leads to other machines, and the hosts that need none |
 | `NO_COLOR` | Any value turns colors off |
 
 ## Exit statuses

@@ -381,6 +381,7 @@ pub(crate) fn with_upstreams(upstreams: Vec<UpstreamResources>) -> Resources {
         upstreams,
         verifier: None,
         otlp_headers: HeaderMap::new(),
+        proxy: None,
     }
 }
 

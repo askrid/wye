@@ -1,6 +1,7 @@
 //! Running the service manager's commands, and waiting for what they do.
 
 use std::{
+    io::Write,
     path::Path,
     process::Command,
     time::{Duration, Instant},
@@ -74,10 +75,17 @@ pub(super) fn uid() -> Result<String, String> {
 }
 
 /// Writes `text` to `path` through a temporary file, so a half-written
-/// definition is never loaded.
+/// definition is never loaded. Only its owner can read it, since the address
+/// of a proxy may have a password in it.
 pub(super) fn write_atomically(path: &Path, text: &str) -> Result<(), String> {
     let temporary = path.with_extension("tmp");
-    std::fs::write(&temporary, text)
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
+        .open(&temporary)
+        .and_then(|mut file| file.write_all(text.as_bytes()))
         .and_then(|()| std::fs::rename(&temporary, path))
         .map_err(|e| format!("cannot write {}: {e}", path.display()))
 }

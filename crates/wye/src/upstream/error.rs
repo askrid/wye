@@ -10,7 +10,7 @@
 
 use std::{error::Error, fmt, io};
 
-use crate::{error_chain, message};
+use crate::{error_chain, message, proxy::NoTunnel};
 
 /// Why an upstream gave no usable response, in records as `upstream_error`:
 /// before a connection (`connect_*`), while waiting for the response headers
@@ -29,6 +29,8 @@ pub(crate) enum UpstreamError {
     /// The TLS handshake failed: a certificate Wye does not trust, a TLS
     /// alert, or the connection closed or reset during the handshake.
     ConnectTls,
+    /// The proxy on the way opened no tunnel to the upstream.
+    ConnectProxy,
     /// Any other failure to connect.
     ConnectOther,
     /// No response headers within `response_header_timeout`.
@@ -64,6 +66,7 @@ impl UpstreamError {
             Self::ConnectUnreachable => "connect_unreachable",
             Self::ConnectTimeout => "connect_timeout",
             Self::ConnectTls => "connect_tls",
+            Self::ConnectProxy => "connect_proxy",
             Self::ConnectOther => "connect_other",
             Self::Timeout => "timeout",
             Self::Closed => "closed",
@@ -95,6 +98,7 @@ impl UpstreamError {
                 | Self::ConnectUnreachable
                 | Self::ConnectTimeout
                 | Self::ConnectTls
+                | Self::ConnectProxy
                 | Self::ConnectOther
         )
     }
@@ -114,9 +118,14 @@ impl UpstreamError {
     /// The kind of a request that got no response headers.
     pub(crate) fn of_request(e: &hyper_util::client::legacy::Error) -> Self {
         if e.is_connect() {
-            first(e, connect_link).unwrap_or_else(|| unclassified(Self::ConnectOther, e))
+            match first(e, connect_link) {
+                // One word for all that a proxy may answer.
+                Some(Self::ConnectProxy) => explained(Self::ConnectProxy, e),
+                Some(kind) => kind,
+                None => explained(Self::ConnectOther, e),
+            }
         } else {
-            first(e, connected_link).unwrap_or_else(|| unclassified(Self::Other, e))
+            first(e, connected_link).unwrap_or_else(|| explained(Self::Other, e))
         }
     }
 
@@ -125,15 +134,14 @@ impl UpstreamError {
         if e.is::<IdleTimeout>() {
             return Self::IdleTimeout;
         }
-        first(e, connected_link).unwrap_or_else(|| unclassified(Self::Other, e))
+        first(e, connected_link).unwrap_or_else(|| explained(Self::Other, e))
     }
 }
 
-/// `kind`, for an error no link of whose chain names a kind, after
-/// writing the chain to the message log: the record says only `other`,
-/// and the chain is what a new kind would be read from. Transport errors
-/// carry no credential or body.
-fn unclassified(kind: UpstreamError, e: &(dyn Error + 'static)) -> UpstreamError {
+/// `kind`, after writing the whole of `e` to the message log: for a kind
+/// that says too little by itself, as `other` does. Transport errors carry
+/// no credential or body.
+fn explained(kind: UpstreamError, e: &(dyn Error + 'static)) -> UpstreamError {
     message(format_args!(
         "upstream error {}: {}",
         kind.as_str(),
@@ -173,13 +181,14 @@ impl H2Code {
     }
 }
 
-/// The resolver's failure: the upstream's host name did not resolve.
+/// The resolver's failure: a host name, the upstream's or the proxy's, did
+/// not resolve.
 #[derive(Debug)]
 pub(crate) struct Unresolved(pub(crate) io::Error);
 
 impl fmt::Display for Unresolved {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("upstream host name did not resolve")
+        f.write_str("the host name did not resolve")
     }
 }
 
@@ -246,6 +255,9 @@ fn connect_link(e: &(dyn Error + 'static)) -> Option<UpstreamError> {
     }
     if e.is::<rustls::Error>() {
         return Some(UpstreamError::ConnectTls);
+    }
+    if e.is::<NoTunnel>() {
+        return Some(UpstreamError::ConnectProxy);
     }
     let io = e.downcast_ref::<io::Error>()?;
     match io.kind() {
@@ -401,6 +413,7 @@ mod tests {
             UpstreamError::ConnectUnreachable,
             UpstreamError::ConnectTimeout,
             UpstreamError::ConnectTls,
+            UpstreamError::ConnectProxy,
             UpstreamError::ConnectOther,
             UpstreamError::Timeout,
             UpstreamError::Closed,
@@ -450,7 +463,7 @@ mod tests {
     /// The message log's chain names each link once, through I/O errors
     /// that wrap another.
     #[test]
-    fn an_unclassified_error_is_logged_as_its_chain() {
+    fn an_error_is_explained_by_its_chain() {
         #[derive(Debug)]
         struct Outer(io::Error);
         impl fmt::Display for Outer {
@@ -466,6 +479,6 @@ mod tests {
         let inner = io::Error::other("socket is not connected");
         let e = Outer(io::Error::other(inner));
         assert_eq!(error_chain(&e), "connection error: socket is not connected");
-        assert_eq!(unclassified(UpstreamError::Other, &e), UpstreamError::Other);
+        assert_eq!(explained(UpstreamError::Other, &e), UpstreamError::Other);
     }
 }

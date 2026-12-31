@@ -1,7 +1,8 @@
 //! `wye start`, `wye status` and `wye stop`, with a stand-in for the service
 //! manager of this system. It starts and stops a real gateway from the
-//! definition that Wye writes. The commands run with nothing else on their
-//! `PATH`, so they can't reach the service of the person who runs the tests.
+//! definition that Wye writes, with no more variables than that names. The
+//! commands run with nothing else on their `PATH`, so they can't reach the
+//! service of the person who runs the tests.
 
 use std::{io::Write, net::TcpListener, os::unix::fs::PermissionsExt, process::Output};
 
@@ -23,8 +24,11 @@ bootout)
 bootstrap)
     [ -f "$HOME/pid" ] && { echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; }
     program=$(/usr/bin/sed -n 's:^    <string>\(/.*\)</string>$:\1:p' "$3")
-    log=$(/usr/bin/sed -n 's:.*<key>StandardErrorPath</key><string>\(.*\)</string>$:\1:p' "$3")
-    "$program" serve < /dev/null >> "$log" 2>&1 &
+    set -- "$program" "$3" $(
+        /usr/bin/sed -n 's:^    <key>\(.*\)</key><string>\(.*\)</string>$:\1=\2:p' "$3")
+    log=$(/usr/bin/sed -n 's:.*<key>StandardErrorPath</key><string>\(.*\)</string>$:\1:p' "$2")
+    shift 2
+    /usr/bin/env -i HOME="$HOME" "$@" "$program" serve < /dev/null >> "$log" 2>&1 &
     echo $! > "$HOME/pid";;
 esac
 "#;
@@ -45,7 +49,8 @@ restart)
     [ -f "$HOME/pid" ] && stop
     program=$(/usr/bin/sed -n 's:^ExecStart=\(.*\) serve$:\1:p' "$unit")
     log=$(/usr/bin/sed -n 's:^StandardError=append\:::p' "$unit")
-    "$program" serve < /dev/null >> "$log" 2>&1 &
+    set -- $(/usr/bin/sed -n 's:^Environment="\(.*\)"$:\1:p' "$unit")
+    /usr/bin/env -i HOME="$HOME" "$@" "$program" serve < /dev/null >> "$log" 2>&1 &
     echo $! > "$HOME/pid";;
 esac
 "#;
@@ -201,8 +206,8 @@ fn a_gateway_is_started_shown_and_stopped() {
     let status = machine.says(&["status"], 0);
     assert!(
         status.ends_with(
-            "\nThe program has changed, or how long the gateway may take to stop. `wye start` \
-             restarts it.\n"
+            "\nThe program has changed, or the proxy that your shell names, or how long the \
+             gateway may take to stop. `wye start` restarts it.\n"
         ),
         "{status}"
     );
@@ -251,6 +256,44 @@ fn a_gateway_is_started_shown_and_stopped() {
             log.len()
         )
     });
+}
+
+/// The gateway keeps the proxy of the shell that `wye start` ran in.
+#[test]
+fn a_gateway_in_the_background_goes_through_the_shells_proxy() {
+    let machine = Machine::new();
+    let behind = |command: &str| {
+        let output = machine
+            .command(&[command])
+            .env("HTTPS_PROXY", "http://me:secret@127.0.0.1:9")
+            .env("no_proxy", "a.example b.example")
+            .output()
+            .unwrap();
+        out(&output)
+    };
+    let row = "  Proxy      http://127.0.0.1:9\n";
+    let started = behind("start");
+    assert!(started.contains(row), "{started}");
+    let definition = std::fs::read_to_string(machine.definition()).unwrap();
+    assert!(
+        definition.contains("me:secret@") && definition.contains("a.example,b.example"),
+        "{definition}"
+    );
+    let mode = std::fs::metadata(machine.definition()).unwrap();
+    assert_eq!(mode.permissions().mode() & 0o777, 0o600);
+    let status = behind("status");
+    assert!(
+        status.contains(row) && !status.contains("has changed"),
+        "{status}"
+    );
+
+    let elsewhere = machine.says(&["status"], 0);
+    assert!(
+        elsewhere.contains(row) && elsewhere.contains("the proxy that your shell names"),
+        "{elsewhere}"
+    );
+    let restarted = machine.says(&["start"], 0);
+    assert!(!restarted.contains("Proxy"), "{restarted}");
 }
 
 /// A `wye serve` in a terminal, or any other program, may have the address.

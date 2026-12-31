@@ -79,9 +79,9 @@ stream_idle_timeout = "2m"
 # `auto` uses HTTP/2 if the provider has it. `1.1` opens a connection for each
 # request at a time, which can make large uploads faster.
 http_version = "auto"
-# Certificates to trust besides the public ones built into Wye, for a company
-# proxy that opens encrypted traffic. Wye doesn't read `HTTPS_PROXY`, so the
-# traffic has to reach the proxy by itself.
+# Certificates to trust besides the public ones built into Wye, for a [company
+# proxy](https://askrid.github.io/wye/docs/providers/#behind-a-company-proxy)
+# that opens encrypted traffic.
 #ca_file = "corporate-ca.pem"
 
 # Who may use the gateway. Without this section, Wye serves every program on

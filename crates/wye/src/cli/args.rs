@@ -52,6 +52,7 @@ const ENVIRONMENT: &str = "Environment:
   WYE_HOME     Your files, the config among them (default: ~/.wye)
   WYE_URL      Another gateway for run and status (default: this machine's)
   WYE_TOKEN    The gateway token for run and explain
+  HTTPS_PROXY  The proxy to other machines, except to those in NO_PROXY
   NO_COLOR     No color, even on a terminal
 ";
 

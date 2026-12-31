@@ -114,6 +114,8 @@ pub struct Definition {
     pub program: PathBuf,
     /// `$WYE_HOME`, if it is set.
     pub wye_home: Option<PathBuf>,
+    /// The variables that name the proxy, if there is one.
+    pub proxy: Vec<(&'static str, String)>,
     /// The message log, where its stderr is appended. Its stdout goes there
     /// too: it writes nothing there, and what it ever did would be a message
     /// worth keeping beside the others.
@@ -133,17 +135,18 @@ impl Definition {
         let program = text(&self.program)?;
         let messages = text(&self.messages)?;
         let wye_home = self.wye_home.as_deref().map(text).transpose()?;
+        let wye_home = wye_home.map(|home| ("WYE_HOME", home));
+        let variables = wye_home.iter().chain(&self.proxy);
         let stop_secs = self.stop_secs;
         Ok(match manager {
             Manager::Launchd => {
                 let (program, messages) = (xml(&program), xml(&messages));
-                let environment = wye_home.map_or(String::new(), |home| {
-                    format!(
-                        "\x20 <key>EnvironmentVariables</key>\n\x20 <dict>\n\
-                         \x20   <key>WYE_HOME</key><string>{}</string>\n\x20 </dict>\n",
-                        xml(&home)
-                    )
-                });
+                let variables: String = variables
+                    .map(|(name, value)| {
+                        let value = xml(value);
+                        format!("\x20   <key>{name}</key><string>{value}</string>\n")
+                    })
+                    .collect();
                 format!(
                     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
                      <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
@@ -154,7 +157,7 @@ impl Definition {
                      \x20 <key>ProgramArguments</key>\n\x20 <array>\n\
                      \x20   <string>{program}</string>\n\x20   <string>serve</string>\n\
                      \x20 </array>\n\
-                     {environment}\
+                     \x20 <key>EnvironmentVariables</key>\n\x20 <dict>\n{variables}\x20 </dict>\n\
                      \x20 <key>RunAtLoad</key><true/>\n\x20 <key>KeepAlive</key><true/>\n\
                      \x20 <key>StandardOutPath</key><string>{messages}</string>\n\
                      \x20 <key>StandardErrorPath</key><string>{messages}</string>\n\
@@ -178,14 +181,17 @@ impl Definition {
                     Ok(path.replace('%', "%%"))
                 };
                 let (program, messages) = (word(program)?, word(messages)?);
-                let environment = match wye_home {
-                    Some(home) => format!("Environment=WYE_HOME={}\n", word(home)?),
-                    None => String::new(),
-                };
+                // Here it takes any value, in quotes.
+                let variables: String = variables
+                    .map(|(name, value)| {
+                        let value = value.replace('\\', "\\\\").replace('"', "\\\"");
+                        format!("Environment=\"{name}={}\"\n", value.replace('%', "%%"))
+                    })
+                    .collect();
                 format!(
                     "# {MARK} start; wye stop removes it.\n\
                      [Unit]\nDescription=Wye gateway\n\n\
-                     [Service]\nExecStart={program} serve\n{environment}\
+                     [Service]\nExecStart={program} serve\n{variables}\
                      Restart=on-failure\n\
                      StandardOutput=append:{messages}\nStandardError=append:{messages}\n\
                      TimeoutStopSec={stop_secs}\nLimitNOFILE={OPEN_FILES}\n\n\
@@ -211,9 +217,21 @@ mod tests {
         Definition {
             program: format!("{home}/.local/bin/wye").into(),
             wye_home: None,
+            proxy: Vec::new(),
             messages: format!("{home}/.wye/wye.log").into(),
             stop_secs: 35,
         }
+    }
+
+    /// One whose password has whatever a manager could read as its own.
+    fn odd_proxy() -> Vec<(&'static str, String)> {
+        vec![
+            (
+                "HTTPS_PROXY",
+                "http://a%40b:<$x'\"\\>&@proxy.example".into(),
+            ),
+            ("NO_PROXY", "a.example,.b.example".into()),
+        ]
     }
 
     #[test]
@@ -222,7 +240,8 @@ mod tests {
         for part in [
             "<!-- Written by wye start; wye stop removes it. -->\n",
             "  <array>\n    <string>/Users/a&amp;b/.local/bin/wye</string>\n    \
-             <string>serve</string>\n  </array>\n  <key>RunAtLoad</key><true/>\n",
+             <string>serve</string>\n  </array>\n",
+            "  <key>EnvironmentVariables</key>\n  <dict>\n  </dict>\n",
             "<key>StandardOutPath</key><string>/Users/a&amp;b/.wye/wye.log</string>\n",
             "<key>StandardErrorPath</key><string>/Users/a&amp;b/.wye/wye.log</string>\n",
             "<key>ExitTimeOut</key><integer>35</integer>\n",
@@ -236,19 +255,23 @@ mod tests {
         }
         let moved = Definition {
             wye_home: Some("/srv/<wye>".into()),
+            proxy: odd_proxy(),
             ..definition("/Users/a")
         };
         let plist = moved.text(Manager::Launchd).unwrap();
-        assert!(
-            plist.contains("    <key>WYE_HOME</key><string>/srv/&lt;wye&gt;</string>\n"),
-            "{plist}"
-        );
+        let variables = "  <key>EnvironmentVariables</key>\n  <dict>\n    \
+             <key>WYE_HOME</key><string>/srv/&lt;wye&gt;</string>\n    \
+             <key>HTTPS_PROXY</key>\
+             <string>http://a%40b:&lt;$x'\"\\&gt;&amp;@proxy.example</string>\n    \
+             <key>NO_PROXY</key><string>a.example,.b.example</string>\n  </dict>\n";
+        assert!(plist.contains(variables), "{plist}");
     }
 
     #[test]
     fn systemd_gets_a_unit() {
         let moved = Definition {
             wye_home: Some("/srv/wye".into()),
+            proxy: odd_proxy(),
             ..definition("/home/a%b")
         };
         assert_eq!(
@@ -256,7 +279,9 @@ mod tests {
             "# Written by wye start; wye stop removes it.\n\
              [Unit]\nDescription=Wye gateway\n\n\
              [Service]\nExecStart=/home/a%%b/.local/bin/wye serve\n\
-             Environment=WYE_HOME=/srv/wye\nRestart=on-failure\n\
+             Environment=\"WYE_HOME=/srv/wye\"\n\
+             Environment=\"HTTPS_PROXY=http://a%%40b:<$x'\\\"\\\\>&@proxy.example\"\n\
+             Environment=\"NO_PROXY=a.example,.b.example\"\nRestart=on-failure\n\
              StandardOutput=append:/home/a%%b/.wye/wye.log\n\
              StandardError=append:/home/a%%b/.wye/wye.log\n\
              TimeoutStopSec=35\nLimitNOFILE=65536\n\n\

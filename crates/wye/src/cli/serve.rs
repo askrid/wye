@@ -11,7 +11,9 @@ use super::{
     files::{self, Found},
 };
 use crate::{
-    LISTENING, STOPPED, message, server,
+    LISTENING, STOPPED, THROUGH, message,
+    proxy::Proxy,
+    server,
     startup::cannot_listen,
     usage_log::{UsageFile, UsageOut},
 };
@@ -36,7 +38,8 @@ pub fn run(parsed: &Parsed<'_>, env: impl Env + Copy + Send + 'static) -> Exit {
 }
 
 fn serve(parsed: &Parsed<'_>, env: impl Env + Copy + Send + 'static) -> Result<(), Box<dyn Error>> {
-    let mut config_files = ConfigFiles::new(files::config_path(parsed, &env)?);
+    let proxy = Proxy::from_env(env)?;
+    let mut config_files = ConfigFiles::new(files::config_path(parsed, &env)?, proxy.clone());
     let (found, gateway) = config_files.gateway(|| Found::new(parsed, &env))?;
     let (usage_out, usage_shown) = match parsed.value("usage-log") {
         Some("-") => (UsageOut::Stream(tokio::io::stdout()), "stdout".to_owned()),
@@ -61,7 +64,7 @@ fn serve(parsed: &Parsed<'_>, env: impl Env + Copy + Send + 'static) -> Result<(
             .await
             .map_err(|e| cannot_listen(listen, &e))?;
         message(format_args!(
-            "{LISTENING}http://{} (version {}, {} {}, usage log {usage_shown})",
+            "{LISTENING}http://{} (version {}, {} {}, usage log {usage_shown}{})",
             listener.local_addr()?,
             env!("CARGO_PKG_VERSION"),
             if found.written {
@@ -70,6 +73,7 @@ fn serve(parsed: &Parsed<'_>, env: impl Env + Copy + Send + 'static) -> Result<(
                 "no config at"
             },
             files::tilde(&found.path, &env),
+            proxy.map_or(String::new(), |proxy| format!("{THROUGH}{proxy}")),
         ));
         let (gateways, current) = watch::channel(Arc::new(gateway));
         // A thread of its own, because a file on a disk that hangs would hold

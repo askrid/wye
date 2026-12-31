@@ -9,18 +9,25 @@ use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::client::legacy::connect::HttpConnector;
 use rustls::{ClientConfig, RootCertStore, pki_types::CertificateDer};
 
-use crate::StartupError;
+use crate::{
+    StartupError,
+    proxy::{Proxy, ViaProxy},
+};
 
 /// An HTTP/1.1 client connector for `http` and `https` URLs, trusting
-/// `extra_roots` besides the built-in roots.
+/// `extra_roots` besides the built-in roots, and going through `proxy` where
+/// it leads.
 pub(crate) fn https_connector(
     extra_roots: &[CertificateDer<'static>],
-) -> Result<HttpsConnector<HttpConnector>, StartupError> {
+    proxy: Option<Arc<Proxy>>,
+) -> Result<HttpsConnector<ViaProxy<HttpConnector>>, StartupError> {
+    let mut http = HttpConnector::new();
+    http.enforce_http(false);
     Ok(HttpsConnectorBuilder::new()
         .with_tls_config(client_config(extra_roots)?)
         .https_or_http()
         .enable_http1()
-        .build())
+        .wrap_connector(ViaProxy::new(http, proxy)))
 }
 
 /// Built-in web PKI roots plus the configured extra roots.

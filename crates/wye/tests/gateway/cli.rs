@@ -19,10 +19,12 @@ const OUTPUT_WAIT: Duration = Duration::from_secs(30);
 const STOPPING: &str =
     "wye: stopping; open requests have 30s to finish (a second Ctrl-C ends them now)";
 
-/// `wye`, without the caller's gateway and token.
+/// `wye`, without the caller's gateway, token and proxy.
 pub(super) fn wye() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_wye"));
-    command.env_remove("WYE_URL").env_remove("WYE_TOKEN");
+    for name in ["WYE_URL", "WYE_TOKEN", "HTTPS_PROXY", "https_proxy"] {
+        command.env_remove(name);
+    }
     command
 }
 
@@ -69,7 +71,7 @@ impl Running {
 
     /// The first line `wye serve` writes on stderr, and the address it says
     /// it listens on.
-    fn listening(&mut self) -> (String, SocketAddr) {
+    pub(super) fn listening(&mut self) -> (String, SocketAddr) {
         let message = self.stderr_line();
         let addr = listens_on(&message);
         (message, addr)

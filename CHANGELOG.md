@@ -26,6 +26,7 @@
 - Costs need no prices in the config. Wye knows what Anthropic and OpenAI charged for their models on December 31, 2026, and uses the prices in `[pricing]` before these. Bedrock's prices still have to be in the config, since AWS sets them. An entry covers a model's dated versions too, such as `claude-haiku-4-5-20251001`. A request whose answer has no token counts, such as an error, no longer has a `cost_status`.
 - `wye report` has a table by model and one by caller, and names the list of prices it used.
 - `wye run` offers to start the gateway when none runs.
+- The gateway goes through a company proxy if `HTTPS_PROXY` names one, except to the hosts in `NO_PROXY`. `wye start` takes both from the shell it runs in. Wye 0.2 ignored them, so if your shell has them, requests take another way after the update.
 - If your shell names a company proxy, such as in `HTTPS_PROXY`, `wye run` puts the gateway's address into the program's `NO_PROXY`. Without that, Claude Code and several others send the proxy what is meant for the gateway, with your login in it.
 - `wye run` no longer starts a program with a token in `WYE_TOKEN` that the gateway refuses. The program used to start, and then show the refusal to every prompt.
 - Breaking, installer: it's now short enough to read first. It leaves only the program, and a line in your shell's profile if your shell doesn't look in `~/.local/bin` yet. `XDG_BIN_HOME` picks another folder, in place of `WYE_INSTALL_DIR`. What the old one left in `~/.config/wye` can go.

@@ -4,7 +4,7 @@ use super::*;
 
 /// The report on what `config` needs, and whether all of it is there.
 async fn services(config: &Config, dir: &Path) -> (String, bool) {
-    report(&super::services(config, dir).await)
+    report(&super::services(config, dir, None).await)
 }
 
 #[tokio::test]

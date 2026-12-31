@@ -12,7 +12,7 @@ I would like to build these in this order:
 4. **Tests with the real services.** Claude Code with a claude.ai login is the only setup that has run against its provider so far. API keys, the other agents, Bedrock and Claude Platform on AWS each need a real session. They'd also show whether a provider ever bills a request it answered with a 429 or a 529. Failover assumes that none does.
 5. **A limit on the price of one request.** A token is at least one byte of text, so the size of a request, the context window and the output limit give a price it can't exceed. That's a guard against a runaway request. The real price is often ten times lower, since most input comes from the cache.
 6. **A Compose example**, and later a Helm chart.
-7. **Vertex AI, and AWS credentials** in place of Bedrock keys.
+7. **Vertex AI, and AWS credentials** in place of Bedrock keys. Vertex wants the model in the URL and `anthropic_version` in the body, so Wye has to cut one field and add another.
 
 ## Smaller things
 

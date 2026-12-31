@@ -104,6 +104,25 @@ wye explain -H 'x-session-id: <id>' request.json
 
 When you add or remove a provider, or change its `id`, `models` or `weight`, some sessions move to another one, and each pays for its whole context again. For 400,000 tokens of Opus 5.6 that's $2.00 to $3.20, where reading them from the cache costs $0.08.
 
+## Behind a company proxy
+
+If `HTTPS_PROXY` names a proxy, the gateway uses it for every connection to another machine, except to the hosts in `NO_PROXY`. curl and many agents read the same variables, so in a company your shell may have them already. Wye 0.2 ignores them.
+
+```bash
+export HTTPS_PROXY=http://proxy.example.com:3128
+export NO_PROXY=.example.com,10.0.0.0/8
+wye check
+wye start
+```
+
+`wye check` tries the way through the proxy. `wye start` gives both variables to the gateway in the background, which keeps them until you run `wye start` again. In a container, `-e HTTPS_PROXY -e NO_PROXY` passes them on.
+
+The proxy learns which provider Wye talks to, but it can't read the requests. Some proxies do open encrypted traffic, and encrypt it again with a certificate of the company. Name that certificate in [`ca_file`](config.md) for each provider. If your shell has `NODE_EXTRA_CA_CERTS`, that's the file.
+
+The address can hold a name and a password, as in `http://alice:secret@proxy.example.com:3128`. Wye can't use a SOCKS proxy, or one that asks for a Windows sign-in (NTLM or Kerberos). For the second kind there is [Px](https://github.com/genotrance/px), which runs on your machine and signs in for you, so `HTTPS_PROXY` names Px instead.
+
+I tried this with [mitmproxy](https://mitmproxy.org), but I don't work behind a company proxy myself. If yours gives you trouble, please [tell me](https://github.com/askrid/wye/issues).
+
 ## The providers
 
 - `anthropic` is Anthropic, or with a `base_url` any service that has its API. Wye sends the key as `x-api-key`. If your key isn't tied to a workspace, set `workspace_id`, which Wye 0.2 doesn't have here. In 0.2, an entry without `provider` is this one.
@@ -113,4 +132,4 @@ When you add or remove a provider, or change its `id`, `models` or `weight`, som
 
 I haven't yet run Claude Platform on AWS or Bedrock against the real services, and I haven't tried Microsoft Foundry on Azure at all. With Ollama, I've had answers from a small model in Claude Code, Codex, Goose and Aider. At OpenRouter, Groq, Google's Gemini API and ten more I've only run `wye check`, which found the address right. Google's Vertex AI is [planned](roadmap.md#next).
 
-A provider that gets your own login can't share a model with another. If `wye init` set you up that way, a second provider for the same models means giving Wye an API key for the first as well. When Wye runs as a service, put the keys in files, as in `provider_key = { file = "anthropic.key" }`, since a service doesn't see the variables in your shell.
+A provider that gets your own login can't share a model with another. If `wye init` set you up that way, a second provider for the same models means giving Wye an API key for the first as well. When Wye runs as a service, put the keys in files, as in `provider_key = { file = "anthropic.key" }`, since a service doesn't get the keys in your shell's variables.

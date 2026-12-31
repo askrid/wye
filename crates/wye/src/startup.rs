@@ -4,6 +4,7 @@
 use std::{
     fmt,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use gateway_core::{
@@ -13,6 +14,8 @@ use gateway_core::{
 use rustls::pki_types::{CertificateDer, pem::PemObject};
 
 use http::{HeaderMap, HeaderValue};
+
+use crate::proxy::Proxy;
 
 /// Failures that prevent the gateway from starting.
 #[derive(Debug)]
@@ -97,7 +100,8 @@ impl StartupError {
     }
 }
 
-/// The secrets and files that a config references, loaded with it.
+/// What a gateway needs besides its config: the secrets and files that the
+/// config references, loaded with it, and the way out of this network.
 #[derive(Debug)]
 pub struct Resources {
     /// One per upstream, in `Routes::upstreams` order: the Anthropic
@@ -107,6 +111,8 @@ pub struct Resources {
     pub verifier: Option<Verifier>,
     /// Extra headers for OTLP export requests, from `telemetry.otlp_headers`.
     pub otlp_headers: HeaderMap,
+    /// The proxy that leads to the providers and the collector, if any.
+    pub proxy: Option<Arc<Proxy>>,
 }
 
 /// What one upstream's configuration references.
@@ -130,7 +136,11 @@ impl UpstreamResources {
 
 impl Resources {
     /// Loads what `config` references. Relative paths resolve against `config_dir`.
-    pub fn resolve(config: &Config, config_dir: &Path) -> Result<Self, StartupError> {
+    pub fn resolve(
+        config: &Config,
+        config_dir: &Path,
+        proxy: Option<Arc<Proxy>>,
+    ) -> Result<Self, StartupError> {
         let mut upstreams = Vec::with_capacity(config.routes.upstreams().count());
         for upstream in config.routes.upstreams() {
             let located = |e: StartupError| e.in_upstream(upstream);
@@ -150,6 +160,7 @@ impl Resources {
             upstreams,
             verifier: verifier(config, config_dir)?,
             otlp_headers,
+            proxy,
         })
     }
 
@@ -449,7 +460,7 @@ fn parse_headers(spec: &str) -> Option<HeaderMap> {
 }
 
 /// `text` with every `%` and two hex digits replaced by the byte they name.
-fn percent_decoded(text: &str) -> Vec<u8> {
+pub(crate) fn percent_decoded(text: &str) -> Vec<u8> {
     let mut parts = text.split('%');
     let mut out = parts.next().unwrap_or_default().as_bytes().to_vec();
     for part in parts {
@@ -497,7 +508,7 @@ mod tests {
             .unwrap()
         };
         let error = |upstream: &str| {
-            Resources::resolve(&config(upstream), Path::new("/nonexistent-wye-dir"))
+            Resources::resolve(&config(upstream), Path::new("/nonexistent-wye-dir"), None)
                 .unwrap_err()
                 .to_string()
         };
@@ -510,7 +521,7 @@ mod tests {
         );
         // Its certificates are read here and used only by the connections.
         let config = config("id = \"b\"\nprovider_key = \"caller\"");
-        let mut resources = Resources::resolve(&config, Path::new("")).unwrap();
+        let mut resources = Resources::resolve(&config, Path::new(""), None).unwrap();
         resources.upstreams[0].extra_roots = vec![vec![0].into()];
         let ca = crate::Gateway::new(&config, resources).err().unwrap();
         assert!(
@@ -532,11 +543,13 @@ mod tests {
         )
         .unwrap();
         std::fs::write(dir.join("otlp.headers"), "api-key=secret\n").unwrap();
-        let resources = Resources::resolve(&config, &dir).unwrap();
+        let resources = Resources::resolve(&config, &dir, None).unwrap();
         assert_eq!(resources.otlp_headers["api-key"], "secret");
 
         std::fs::remove_file(dir.join("otlp.headers")).unwrap();
-        let missing = Resources::resolve(&config, &dir).unwrap_err().to_string();
+        let missing = Resources::resolve(&config, &dir, None)
+            .unwrap_err()
+            .to_string();
         assert!(
             missing.starts_with(&format!(
                 "telemetry: otlp_headers {}: ",

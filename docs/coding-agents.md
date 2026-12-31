@@ -35,7 +35,7 @@ The files below hold only what Wye needs, and for some agents a line that puts t
 
 After your first prompt, `wye report` should show a request. If it doesn't, the agent still goes straight to the provider. Some do that without a word when you only set `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL`.
 
-If your shell names a company proxy, in `HTTPS_PROXY` or `HTTP_PROXY`, set `NO_PROXY=127.0.0.1` too. Several agents, Claude Code among them, otherwise send that proxy what is meant for Wye, with your login in it. `wye run` sets it for the program that it starts.
+If your shell names [a company proxy](providers.md#behind-a-company-proxy), in `HTTPS_PROXY` or `HTTP_PROXY`, set `NO_PROXY=127.0.0.1` too. Several agents, Claude Code among them, otherwise send that proxy what is meant for Wye, with your login in it. `wye run` sets it for the program that it starts.
 
 ## Aider
 

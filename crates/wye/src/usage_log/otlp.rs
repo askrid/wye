@@ -34,7 +34,10 @@ use tokio::{sync::mpsc, task::JoinHandle};
 mod encode;
 
 use super::Line;
-use crate::{StartupError, error_chain, message};
+use crate::{
+    StartupError, error_chain, message,
+    proxy::{Proxy, ViaProxy},
+};
 use encode::{Hex, write_log_record, write_record_attributes, write_span};
 pub(super) use encode::{Value, write_attributes};
 
@@ -45,7 +48,7 @@ const EXPORT_QUEUE: usize = 8;
 /// One export attempt; a slower collector loses the batch.
 const EXPORT_TIMEOUT: Duration = Duration::from_secs(10);
 
-type ExportClient = Client<HttpsConnector<HttpConnector>, Full<Bytes>>;
+type ExportClient = Client<HttpsConnector<ViaProxy<HttpConnector>>, Full<Bytes>>;
 
 /// Where and how usage records are exported, resolved from the config.
 pub(crate) struct OtlpTarget {
@@ -64,10 +67,12 @@ pub(crate) struct OtlpTarget {
 }
 
 impl OtlpTarget {
-    /// The export client trusts `extra_roots`, as the upstream connections do.
+    /// The export client trusts `extra_roots` and goes through `proxy`, as
+    /// the upstream connections do.
     pub(crate) fn new(
         telemetry: &Telemetry,
         extra_roots: &[CertificateDer<'static>],
+        proxy: Option<Arc<Proxy>>,
         headers: HeaderMap,
     ) -> Result<Self, StartupError> {
         // Without a name of its own, a backend takes the counters of several
@@ -110,7 +115,7 @@ impl OtlpTarget {
             traces_uri: telemetry.otlp_traces_uri.clone(),
             headers,
             client: Client::builder(TokioExecutor::new())
-                .build(crate::tls::https_connector(extra_roots)?),
+                .build(crate::tls::https_connector(extra_roots, proxy)?),
             resource: resource.into(),
         })
     }

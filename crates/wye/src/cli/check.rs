@@ -12,7 +12,7 @@
 //! changed since another config. Every check runs, so one pass lists every
 //! problem.
 
-use std::{path::Path, time::Instant};
+use std::{path::Path, sync::Arc, time::Instant};
 
 use gateway_core::{
     config::{Config, ProviderKey, Secret, Upstream},
@@ -30,6 +30,7 @@ use super::{
     text::plural,
 };
 use crate::{
+    proxy::Proxy,
     startup::{open_to_others, otlp_headers, upstream_auth, upstream_roots, verifier},
     utc,
 };
@@ -52,8 +53,12 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
     let mut checks = vec![Ok(found.shown(env))];
     checks.extend(key_sets(config, dir));
     if !parsed.flag("offline") {
+        let proxy = Proxy::from_env(env).unwrap_or_else(|why| {
+            checks.push(Err(why));
+            None
+        });
         let runtime = super::current_thread().map_err(|e| e.to_string())?;
-        checks.extend(runtime.block_on(services(config, dir)));
+        checks.extend(runtime.block_on(services(config, dir, proxy.as_ref())));
     }
     let tests = dir.join(POLICY_TESTS_DIR);
     checks.extend(policy_tests::run(config, &tests, utc::now())?);
@@ -107,13 +112,13 @@ fn key_sets(config: &Config, config_dir: &Path) -> Option<Check> {
 }
 
 /// What the gateway needs from outside, its keys and the services it sends
-/// to.
-async fn services(config: &Config, config_dir: &Path) -> Vec<Check> {
+/// to, through `proxy` where it leads.
+async fn services(config: &Config, config_dir: &Path, proxy: Option<&Arc<Proxy>>) -> Vec<Check> {
     let mut checks = Vec::new();
     for upstream in config.routes.upstreams() {
         let name = format!("upstream {}", upstream.id);
         checks.push(provider_key(&name, upstream, config_dir));
-        checks.push(reachable(&name, upstream, config_dir).await);
+        checks.push(reachable(&name, upstream, config_dir, proxy).await);
     }
     if let Some(telemetry) = &config.telemetry {
         if let Some(source) = &telemetry.otlp_headers {
@@ -127,7 +132,7 @@ async fn services(config: &Config, config_dir: &Path) -> Vec<Check> {
                     .map_err(|e| format!("telemetry: {e}")),
             );
         }
-        checks.push(collector(&telemetry.otlp_logs_uri, config, config_dir).await);
+        checks.push(collector(&telemetry.otlp_logs_uri, config, config_dir, proxy).await);
     }
     checks
 }
@@ -163,10 +168,15 @@ fn found(secret: &Secret, config_dir: &Path) -> Result<String, String> {
 /// The upstream answers where requests go, trusting its extra roots: at a
 /// path it doesn't have it answers 404, and otherwise with whatever it says
 /// to an empty request without a key.
-async fn reachable(name: &str, upstream: &Upstream, config_dir: &Path) -> Check {
+async fn reachable(
+    name: &str,
+    upstream: &Upstream,
+    config_dir: &Path,
+    proxy: Option<&Arc<Proxy>>,
+) -> Check {
     let named = |e: String| format!("{name}: {e}");
     let roots = upstream_roots(upstream, config_dir).map_err(|e| named(e.to_string()))?;
-    let checker = Checker::new(&roots).map_err(named)?;
+    let checker = Checker::new(&roots, proxy.cloned()).map_err(named)?;
     // Some services have only one of the OpenAI API's endpoints.
     let paths: &[&str] = match upstream.provider.route() {
         RouteId::Anthropic => &["/messages"],
@@ -176,10 +186,10 @@ async fn reachable(name: &str, upstream: &Upstream, config_dir: &Path) -> Check 
     for path in paths {
         url = format!("{}{path}", upstream.api_url());
         let uri = url.parse().map_err(|e| format!("{name}: {url}: {e}"))?;
-        let (status, ms) = answer(&checker, Method::POST, uri).await.map_err(named)?;
+        let (status, reached) = answer(&checker, Method::POST, uri).await.map_err(named)?;
         if status != StatusCode::NOT_FOUND {
             return Ok(format!(
-                "{name}: {url} reachable in {ms} ms (answered {}; any status but 404 will do)",
+                "{name}: {reached} (answered {}; any status but 404 will do)",
                 status.as_u16()
             ));
         }
@@ -192,7 +202,12 @@ async fn reachable(name: &str, upstream: &Upstream, config_dir: &Path) -> Check 
 
 /// The OTLP endpoint answers HTTP; any status will do. As for the export, it
 /// may have a certificate from any upstream's `ca_file`.
-async fn collector(uri: &Uri, config: &Config, config_dir: &Path) -> Check {
+async fn collector(
+    uri: &Uri,
+    config: &Config,
+    config_dir: &Path,
+    proxy: Option<&Arc<Proxy>>,
+) -> Check {
     let named = |e: String| format!("telemetry: {e}");
     // A file that can't be read is its upstream's problem.
     let upstreams = config.routes.upstreams();
@@ -200,24 +215,35 @@ async fn collector(uri: &Uri, config: &Config, config_dir: &Path) -> Check {
         .filter_map(|upstream| upstream_roots(upstream, config_dir).ok())
         .flatten()
         .collect();
-    let checker = Checker::new(&roots).map_err(named)?;
-    let (status, ms) = answer(&checker, Method::HEAD, uri.clone())
+    let checker = Checker::new(&roots, proxy.cloned()).map_err(named)?;
+    let (status, reached) = answer(&checker, Method::HEAD, uri.clone())
         .await
         .map_err(named)?;
     Ok(format!(
-        "telemetry: {uri} reachable in {ms} ms (HEAD answered {}; any status will do)",
+        "telemetry: {reached} (HEAD answered {}; any status will do)",
         status.as_u16()
     ))
 }
 
-/// The status of `method uri`, and after how many milliseconds it came.
-async fn answer(checker: &Checker, method: Method, uri: Uri) -> Result<(StatusCode, u128), String> {
+/// The status of `method uri`, and how it was reached.
+async fn answer(
+    checker: &Checker,
+    method: Method,
+    uri: Uri,
+) -> Result<(StatusCode, String), String> {
     let started = Instant::now();
     let request = Request::builder().method(method).uri(uri.clone());
-    match checker.ask(request).await {
-        Ok(answer) => Ok((answer.status(), started.elapsed().as_millis())),
-        Err(why) => Err(format!("{uri} unreachable: {why}")),
-    }
+    let answer = checker
+        .ask(request)
+        .await
+        .map_err(|why| format!("{uri} unreachable: {why}"))?;
+    let ms = started.elapsed().as_millis();
+    let through = checker.proxy_to(&uri);
+    let through = through.map_or(String::new(), |proxy| format!(" through {proxy}"));
+    Ok((
+        answer.status(),
+        format!("{uri} reachable in {ms} ms{through}"),
+    ))
 }
 
 #[cfg(test)]

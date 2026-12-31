@@ -9,6 +9,7 @@
 use std::{
     net::TcpListener,
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -22,7 +23,7 @@ use super::{
     text::{file_size, lasting},
 };
 use crate::{
-    Gateway, Resources,
+    Gateway, Proxy, Resources, proxy,
     startup::{cannot_listen, env_secrets},
     utc,
 };
@@ -118,7 +119,7 @@ impl<'a, E: Env> Start<'a, E> {
         let service = Service::new(env)?;
         let installed = service.installed()?;
         let found = Found::home(env)?;
-        check(&found)?;
+        check(&found, Proxy::from_env(env)?)?;
         let server = &found.config.server;
         let program = std::env::current_exe()
             .and_then(|path| path.canonicalize())
@@ -127,12 +128,13 @@ impl<'a, E: Env> Start<'a, E> {
         let definition = Definition {
             program: program.clone(),
             wye_home: wye_home.map_err(|e| e.to_string())?,
+            proxy: proxy::variables(env),
             messages: service.messages.clone(),
             stop_secs: (server.drain_delay + server.shutdown_grace).as_secs() + STOP_MARGIN,
         }
         .text(service.manager)?;
         let url = local_url(server.listen);
-        let runs = answers(&url).is_ok();
+        let runs = answers(&url, env).is_ok();
         let (current, stopping) = match installed {
             Some((old, stopping)) => {
                 let running = messages::running(&messages::tail(&service.messages));
@@ -187,7 +189,7 @@ impl<'a, E: Env> Start<'a, E> {
             format!("{why}\n`wye serve` runs the gateway without a service, in a terminal")
         })?;
         let deadline = Instant::now() + START_WAIT;
-        while answers(&self.url).is_err() {
+        while answers(&self.url, service.env).is_err() {
             if Instant::now() > deadline {
                 let log = messages::tail(&service.messages);
                 let last = messages::last(&log).map_or(String::new(), |line| {
@@ -210,7 +212,7 @@ impl<'a, E: Env> Start<'a, E> {
 /// Whether the gateway can start in the background with this config, as far
 /// as that can be told before it listens: every file is usable, no secret
 /// comes from the environment, and this machine has the address.
-fn check(found: &Found) -> Result<(), String> {
+fn check(found: &Found, proxy: Option<Arc<Proxy>>) -> Result<(), String> {
     let config = &found.config;
     let variables = env_secrets(config);
     if !variables.is_empty() {
@@ -222,7 +224,7 @@ fn check(found: &Found) -> Result<(), String> {
             names.join(" and ")
         )));
     }
-    let resources = found.named(Resources::resolve(config, found.dir()))?;
+    let resources = found.named(Resources::resolve(config, found.dir(), proxy))?;
     found.named(Gateway::new(config, resources))?;
     // On any port, since a gateway that runs has the config's.
     let ip = config.server.listen.ip();
@@ -274,7 +276,7 @@ pub fn stop(env: &impl Env) -> Result<Exit, Error> {
     let service = Service::new(env)?;
     let Some((_, stopping)) = service.installed()? else {
         let url = own_url(env);
-        if answers(&url).is_ok() {
+        if answers(&url, env).is_ok() {
             return Err(format!(
                 "`wye start` didn't start the gateway at {url}. Stop it where you started it"
             )
@@ -301,7 +303,7 @@ pub fn stop(env: &impl Env) -> Result<Exit, Error> {
 /// are; [`Exit::ActOn`] when it doesn't.
 pub fn status(env: &impl Env) -> Result<Exit, Error> {
     let url = gateway_url(env);
-    let answer = answers(&url);
+    let answer = answers(&url, env);
     let exit = if answer.is_ok() {
         Exit::Done
     } else {
@@ -341,8 +343,8 @@ pub fn status(env: &impl Env) -> Result<Exit, Error> {
         match Start::new(env) {
             Ok(start) if start.runs && !start.current => {
                 say!(
-                    "\nThe program has changed, or how long the gateway may take to stop. \
-                     `wye start` restarts it."
+                    "\nThe program has changed, or the proxy that your shell names, or how long \
+                     the gateway may take to stop. `wye start` restarts it."
                 );
             }
             Ok(_) => {}
@@ -356,7 +358,8 @@ pub fn status(env: &impl Env) -> Result<Exit, Error> {
     Ok(exit)
 }
 
-/// The files of the gateway on this machine, a line for each.
+/// The files of the gateway on this machine, a line for each, and the proxy
+/// that it goes through.
 fn places(env: &impl Env) -> String {
     let mut out = String::new();
     let mut row = |label: &str, text: String| out.push_str(&format!("  {label:<11}{text}\n"));
@@ -385,6 +388,10 @@ fn places(env: &impl Env) -> String {
     }
     if let Some(service) = service.filter(|service| service.file.exists()) {
         row("Service", service.show(&service.file));
+        let running = messages::running(&messages::tail(&service.messages));
+        if let Some(proxy) = running.and_then(|gateway| gateway.proxy) {
+            row("Proxy", proxy);
+        }
     }
     out
 }
@@ -411,9 +418,8 @@ mod tests {
             );
             std::fs::write(dir.join("wye.toml"), text).unwrap();
             let home = dir.display().to_string();
-            check(&Found::home(&|name: &str| {
-                (name == "WYE_HOME").then(|| home.clone())
-            })?)
+            let found = Found::home(&|name: &str| (name == "WYE_HOME").then(|| home.clone()))?;
+            check(&found, None)
         };
         let key = "provider_key = { file = \"anthropic.key\" }";
         let headers = "otlp_headers = { file = \"otlp.headers\" }";

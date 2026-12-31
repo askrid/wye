@@ -14,7 +14,7 @@ There is no database and no admin page. Someone who takes over the machine gets 
 
 ## Where it connects
 
-Wye connects only to the providers in the config, and to your OpenTelemetry collector if you set one. It doesn't look for updates, report crashes or count its users, and no request can make it connect anywhere else.
+Wye connects only to the providers in the config, and to your OpenTelemetry collector if you set one. If `HTTPS_PROXY` is set, Wye goes there [through that proxy](providers.md#behind-a-company-proxy), which learns only their names unless you name its certificate in `ca_file`. Wye doesn't look for updates, report crashes or count its users, and no request can make it connect anywhere else.
 
 ## What the provider gets
 

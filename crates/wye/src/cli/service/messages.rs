@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 
-use crate::{LISTENING, STOPPED, utc};
+use crate::{LISTENING, STOPPED, THROUGH, utc};
 
 /// How much of the log's end is read.
 const TAIL: i64 = 1 << 20;
@@ -17,6 +17,8 @@ pub(super) struct Running {
     /// When it began to listen, in Unix seconds.
     pub since: u64,
     pub version: String,
+    /// The proxy it goes through, without a login.
+    pub proxy: Option<String>,
 }
 
 /// The end of the message log at `path`, as far as there is one.
@@ -39,10 +41,13 @@ pub(super) fn running(log: &str) -> Option<Running> {
         .rev()
         .map(|line| line.split_once("wye: ").unwrap_or_default())
         .find(|(_, message)| message.starts_with(LISTENING) || *message == STOPPED)?;
-    let (_, version) = message.split_once("(version ")?;
+    let (_, about) = message.strip_suffix(')')?.split_once("(version ")?;
     Some(Running {
         since: utc::from_stamp(time.trim_end())?,
-        version: version.split_once(',')?.0.to_owned(),
+        version: about.split_once(',')?.0.to_owned(),
+        proxy: about
+            .rsplit_once(THROUGH)
+            .map(|(_, proxy)| proxy.to_owned()),
     })
 }
 
@@ -61,12 +66,19 @@ mod tests {
                      config ~/.wye/wye.toml, usage log ~/.wye/usage.jsonl)\n";
         let stop = "2026-11-07T10:00:00Z wye: stopped\n";
         let failed = "2026-11-07T10:00:01Z wye: cannot listen on 127.0.0.1:9930\n";
-        let known = Some(Running {
-            since: 1_794_042_901,
-            version: "0.3.0".into(),
-        });
+        let known = |proxy: Option<&str>| {
+            Some(Running {
+                since: 1_794_042_901,
+                version: "0.3.0".into(),
+                proxy: proxy.map(str::to_owned),
+            })
+        };
+        let through = "http://proxy.example:3128";
+        let behind = start.replace(".jsonl)", &format!(".jsonl, proxy {through})"));
+        let (known, known_behind) = (known(None), known(Some(through)));
         for (log, expected) in [
             (start.to_owned(), &known),
+            (behind, &known_behind),
             (format!("{stop}{start}{failed}\n"), &known),
             (format!("{start}{stop}"), &None),
             (format!("{start}{stop}{failed}"), &None),

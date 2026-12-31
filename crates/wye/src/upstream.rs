@@ -60,6 +60,7 @@ use refusal::{RefusalSlot, Refusing, body_refusal};
 use crate::{
     StartupError, X_API_KEY,
     failover::FailoverBody,
+    proxy::{Proxy, ViaProxy},
     request_body::{ClientBody, RequestBody},
     scanned_body::{ScannedBody, UpgradeSlot},
     startup::UpstreamAuth,
@@ -70,7 +71,7 @@ pub(crate) type SendBody = FailoverBody<RequestBody<ClientBody>>;
 
 /// Sends a [`SendBody`], read for upgrade checks in passing.
 type UpstreamClient = Client<
-    ConnectTimeout<HttpsConnector<HttpConnector<Resolver>>>,
+    ConnectTimeout<HttpsConnector<ViaProxy<HttpConnector<Resolver>>>>,
     ScannedBody<Refusing<SendBody>>,
 >;
 
@@ -179,11 +180,13 @@ pub(crate) struct Upstream {
 
 impl Upstream {
     /// `config`'s upstream, presenting `auth` and trusting `extra_roots`
-    /// besides the built-in roots; its pooled connections age by `clock`.
+    /// besides the built-in roots, and reached through `proxy` if that leads
+    /// there; its pooled connections age by `clock`.
     pub(crate) fn new(
         config: &config::Upstream,
         auth: UpstreamAuth,
         extra_roots: &[CertificateDer<'static>],
+        proxy: Option<Arc<Proxy>>,
         clock: &PoolClock,
     ) -> Result<Self, StartupError> {
         let mut http = HttpConnector::new_with_resolver(Resolver::new());
@@ -191,6 +194,7 @@ impl Upstream {
         // Per address; ConnectTimeout bounds the whole connect, TLS included.
         http.set_connect_timeout(Some(config.connect_timeout));
         http.set_nodelay(true);
+        let http = ViaProxy::new(http, proxy);
         // Plain http is accepted by config validation only for loopback hosts.
         let protocols = HttpsConnectorBuilder::new()
             .with_tls_config(crate::tls::client_config(extra_roots)?)

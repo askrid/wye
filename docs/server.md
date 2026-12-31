@@ -48,7 +48,7 @@ A load balancer also answers with a 502 of its own [when it reuses a connection]
 
 ## Without a container
 
-[Install Wye](start.md) on the server and put the config there as `~/.wye/wye.toml`. [`wye start`](commands.md#wye-start) then runs the gateway as a systemd service that belongs to your user. The service can't see your shell's variables, so put each API key into a file next to the config, and name that file in `provider_key`.
+[Install Wye](start.md) on the server and put the config there as `~/.wye/wye.toml`. [`wye start`](commands.md#wye-start) then runs the gateway as a systemd service that belongs to your user. The service doesn't get the keys in your shell's variables, so put each API key into a file next to the config, and name that file in `provider_key`.
 
 If you have a service manager of your own, let it run `wye serve -c <config>`. The gateway writes its messages to stderr, and the usage log to `~/.wye/usage.jsonl` or to the file that `--usage-log` names. Each request in progress takes two open files, so raise the limit to 65536 with `ulimit -n` or its equivalent. `wye start` does that by itself.
 

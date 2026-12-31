@@ -11,6 +11,7 @@ mod gateway;
 mod gauge;
 mod idle;
 mod log_files;
+mod proxy;
 mod request_body;
 mod scanned_body;
 mod server;
@@ -24,8 +25,10 @@ mod utc;
 
 /// What the gateway says when it listens, and last of all when it has
 /// stopped. `wye start` and `wye status` look for both in the message log, to
-/// learn since when the gateway runs, and which version it is.
+/// learn since when the gateway runs, which version it is, and what proxy it
+/// goes through.
 const LISTENING: &str = "listening on ";
+const THROUGH: &str = ", proxy ";
 const STOPPED: &str = "stopped";
 
 /// Writes a line to the message log, the gateway's standard error. It begins
@@ -57,6 +60,7 @@ pub(crate) fn error_chain(error: &dyn std::error::Error) -> String {
 
 pub use cli::{CallerToken, explain, request_headers};
 pub use gateway::Gateway;
+pub use proxy::Proxy;
 pub use server::serve;
 pub(crate) use startup::StartupError;
 pub use startup::{Resources, UpstreamAuth, UpstreamResources, verifier};

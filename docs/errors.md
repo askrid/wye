@@ -19,7 +19,7 @@ jq -r 'select(.outcome != "completed")
 | Message | What to do |
 |---|---|
 | `the port is in use` | Another program has the port, or another gateway. Stop it, or change `listen` in the config |
-| `environment variable … is not set` | Set it where the gateway starts. In the background it doesn't get your shell's variables, so put the key in a file and write `provider_key = { file = "anthropic.key" }` |
+| `environment variable … is not set` | Set it where the gateway starts. In the background it doesn't get the keys in your shell's variables, so put yours in a file and write `provider_key = { file = "anthropic.key" }` |
 | `unknown field` | A name in the config is misspelt. The message has the line, and the names that exist |
 | `… is not a loopback address` | Only a gateway with [tokens](tokens.md) may listen beyond its own machine |
 
@@ -51,7 +51,8 @@ The caller sees only that it failed, as a 502, a 504 or an answer that breaks of
 
 | Value | What happened |
 |---|---|
-| `connect_dns` | The provider's name couldn't be looked up, usually because this machine is offline |
+| `connect_dns` | The provider's name couldn't be looked up. This machine may be offline, or only [a proxy](providers.md#behind-a-company-proxy) leads out of its network |
+| `connect_proxy` | The proxy in `HTTPS_PROXY` couldn't be reached, or refused to connect. The gateway's messages say which |
 | `connect_refused`, `connect_unreachable` | Nothing answers at that address, or no network leads there |
 | `connect_timeout` | No connection after 10 seconds |
 | `connect_tls` | The certificate isn't trusted, or the connection was cut before it was encrypted. If a company proxy opens encrypted traffic, name its certificate with `ca_file` |

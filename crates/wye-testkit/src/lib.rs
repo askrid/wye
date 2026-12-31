@@ -1,6 +1,7 @@
 //! Test and benchmark support shared by `wye`'s tests and `wye-bench`.
 //!
-//! - [`TestCa`]: a throwaway CA and a server certificate for `127.0.0.1`.
+//! - [`TestCa`]: a throwaway CA and a server certificate for `127.0.0.1` and
+//!   one name.
 //! - [`jwt`]: identity-provider signing keys, JWKS documents, and tokens.
 //! - [`spawn_upstream`]: a mock upstream over plain HTTP/1.1, or over TLS with
 //!   HTTP/2 or HTTP/1.1 negotiated by ALPN, like a real provider.
@@ -41,7 +42,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsAcceptor;
 
-/// A CA and a server certificate it signed for `127.0.0.1`.
+/// A CA and a server certificate it signed for `127.0.0.1` and [`Self::NAME`].
 pub struct TestCa {
     ca_cert: CertificateDer<'static>,
     ca_pem: String,
@@ -49,6 +50,9 @@ pub struct TestCa {
 }
 
 impl TestCa {
+    /// A name that resolves nowhere (RFC 6761), so only a proxy leads to it.
+    pub const NAME: &str = "provider.invalid";
+
     /// A fresh CA and server certificate, whose server negotiates HTTP/2 or
     /// HTTP/1.1 by ALPN.
     pub fn generate() -> Self {
@@ -67,7 +71,8 @@ impl TestCa {
 
         let server_key = KeyPair::generate().expect("server key");
         let mut server_params =
-            CertificateParams::new(vec!["127.0.0.1".to_owned()]).expect("server params");
+            CertificateParams::new(["127.0.0.1", Self::NAME].map(str::to_owned))
+                .expect("server params");
         server_params
             .distinguished_name
             .push(DnType::CommonName, "127.0.0.1");
