@@ -292,6 +292,7 @@ impl Explanation {
         api: Api,
         checks: &BodyChecks<'_>,
         identity: Option<&Identity>,
+        headers: &HeaderMap,
         body: &[u8],
     ) -> Stage<Option<String>> {
         let configured = config.auth.as_ref().and_then(|a| a.models.as_deref());
@@ -307,6 +308,9 @@ impl Explanation {
                     .into(),
             );
             return Ok(None);
+        }
+        if let Err(refusal) = admission::check_readable(headers) {
+            return Err(self.refuse_policy(&refusal));
         }
         // The server holds the body until its model is read, decides on what
         // it knows then, and checks the rest as it streams; explain reads the
@@ -573,7 +577,7 @@ pub fn explain(
             endpoint.generates,
             route.reads_model(),
         );
-        let sent = out.policy(config, api, &checks, identity.as_ref(), body)?;
+        let sent = out.policy(config, api, &checks, identity.as_ref(), &headers, body)?;
         let upstream = out.selection(route, sent, session, identity.as_ref())?;
         out.upstream(upstream, endpoint.path);
         out.model_and_price(config, upstream, api, checks.output_ceiling, body);

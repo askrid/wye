@@ -1,6 +1,6 @@
 //! Admission: what config and a gateway token decide about one request, from
-//! its headers ([`check_local_client`]) and its body, before and once its
-//! `model` is read ([`BodyChecks`]).
+//! its headers ([`check_local_client`], [`check_readable`]) and its body,
+//! before and once its `model` is read ([`BodyChecks`]).
 //!
 //! `serve` (`crates/wye/src/gateway.rs` and `gateway/admit.rs`) and `wye
 //! explain` both decide through these, so an offline answer cannot drift
@@ -11,7 +11,7 @@ use std::{fmt, sync::Arc};
 
 use http::{
     HeaderMap, HeaderName,
-    header::{HOST, ORIGIN},
+    header::{CONTENT_ENCODING, CONTENT_TYPE, HOST, ORIGIN},
 };
 
 use crate::{
@@ -70,6 +70,43 @@ fn is_loopback_authority(authority: &str) -> bool {
         None => authority.split_once(':').unwrap_or((authority, "")),
     };
     port.bytes().all(|b| b.is_ascii_digit()) && is_loopback_host(host)
+}
+
+/// Whether a body with `headers` means the same to Wye and to the provider.
+///
+/// Wye checks UTF-8 JSON, and a provider that honours a content encoding or
+/// another charset could find other keys in the same bytes.
+pub fn check_readable(headers: &HeaderMap) -> Result<(), Refusal> {
+    // Every line and every listed coding: a provider may apply any of them.
+    let encoded = headers.get_all(CONTENT_ENCODING).iter().any(|v| {
+        v.to_str().map_or(true, |v| {
+            v.split(',')
+                .any(|coding| !coding.trim().eq_ignore_ascii_case("identity"))
+        })
+    });
+    if encoded {
+        return Err(Refusal::Compressed);
+    }
+    let mut types = headers.get_all(CONTENT_TYPE).iter();
+    let content_type = types.next();
+    // Every parameter, and a value that cannot be read counts against it.
+    let other_charset = content_type.is_some_and(|v| {
+        v.to_str().map_or(true, |v| {
+            v.split(';').skip(1).any(|param| {
+                param.split_once('=').is_some_and(|(name, value)| {
+                    let value = value.trim().trim_matches('"');
+                    name.trim().eq_ignore_ascii_case("charset")
+                        && !value.eq_ignore_ascii_case("utf-8")
+                        && !value.eq_ignore_ascii_case("utf8")
+                })
+            })
+        })
+    });
+    // Which of two types a provider reads is not defined.
+    if other_charset || types.next().is_some() {
+        return Err(Refusal::NotUtf8);
+    }
+    Ok(())
 }
 
 /// The scanner for a request body under `output_ceiling`: the field is read
@@ -230,6 +267,10 @@ pub enum Refusal {
     Unauthenticated,
     /// A body past `server.max_request_body_bytes`, declared or sent.
     TooLarge,
+    /// A compressed body that has to be read ([`check_readable`]).
+    Compressed,
+    /// A body that has to be read and may not be UTF-8 ([`check_readable`]).
+    NotUtf8,
     /// A request a web page may have sent, to a gateway without `[auth]`
     /// ([`check_local_client`]).
     WebPage,
@@ -244,6 +285,7 @@ impl Refusal {
             Self::Model(_) | Self::OutputCeiling(_) | Self::WebPage => 403,
             Self::NoRoute(_) | Self::Unserved(_) | Self::NotProxied => 404,
             Self::TooLarge => 413,
+            Self::Compressed | Self::NotUtf8 => 415,
         }
     }
 
@@ -255,6 +297,8 @@ impl Refusal {
             Self::NotProxied => Some("unsupported endpoint"),
             Self::Unauthenticated => Some("invalid or missing gateway token"),
             Self::TooLarge => Some("request body exceeds the gateway limit"),
+            Self::Compressed => Some("the request body must not be compressed"),
+            Self::NotUtf8 => Some("the request body must be UTF-8 JSON"),
             Self::WebPage => Some(
                 "a gateway without [auth] serves programs on this machine, not web pages: \
                  a request needs a loopback Host and no Origin header",
@@ -270,7 +314,7 @@ impl Refusal {
     /// Anthropic's error type; on OpenAI's APIs the `code`.
     pub fn kind(&self) -> &'static str {
         match self {
-            Self::Invalid(_) => "invalid_request_error",
+            Self::Invalid(_) | Self::Compressed | Self::NotUtf8 => "invalid_request_error",
             Self::Unauthenticated => "authentication_error",
             Self::Model(_) | Self::OutputCeiling(_) | Self::WebPage => "permission_error",
             Self::NoRoute(_) | Self::Unserved(_) | Self::NotProxied => "not_found_error",
@@ -295,9 +339,12 @@ impl fmt::Display for Refusal {
                 "no upstream serves the model {model:?}: add it to the models of an \
                  [[upstreams]] entry"
             ),
-            Self::NotProxied | Self::Unauthenticated | Self::TooLarge | Self::WebPage => {
-                f.write_str(self.fixed_message().unwrap_or_default())
-            }
+            Self::NotProxied
+            | Self::Unauthenticated
+            | Self::TooLarge
+            | Self::Compressed
+            | Self::NotUtf8
+            | Self::WebPage => f.write_str(self.fixed_message().unwrap_or_default()),
         }
     }
 }

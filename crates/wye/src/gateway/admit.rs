@@ -5,13 +5,10 @@
 use std::{ops::Range, sync::Arc};
 
 use gateway_core::{
-    admission::{BodyChecks, Refusal},
+    admission::{self, BodyChecks, Refusal},
     policy::PolicyError,
 };
-use http::{
-    HeaderMap, HeaderValue, Response, StatusCode,
-    header::{CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE},
-};
+use http::{HeaderMap, HeaderValue, Response, StatusCode, header::CONTENT_LENGTH};
 use http_body_util::Limited;
 use hyper::body::{Body, Incoming};
 
@@ -66,14 +63,8 @@ impl Gateway {
         if !checks.hold() {
             return Ok((RequestBody::new(body), None));
         }
-        if let Some(reason) = unreadable(headers) {
-            return Err(Box::new(NotAdmitted::Refused(error(
-                api,
-                StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                "invalid_request_error",
-                reason,
-            ))));
-        }
+        let refuse = |refusal| Box::new(NotAdmitted::Refused(responses::refuse(api, &refusal)));
+        admission::check_readable(headers).map_err(refuse)?;
         let mut held = hold_until_model(
             &mut body,
             api,
@@ -86,7 +77,6 @@ impl Gateway {
         if !checks.checks_rest() {
             held.skip_rest_check();
         }
-        let refuse = |refusal| Box::new(NotAdmitted::Refused(responses::refuse(api, &refusal)));
         let Some(sent) = held.model() else {
             return Err(refuse(Refusal::Invalid(PolicyError::Missing)));
         };
@@ -135,42 +125,6 @@ impl Gateway {
             .flatten();
         Ok((RequestBody::after_hold(held, body), model_span))
     }
-}
-
-/// Why the body cannot be read as the provider would read it: Wye checks
-/// UTF-8 JSON, and a provider that honours a content encoding or another
-/// charset could find other keys in the same bytes.
-fn unreadable(headers: &HeaderMap) -> Option<&'static str> {
-    // Every line and every listed coding: a provider may apply any of them.
-    let encoded = headers.get_all(CONTENT_ENCODING).iter().any(|v| {
-        v.to_str().map_or(true, |v| {
-            v.split(',')
-                .any(|coding| !coding.trim().eq_ignore_ascii_case("identity"))
-        })
-    });
-    if encoded {
-        return Some("the request body must not be compressed");
-    }
-    let mut types = headers.get_all(CONTENT_TYPE).iter();
-    let content_type = types.next();
-    if types.next().is_some() {
-        // Which one a provider reads is not defined.
-        return Some("the request body must be UTF-8 JSON");
-    }
-    // Every parameter, and a value that cannot be read counts against it.
-    let other_charset = content_type.is_some_and(|v| {
-        v.to_str().map_or(true, |v| {
-            v.split(';').skip(1).any(|param| {
-                param.split_once('=').is_some_and(|(name, value)| {
-                    let value = value.trim().trim_matches('"');
-                    name.trim().eq_ignore_ascii_case("charset")
-                        && !value.eq_ignore_ascii_case("utf-8")
-                        && !value.eq_ignore_ascii_case("utf8")
-                })
-            })
-        })
-    });
-    other_charset.then_some("the request body must be UTF-8 JSON")
 }
 
 /// Keeps a declared `content-length` true after the body changed by `delta`

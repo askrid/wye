@@ -74,6 +74,37 @@ async fn explain_and_the_server_answer_alike() {
     }
 }
 
+/// The headers can say that Wye would not read the body as the provider does.
+#[tokio::test]
+async fn explain_and_the_server_refuse_the_same_headers() {
+    let key = keypair();
+    let auth = auth_section(&key, "models = [\"claude-haiku-*\"]");
+    let h = Harness::keyed(ok(), &auth).await;
+    let verifier = wye::verifier(&h.config, Path::new("/")).unwrap().unwrap();
+    let token = token(&key, "alice", None, None);
+    let body = r#"{"model":"claude-haiku-4-5","max_tokens":5}"#;
+    for (name, value) in [
+        ("content-encoding", "identity"),
+        ("content-encoding", "gzip"),
+        ("content-type", "application/json; charset=utf-16"),
+    ] {
+        let mut request = bearer(&token);
+        let headers = request.headers_mut().unwrap();
+        headers.insert(name, http::HeaderValue::from_static(value));
+        let explained = explain(
+            &h.config,
+            "/v1/messages",
+            CallerToken::Token(&token, &verifier),
+            headers,
+            body.as_bytes(),
+            now(),
+            &[],
+        );
+        let served = refusal(h.send(request, body).await).await;
+        assert_eq!(served, owned(explained.refused), "{name}: {value}");
+    }
+}
+
 /// The same agreement on the OpenAI route, whose errors carry the kind as
 /// `code`, and for an API no route serves.
 #[tokio::test]

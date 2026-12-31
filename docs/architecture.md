@@ -218,7 +218,7 @@ Every change has to keep these. One [known bug](roadmap.md#known-bugs) breaks th
 8. Counting tokens never changes or delays an answer.
 9. Only the config says where requests go.
 10. Prompts, keys and tokens never appear in an answer, a record or telemetry.
-11. `wye explain` says what the gateway would do, because both call the same functions. It doesn't see whether a body is compressed.
+11. `wye explain` says what the gateway would do, because both call the same functions.
 
 Wye can't promise that a request runs or is billed exactly once. Only the provider could.
 
