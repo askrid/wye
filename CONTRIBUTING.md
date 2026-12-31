@@ -23,7 +23,7 @@ printf '\n[server]\nlisten = "127.0.0.1:8081"\n' >> "$WYE_HOME/wye.toml"
 cargo run -p wye -- serve
 ```
 
-In a second terminal with the same two variables, `cargo run -p wye -- claude` then starts Claude Code through it.
+In a second terminal with the same two variables, `cargo run -p wye -- run claude` then starts Claude Code through it.
 
 | Path | What's in it |
 |---|---|
@@ -159,10 +159,14 @@ Leave the scope out when a change spans the repository.
 
 ### Releases
 
-1. Raise `version` in `crates/wye/Cargo.toml` and the tag of the `cargo install` command in `docs/start.md`. A test compares them.
-2. Give `CHANGELOG.md` a section for the version.
-3. Commit, push to `main`, and wait for `ci` to pass.
-4. `git tag v0.3.0 && git push origin v0.3.0`.
+1. Raise `version` in `crates/wye/Cargo.toml`, and write it in `CHANGELOG.md` where it says `Unreleased`.
+2. Run `cargo test`. It fails until the commands in `docs/` name the new version too.
+3. Take out the notes on what the last version does differently: `grep -rn 'Wye 0\.' README.md docs examples`.
+4. Commit, and compare with the last release: `WYE_GATE_AGAINST=v0.2.0 scripts/check.sh`.
+5. Push to `main`, and wait for `ci` to pass.
+6. `git tag -a v0.3.0 -m "wye 0.3.0" && git push origin v0.3.0`.
+
+When a release workflow has changed since the last release, I try it with a release candidate first. That's the same with the version `0.3.0-rc.1`, except that `CHANGELOG.md` and the documentation stay as they are. The installer and the image's `latest` pass over a release candidate.
 
 GitHub Actions builds and publishes the archives, the installer and the container image. It publishes nothing if `ci` hasn't passed on that commit. `release.yml` is made by [dist](https://github.com/axodotdev/cargo-dist) from `dist-workspace.toml`, so change that and run `dist generate`.
 

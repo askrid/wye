@@ -22,6 +22,7 @@ In this order:
 - `wye report` by person and by model, with prices applied to older logs too.
 - Reading a provider's key file again when it changes. Claude Platform on AWS has keys that last 12 hours.
 - Fuzzing for the parsers, which have property tests. It needs a nightly toolchain.
+- Another place to build the Linux programs of a release. GitHub's Ubuntu 22.04 does it now and goes away on April 17, 2027. What the next one builds needs a newer glibc and may not start on Ubuntu 22.04 or Debian 12.
 - `stream_options.include_usage` for Chat Completions. Without it OpenAI sends no token counts in a stream, and I don't know yet which SDKs stumble over the extra message.
 - Benchmarks against current versions, LiteLLM's Rust gateway and Envoy AI Gateway, plus nginx to show what a proxy that does nothing costs. A separate machine for the load, to reach 10,000 streams, and a run of several hours.
 

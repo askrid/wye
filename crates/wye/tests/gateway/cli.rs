@@ -1058,6 +1058,11 @@ fn help_answers_the_usual_ways_of_asking() {
 #[test]
 fn the_documented_commands_name_this_version() {
     let version = env!("CARGO_PKG_VERSION");
+    // A release candidate tries the release itself. The site shows `main`,
+    // and its readers keep installing the last release.
+    if !env!("CARGO_PKG_VERSION_PRE").is_empty() {
+        return;
+    }
     let (minor, _) = version.rsplit_once('.').unwrap();
     let docs = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs");
     let mut named = 0;
