@@ -48,7 +48,7 @@ cargo test --locked
 site/check.sh
 ```
 
-The last one builds the website and follows every link. GitHub runs the tests on both Linux and macOS. It also runs `cargo deny`, which looks at the licenses and known vulnerabilities of the dependencies, and the benchmark below.
+The last one builds the website and follows every link. GitHub runs the tests on both Linux and macOS, and there it also starts and stops the gateway with the real systemd and launchd. It runs `cargo deny` too, which looks at the licenses and known vulnerabilities of the dependencies, and the benchmark below.
 
 I push straight to `main`, and nothing runs on my machine when I commit or push. When a check fails on `main`, the next commit fixes it, and nothing is released until then.
 
