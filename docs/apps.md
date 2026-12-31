@@ -22,6 +22,8 @@ export OPENAI_API_KEY=<its token>
 
 LangChain, LiteLLM, Pydantic AI and the OpenAI Agents SDK read them too. So do the Vercel AI SDK and Mastra, but with Wye 0.2 those want `/v1` at the end of both addresses. From Wye 0.3 on, every address works with and without it.
 
+The OpenAI Agents SDK also sends a trace of each run straight to OpenAI, past Wye, with your Wye token as the key. The trace has in it what your tools were given and what they returned, and with Chat Completions the prompts too. `OPENAI_AGENTS_DISABLE_TRACING=1` turns it off.
+
 Wye belongs behind your backend. It knows your services but not your users, so signing users in and limiting each of them stays the backend's job.
 
 ## One gateway for one app
