@@ -77,6 +77,52 @@ async fn forward_caller_credential_keeps_caller_headers() {
     assert!(headers.get("x-api-key").is_none());
 }
 
+/// A proxy in front of Wye says who the caller is and where they came from,
+/// and one that signs people in adds their tokens.
+#[tokio::test]
+async fn what_a_proxy_adds_does_not_reach_the_provider() {
+    const ADDED: [&str; 11] = [
+        "cookie",
+        "forwarded",
+        "via",
+        "x-real-ip",
+        "x-forwarded-for",
+        "x-forwarded-access-token",
+        "x-auth-request-email",
+        "x-amzn-oidc-accesstoken",
+        "cf-access-jwt-assertion",
+        "x-goog-authenticated-user-email",
+        "x-ms-token-aad-access-token",
+    ];
+    // For the provider, though they look alike.
+    const KEPT: [&str; 3] = [
+        "x-amzn-bedrock-trace",
+        "cf-aig-metadata",
+        "x-ms-client-request-id",
+    ];
+    let request = || {
+        let names = ADDED.iter().chain(&KEPT);
+        names.fold(messages(), |req, name| req.header(*name, "1"))
+    };
+    let (handler, mut rx) = recording(|seen| seen.headers);
+    let keyed = Harness::provider_key(handler.clone()).await;
+    read_body(keyed.send(request(), "{}").await).await;
+    let headers = rx.recv().await.unwrap();
+    for name in ADDED {
+        assert!(headers.get(name).is_none(), "{name}");
+    }
+    for name in KEPT {
+        assert_eq!(headers[name], "1", "{name}");
+    }
+    // A gateway of one's own passes on what it gets.
+    let passthrough = Harness::passthrough(handler).await;
+    read_body(passthrough.send(request(), "{}").await).await;
+    let headers = rx.recv().await.unwrap();
+    for name in ADDED.iter().chain(&KEPT) {
+        assert_eq!(headers[*name], "1", "{name}");
+    }
+}
+
 /// Response headers naming the provider key's account.
 const ACCOUNT_HEADERS: [&str; 4] = [
     "anthropic-organization-id",

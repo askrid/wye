@@ -26,18 +26,17 @@ Something in front of Wye has to hold the certificate. [Caddy](https://caddyserv
 
 ```caddyfile Caddyfile
 wye.example.com {
-    reverse_proxy 127.0.0.1:8080 {
-        header_up -X-Forwarded-*
-    }
+    reverse_proxy 127.0.0.1:8080
 }
 ```
 
-The line in the middle keeps your callers' IP addresses from going on to the provider. I tested this with Caddy 2.11, and streamed answers come through piece by piece. Another proxy may need some settings:
+I tested this with Caddy 2.11, and streamed answers come through piece by piece. Another proxy may need some settings:
 
 - Let large requests through. Agents send the whole conversation each time, which can be more than a megabyte, and nginx refuses that unless you raise `client_max_body_size`.
 - Turn buffering off, or a streamed answer arrives in lumps. In nginx that's `proxy_buffering off`.
 - Raise the idle timeout. Wye waits up to 2 minutes for the next piece of a stream, and up to 10 for an answer that isn't streamed. An AWS load balancer hangs up after 60 seconds unless you change it.
 - Exempt `/v1/messages` from a web application firewall. It can take the code in a prompt for an attack and answer 403.
+- With Wye 0.2, have it remove what it adds about the caller, or that [goes on to the provider](security.md#what-the-provider-gets). In Caddy that's `header_up -X-Forwarded-*`.
 
 A load balancer also answers with a 502 of its own [when it reuses a connection](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-troubleshooting.html#http-502-issues) at the moment Wye closes it. Wye closes an idle connection after 620 seconds, and Wye 0.2 after 30, so let your load balancer do it sooner. Claude Code and the SDKs send such a request again by themselves.
 

@@ -21,13 +21,14 @@ Only to the providers in the config, and to your OpenTelemetry collector if you 
 The request as it came, with these changes:
 
 - The caller's gateway token is replaced by the provider's key, or taken out if the provider needs none. The config also decides who pays. A caller's headers that name a workspace, an organization or a project are dropped, and your [`workspace_id`](config.md) is added if you set one.
+- Cookies are dropped, and so is what a proxy in front of Wye adds about the caller. That's `Forwarded`, `Via`, `X-Real-IP`, everything that begins with `X-Forwarded-`, and what the sign-in of an AWS load balancer, Cloudflare Access, Google's Identity-Aware Proxy, Azure App Service or oauth2-proxy adds.
 - The model's name is replaced if you [mapped it](models.md), or if the provider has a name of its own for it.
 - Headers that only concern one connection are dropped, as any proxy does.
 - The provider is asked not to compress the answer, because Wye reads the token counts in it.
 
-Everything else goes along, and that includes what a proxy in front of Wye adds. If yours signs people in, the provider may receive their cookies and tokens too, so have the proxy remove them. The [Caddy example](server.md#https) keeps back the callers' IP addresses.
+Everything else goes along. If your proxy adds other headers that say who someone is, have it remove them. When callers use [their own login](start.md), only the last three changes are made.
 
-In Wye 0.2, a caller can name the workspace that pays if the gateway has a key of Anthropic's that isn't tied to one.
+Wye 0.2 passes on cookies and what a proxy adds. With a key of Anthropic's that isn't tied to a workspace, it also lets a caller name the one that pays.
 
 ## What it doesn't protect against
 

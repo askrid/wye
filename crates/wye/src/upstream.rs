@@ -14,6 +14,8 @@
 //! - the credential headers, and those that choose what a key bills
 //!   (`anthropic-workspace-id`, `openai-organization`, `openai-project`),
 //!   unless the caller's own credential goes on;
+//! - cookies, and what a proxy in front of Wye added ([`is_proxys`]),
+//!   unless the caller's own credential goes on;
 //! - `anthropic-workspace-id`, for the config's `workspace_id`;
 //! - `content-length`, after a `model` rewrite.
 //!
@@ -109,6 +111,30 @@ const HOP_BY_HOP: [HeaderName; 9] = [
     TRANSFER_ENCODING,
     UPGRADE,
 ];
+
+/// Whether a proxy in front of Wye adds the request header `name`: where the
+/// caller came from, or who signed in there, access tokens included. That is
+/// for Wye, or for nobody, and not for a provider. Other proxies have other
+/// names, and the documentation says to remove those there.
+fn is_proxys(name: &str) -> bool {
+    const NAMES: [&str; 4] = ["cookie", "forwarded", "via", "x-real-ip"];
+    const PREFIXES: [&str; 8] = [
+        "x-forwarded-",
+        // oauth2-proxy
+        "x-auth-request-",
+        // AWS load balancers
+        "x-amzn-oidc-",
+        // Cloudflare Access
+        "cf-access-",
+        // Google's Identity-Aware Proxy
+        "x-goog-iap-",
+        "x-goog-authenticated-user-",
+        // Azure App Service
+        "x-ms-client-principal",
+        "x-ms-token-",
+    ];
+    NAMES.contains(&name) || PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+}
 
 /// Why an attempt got no response to relay.
 #[derive(Debug, Clone, Copy)]
@@ -241,6 +267,10 @@ impl Upstream {
                 OPENAI_ORGANIZATION,
                 OPENAI_PROJECT,
             ] {
+                parts.headers.remove(name);
+            }
+            let names = parts.headers.keys().filter(|name| is_proxys(name.as_str()));
+            for name in names.cloned().collect::<Vec<_>>() {
                 parts.headers.remove(name);
             }
         }

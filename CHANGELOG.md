@@ -25,6 +25,7 @@
 - After a failed write to the usage log, such as on a full disk, Wye goes on with the next records, and its messages say what happened. It used to write no more until a restart, and said nothing.
 - If you move or delete the usage log, Wye starts a new one. It used to go on writing to the old file.
 - Breaking: with a provider key, a caller can no longer name the workspace that pays (`anthropic-workspace-id`), and answers don't show it. `workspace_id` sets it, now for `anthropic` and `bedrock` too.
+- With a provider key, cookies and what a proxy in front of Wye adds about the caller, such as `X-Forwarded-For` or the token of a sign-in, no longer go on to the provider.
 - Idle client connections stay open for 620 seconds, no longer 30, so that a load balancer closes them first. When Wye did, the balancer now and then answered with a 502.
 - A client that is still uploading when Wye answers, such as with a 413 or a 529, gets the answer now. Before, it often saw a broken connection.
 - With three or more providers for one API, a request could go to the third after the second had received all of it and its connection broke. Both may have run and billed it. Now such a request ends with a 502, as it always has with two providers.

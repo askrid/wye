@@ -71,8 +71,7 @@ Everything else is passed on byte for byte. Adding to this list is a design deci
 - **The address**, `host`, and headers that concern only one connection.
 - **`accept-encoding`** becomes `identity`. Anthropic would otherwise answer with Brotli, which hides the token counts. An answer gets 10 to 30 KB larger that way. Unpacking a copy would cost about as much CPU per event as everything else together.
 - **The credential.** With a provider key, Wye puts it in place of the caller's, and a provider without a key gets no credential. It also drops the headers that choose who pays, adds the config's `workspace_id`, and takes the headers that name your account out of the answer.
-
-Other headers go on to the provider, including what a proxy in front of Wye has added.
+- **Cookies, and what a proxy in front of Wye adds** about the caller, are dropped too with a provider key. `is_proxys` in `upstream.rs` has the names.
 
 ## Choosing an upstream
 
