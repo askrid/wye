@@ -4,28 +4,30 @@
 
 **LLM gateway without bloat.**
 
-I tried a few gateways and they were heavy, with a database and a dashboard and a translation layer I didn't need. I wanted one binary that passes the API through and logs what each request cost.
+Wye sits between your coding agents or your apps and the model provider. Requests for Anthropic's Messages API and OpenAI's Responses and Chat Completions APIs go through as they were sent, and Wye writes down how many tokens each one took. That adds about a third of a millisecond. Wye is one Rust program with one config file, and it has no database and no dashboard.
 
-So Wye does less. It sits between your coding agent or your app and the model API, and adds about a third of a millisecond. Anthropic Messages, OpenAI Responses, and OpenAI Chat Completions go through as sent, whichever program sends them. One config file, no database, nothing else to run.
+There are [good gateways](https://askrid.github.io/wye/docs/compare/) that do a great deal more. I needed only a small part of that, so I wrote a small one. It is named after the pipe fitting, which has no dashboard either.
 
 ## Getting started
 
-On macOS or Linux, this installs `wye`:
+This installs Wye on macOS or Linux:
 
 ```bash
 curl -LsSf https://github.com/askrid/wye/releases/latest/download/wye-installer.sh | sh
 ```
 
-And this runs it in the background. Open a new terminal first if your shell can't find `wye`.
+Then, in a new terminal, this keeps it running in the background:
 
 ```bash
 wye init
 wye service install
 ```
 
-Then start your agent with `wye run claude`. `aider`, `codex`, `goose`, `kilo`, `opencode` and `qwen` work in place of `claude`. (Wye 0.2 needs `wye init --openai` for OpenAI's models, and has only `wye claude` and `wye codex`.) For Copilot CLI, Crush, Pi and others, [Coding agents](https://askrid.github.io/wye/docs/coding-agents/) has the lines to copy.
+`wye claude` now starts Claude Code through Wye, and from version 0.3 on that is `wye run claude`. Your API key or Claude login goes on to the provider, and Wye doesn't keep it. The documentation has the settings for Codex, OpenCode, Copilot CLI, Goose and [eleven other agents](https://askrid.github.io/wye/docs/coding-agents/), and for [your own apps](https://askrid.github.io/wye/docs/apps/).
 
-Your API key or Claude login goes through, and Wye keeps neither. Afterwards `wye report` shows where the tokens went. This is two months of Claude Code:
+## Where the tokens go
+
+Every request leaves [one line in a log](https://askrid.github.io/wye/docs/usage/), without any of its text, and `wye report` adds the lines up. This is two months of Claude Code:
 
 ```
 $ wye report
@@ -36,41 +38,40 @@ By request class
   all            19934    13M    20M   6.2G   141M  97.6%   56h   96h
   main            7520    18K   8.5M   3.6G    90M  97.6%   24h   56h
   subagent        7101    14K   8.2M   1.8G    44M  97.6%   22h   40h
-  auxiliary       5064    13M   1.7M   719M   4.7M  97.6% 6h05m     -
-  compaction        82   592K   1.2M    35M   883K  95.9% 2h33m     -
-  (unclassified)   167   143K   574K   229K   1.1M  15.9% 1h21m     -
 ...
 ```
 
-[The documentation](https://askrid.github.io/wye/docs/) goes on from here, with other setups and other ways to install.
+[102 of the 7,520 main requests](https://askrid.github.io/wye/docs/usage/#cache-misses) came after a break of more than an hour, when the cache had expired and the whole conversation had to be processed again. They account for 52M of the 90M tokens that `main` wrote to the cache.
 
-## What it does
+## What else it does
 
-- **See what you spend.** Every request leaves one line with its model, tokens and time. Once you add prices, it has the cost too. With Claude Code and Codex the line also says which session and subagent the request belongs to, and from 0.3 on with most other agents. ([Usage and cost](https://askrid.github.io/wye/docs/usage/))
-- **Give out access.** Each teammate, CI job or service gets a token of its own, which can be limited to certain models, and nobody else needs your API key. ([Teams](https://askrid.github.io/wye/docs/teams/), [Apps](https://askrid.github.io/wye/docs/apps/))
-- **Have a second provider ready.** When the first is overloaded or can't be reached, the request goes to the next one. Otherwise a session stays where its prompt cache is. From 0.3 on, one gateway can also send some models to one provider and the rest to another. ([Providers](https://askrid.github.io/wye/docs/providers/))
-- **Change models.** The config can give a model a name of your own, so a change is one line. For the models it knows, Wye tells you beforehand which of your requests a newer one would refuse. ([Changing models](https://askrid.github.io/wye/docs/models/))
-- **Check changes.** The config is one file, and `wye policy-test` and `wye policy-diff` check a change to it in CI. ([Changing the config](https://askrid.github.io/wye/docs/teams/#changing-the-config))
-
-## What it doesn't do
-
-It doesn't translate between APIs, keep budgets or rate limits, answer from a cache, or filter what you send, and it has no dashboard. For one API over many providers there's [LiteLLM](https://github.com/BerriAI/litellm), and for budgets and rate limits [agentgateway](https://agentgateway.dev), which is written in Rust too. [Other gateways](https://askrid.github.io/wye/docs/compare/) says when I'd use which.
+- On a server, Wye holds the API key, and each teammate, service or CI job gets [a token of its own](https://askrid.github.io/wye/docs/teams/).
+- When a provider is overloaded, a request can go to [a second one](https://askrid.github.io/wye/docs/providers/).
+- Before you move to a newer model, Wye can tell you [which of your requests would be rejected](https://askrid.github.io/wye/docs/models/).
+- All settings are in one file, and you can [test a change to it in CI](https://askrid.github.io/wye/docs/teams/#changing-the-config).
 
 ## Speed
 
-I ran four other gateways on the same kind of AWS machine, with the same two cores and the same stand-in for the provider, and divided their numbers by Wye's:
+I measured five gateways on the same kind of AWS machine, with a stand-in for the provider. These are the medians.
 
-| Gateway | Added time, median | CPU per request | CPU per streamed event | Memory after load |
-|---|--:|--:|--:|--:|
-| [agentgateway](https://github.com/agentgateway/agentgateway) 1.7 (Rust) | 2.8× | 1.9× | 1.2× | 2.1× |
-| [Bifrost](https://github.com/maximhq/bifrost) 2.3 (Go) | 9.7× | 8.1× | 4.0× | 28× |
-| [LiteLLM](https://github.com/BerriAI/litellm) 1.105 (Python) | 330× | 220× | 9.8× | 19× |
-| [KrakenD](https://github.com/krakend/krakend-ce) 3.0 CE (Go) | 1.4× | 1.7× | 1.4× | 1.4× |
+| Gateway | Added time | CPU per request | Memory after load |
+|---|--:|--:|--:|
+| Wye | 0.33 ms | 63 µs | 194 MB |
+| [KrakenD](https://github.com/krakend/krakend-ce) 3.0 CE (Go) | 0.46 ms | 105 µs | 279 MB |
+| [agentgateway](https://github.com/agentgateway/agentgateway) 1.7 (Rust) | 0.91 ms | 118 µs | 405 MB |
+| [Bifrost](https://github.com/maximhq/bifrost) 2.3 (Go) | 3.2 ms | 506 µs | 5,400 MB |
+| [LiteLLM](https://github.com/BerriAI/litellm) 1.105 (Python) | 107 ms | 13,800 µs | 3,700 MB |
 
-KrakenD moves big answers faster, and agentgateway is quicker on its first requests. [Benchmarks](https://askrid.github.io/wye/docs/benchmarks/) has the numbers themselves and the command to measure them again.
+KrakenD is faster with large answers, and agentgateway with its first requests. I know Wye better than the others, so if I set one of them up badly, please [tell me](https://github.com/askrid/wye/issues). [Benchmarks](https://askrid.github.io/wye/docs/benchmarks/) has all the numbers and the commands to repeat them.
+
+## What it doesn't do
+
+Wye doesn't translate between APIs, enforce budgets or rate limits, answer from a cache or filter what you send. If you need one of these, [LiteLLM](https://github.com/BerriAI/litellm) or [agentgateway](https://agentgateway.dev) will suit you better.
 
 ## Status
 
-I've used Claude Code through Wye on a claude.ai subscription since October 30, 2026. API keys, the other agents, Bedrock and Claude Platform on AWS have only been tested against mocks so far, so if you try one, please [tell me how it goes](https://github.com/askrid/wye/issues).
+I have used Claude Code through Wye with a claude.ai login since October 30, 2026. The other agents, API keys, Bedrock and Claude Platform on AWS have only been tested against a stand-in for the provider so far. If you try one of them, I'd like to [hear how it went](https://github.com/askrid/wye/issues), even if it went badly.
 
-The [roadmap](https://askrid.github.io/wye/docs/roadmap/) has what comes next and what I know to be wrong. If you want to change something yourself, start with [CONTRIBUTING.md](CONTRIBUTING.md). For a security problem, see [SECURITY.md](SECURITY.md). The license is [MIT](LICENSE).
+The [roadmap](https://askrid.github.io/wye/docs/roadmap/) has what comes next and the bugs I know of. Help is welcome, and [CONTRIBUTING.md](CONTRIBUTING.md) is the place to start. Please report security problems [privately](SECURITY.md).
+
+Most of the hard work is done by [hyper](https://hyper.rs), [tokio](https://tokio.rs) and [rustls](https://github.com/rustls/rustls). Thank you to everyone who works on them. Wye itself is under the [MIT license](LICENSE).
