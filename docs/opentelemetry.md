@@ -36,7 +36,7 @@ Several gateways can send to the same backend. Each picks a random `service.inst
 
 ## Traces
 
-Each request is a span, such as `POST /v1/messages`, and each tool call that Claude Code reports is one too, such as `execute_tool Bash`. All spans of one session are in one trace, even when different gateways served them, so you see a session as a timeline. A request that brings a `traceparent` header joins that trace instead.
+Each request is a span, such as `POST /v1/messages`, and each tool call that Claude Code reports is one too, such as `execute_tool Bash`. A failed request brings no tool calls into the trace, because its retry reports the same ones again. All spans of one session are in one trace, even when different gateways served them, so you see a session as a timeline. A request that brings a `traceparent` header joins that trace instead.
 
 ## Logs
 

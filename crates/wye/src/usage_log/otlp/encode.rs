@@ -163,7 +163,8 @@ pub(super) fn write_record_attributes(buf: &mut Vec<u8>, line: &Line<'_>) {
 const EXECUTE_TOOL: &str = "execute_tool";
 
 /// One usage record as an OTLP server `Span`, followed by one internal span
-/// per tool call it reports in `x-claude-code-prev-tool-durations`.
+/// per tool call it reports in `x-claude-code-prev-tool-durations`. A failed
+/// request gets none, because its retry reports the same calls.
 ///
 /// The trace: the caller's, when the request has a valid W3C `traceparent`
 /// (the span is its child); else the session's, a hash of the
@@ -233,7 +234,8 @@ pub(super) fn write_span(
         r#"],"status":{{"code":{}}}}}"#,
         if failed { 2 } else { 0 }
     );
-    for (name, ms) in line.tool_durations.into_iter().flat_map(|t| t.iter()) {
+    let tools = line.tool_durations.filter(|_| line.status < 400);
+    for (name, ms) in tools.into_iter().flat_map(|t| t.iter()) {
         let mut id = [0u8; 8];
         let _ = random.fill(&mut id);
         buf.push(b',');
@@ -407,6 +409,18 @@ mod tests {
 
         let random = spans(&line(None, None));
         assert_ne!(random[0]["traceId"], trace);
+    }
+
+    #[test]
+    fn a_tool_call_is_one_span_however_often_its_request_is_retried() {
+        let attempt = |status| {
+            let line = Line {
+                status,
+                ..line(Some("s-1"), Some(b"Bash=500"))
+            };
+            spans(&line).len()
+        };
+        assert_eq!([529, 502, 200].map(attempt), [1, 1, 2]);
     }
 
     #[test]
