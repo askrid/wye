@@ -229,7 +229,7 @@ pub mod tests {
     #[test]
     fn compacts_the_sites_scripts_without_breaking_literals() {
         let pages = Path::new(env!("CARGO_MANIFEST_DIR")).join("pages");
-        for name in ["docs.js", "index.js", "pipes.js"] {
+        for name in ["docs.js", "index.js"] {
             let script = fs::read_to_string(pages.join(name)).unwrap();
             let compact = compact_script(&script);
             for mark in ["`", "${"] {

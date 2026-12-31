@@ -306,9 +306,9 @@ fn elements<'a>(html: &'a str, name: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// The calls with which `script` loads something, but for two: a worker that
-/// starts from text in the page, and what an element of the page names in its
-/// `data-source`, which is checked like every other file the page loads.
+/// The calls with which `script` loads something, but for what an element of
+/// the page names in its `data-source`, which is checked like every other file
+/// the page loads.
 fn loads(script: &str) -> Vec<&'static str> {
     const LOADS: [&str; 9] = [
         "Worker(",
@@ -322,7 +322,6 @@ fn loads(script: &str) -> Vec<&'static str> {
         ".src",
     ];
     let script = script
-        .replace("Worker(URL.createObjectURL(", "")
         .replace("fetch(element.dataset.source)", "")
         .replace("import(dialog.dataset.source)", "");
     LOADS
@@ -416,16 +415,13 @@ mod tests {
 
     #[test]
     fn scripts_load_nothing() {
-        let page = "<script type=\"text/plain\" id=\"w\">importScripts(\"a.js\")</script>\
-                    <script>new Worker(URL.createObjectURL(new Blob([w])));\
-                    fetch(url); new Worker(\"b.js\")</script>";
+        let page = "<script>fetch(url); new Worker(\"b.js\")</script>";
         let file = "import(dialog.dataset.source); import(\"b.js\")";
         assert_eq!(
             problems(&site(&[("index.html", page), ("a.js", file)], &["b.css"])),
             [
                 "a.js: a script loads something with import(",
                 "b.css: only what is inside a page is checked",
-                "index.html: a script loads something with importScripts(",
                 "index.html: a script loads something with Worker(",
                 "index.html: a script loads something with fetch(",
             ]

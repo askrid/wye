@@ -1,12 +1,13 @@
-/* The front page: words beside a tangle of engraved pipes. */
+/* The front page: words beside four threads of syrup. */
 
 body > header { flex-wrap: wrap; align-items: baseline; gap: 0 1.5rem; padding-top: 1.6rem; }
 h1 { font-size: 4rem; line-height: 1; letter-spacing: -0.04em; text-indent: -0.03em; }
 .tagline { margin-block: 0.6rem 1.6rem; font-size: 1.5rem; line-height: 1.2; letter-spacing: -0.01em; }
 
-/* The pipes, drawn by pipes.js, from edge to edge of the page. A new size is
-   drawn a frame late, and until then the old picture is cut, not stretched. */
-canvas { display: block; width: calc(100% + 2 * var(--side)); height: min(92vw, 62vh); margin: 0 calc(-1 * var(--side)) 1.6rem; object-fit: cover; }
+/* The threads, drawn by index.js in these colours, from edge to edge of the
+   page. A new size is drawn a frame late, and until then the old picture is
+   cut, not stretched. */
+canvas { display: block; background: var(--paper); width: calc(100% + 2 * var(--side)); height: min(92vw, 62vh); margin: 0 calc(-1 * var(--side)) 1.6rem; object-fit: cover; }
 
 /* A line of the log is one line. It is printed here over many. */
 .line { white-space: normal; }
@@ -21,7 +22,7 @@ canvas { display: block; width: calc(100% + 2 * var(--side)); height: min(92vw, 
   h1 { font-size: 4.5rem; }
 }
 
-/* The pipes stay beside the words. */
+/* The threads stay beside the words. */
 @media (min-width: 62rem) {
   :root { --words: min(40rem, 50%); }
   body > header, main { width: var(--words); margin-left: var(--left); }
