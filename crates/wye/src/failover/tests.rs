@@ -172,9 +172,7 @@ proptest::proptest! {
 /// bytes and the unread rest, declines.
 #[tokio::test]
 async fn a_handed_back_body_takes_a_new_model_id_wherever_it_is() {
-    use gateway_core::api::Api;
-
-    use crate::request_body::hold_until_model;
+    use crate::{request_body::hold_until_model, test_body::UNCHECKED};
 
     const BODY: &str = r#"{"model":"claude-opus-5-5","messages":[]}"#;
     let start = BODY.find("claude").unwrap() as u64;
@@ -193,7 +191,7 @@ async fn a_handed_back_body_takes_a_new_model_id_wherever_it_is() {
             for sent_frames in 0..=parts.len() {
                 let gauge = Gauge::default();
                 let mut client = Client(parts.clone());
-                let held = hold_until_model(&mut client, Api::Messages, &gauge, 1 << 20, None)
+                let held = hold_until_model(&mut client, &UNCHECKED, &gauge, 1 << 20)
                     .await
                     .unwrap();
                 let body = RequestBody::after_hold(held, client);

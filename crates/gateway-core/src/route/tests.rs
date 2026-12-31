@@ -236,7 +236,7 @@ fn requests_whose_model_is_unknown_go_to_one_upstream() {
         (&[("a", standby), ("b", listed), ("c", listed)][..], "b"),
     ] {
         let route = route_with(upstreams);
-        let fixed = route.fixed();
+        let fixed = route.fixed().unwrap();
         assert_eq!(upstreams[fixed.first()].0, expected, "{upstreams:?}");
         assert!(!fixed.fails_over(), "{upstreams:?}");
         // A route that picks by the model and gets none does the same.

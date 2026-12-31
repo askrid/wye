@@ -70,7 +70,7 @@ Wye doesn't translate between APIs, enforce budgets or rate limits, answer from 
 
 ## Status
 
-I have used Claude Code through Wye with a claude.ai login since October 30, 2026. The other agents, API keys, Bedrock and Claude Platform on AWS have only been tested against a stand-in for the provider so far. If you try one of them, I'd like to [hear how it went](https://github.com/askrid/wye/issues), most of all if it didn't work.
+I have used Claude Code through Wye with a claude.ai login since October 30, 2026. The other agents, API keys, and Claude on AWS and Google Cloud have only been tested against stand-ins for the providers so far. If you try one of them, I'd like to [hear how it went](https://github.com/askrid/wye/issues), most of all if it didn't work.
 
 The [roadmap](https://askrid.github.io/wye/docs/roadmap/) lists what comes next and the bugs I know of. Help is welcome, and [CONTRIBUTING.md](CONTRIBUTING.md) is the place to start. Please report security problems [privately](SECURITY.md).
 

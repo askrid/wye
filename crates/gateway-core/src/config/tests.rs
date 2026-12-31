@@ -613,6 +613,37 @@ fn a_command_runs_again_only_with_every() {
         // A key may be part of the line.
         assert_eq!(secret.to_string(), "a command");
     }
+    // Google's access tokens end after an hour, its API keys don't.
+    let minutes = |n: u64| Some(Duration::from_secs(n * 60));
+    let project = "aiplatform.googleapis.com/v1/projects/p/locations/global";
+    for (provider, address, written, every) in [
+        ("vertex", project, "", minutes(4)),
+        ("vertex", project, ", every = \"30m\"", minutes(30)),
+        (
+            "anthropic",
+            "claude.googleapis.com/v1/projects/p",
+            "",
+            minutes(4),
+        ),
+        ("anthropic", "llm.example", "", None),
+        (
+            "openai",
+            "generativelanguage.googleapis.com/v1beta/openai",
+            "",
+            None,
+        ),
+    ] {
+        let config = parse(&format!(
+            "provider = \"{provider}\"\nbase_url = \"https://{address}\"\n\
+             provider_key = {{ command = \"gcloud\"{written} }}"
+        ))
+        .unwrap();
+        let ProviderKey::Secret(secret) = &config.routes.upstreams().next().unwrap().provider_key
+        else {
+            panic!("{address}");
+        };
+        assert_eq!(secret.every(), every, "{address}{written}");
+    }
     for (written, why) in [
         (", every = \"0s\"", "every must be greater than zero"),
         (

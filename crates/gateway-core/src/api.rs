@@ -6,7 +6,7 @@ use http::{HeaderMap, HeaderName};
 use crate::route::RouteId;
 
 /// Anthropic asks for this header on every request, and nobody else does.
-const ANTHROPIC_VERSION: HeaderName = HeaderName::from_static("anthropic-version");
+pub const ANTHROPIC_VERSION: HeaderName = HeaderName::from_static("anthropic-version");
 
 /// A native API, served by its own route: the format of its errors, of the
 /// tokens an answer reports, and of the limit on them.

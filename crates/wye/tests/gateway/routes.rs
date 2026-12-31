@@ -249,3 +249,84 @@ async fn bedrock_gets_an_api_key_and_its_own_model_ids() {
         assert!(headers.get("authorization").is_none());
     }
 }
+
+/// Vertex AI's addresses name the model and say whether to stream, and its
+/// bodies have the version of the API instead.
+#[tokio::test]
+async fn vertex_ai_gets_the_model_in_the_address() {
+    let (handler, mut rx) = recording(|seen| (seen.uri.to_string(), seen.headers, seen.body));
+    let h = Harness::single_route(
+        handler,
+        "",
+        "id = \"vertex\"\nprovider = \"vertex\"",
+        UpstreamAuth::bearer("ya29.token").unwrap(),
+    )
+    .await;
+    let common = r#""anthropic_version":"vertex-2023-10-16""#;
+    for (endpoint, version, sent, path, received) in [
+        (
+            "/v1/messages",
+            "2023-06-01",
+            r#"{"model":"claude-opus-5-6","messages":[],"stream":true}"#,
+            "claude-opus-5-6:streamRawPredict",
+            format!(r#"{{{common},"messages":[],"stream":true}}"#),
+        ),
+        (
+            "/v1/messages",
+            "2026-10-21",
+            r#"{"max_tokens":1,"model":"claude-haiku-4-5-20251001"}"#,
+            "claude-haiku-4-5@20251001:rawPredict",
+            r#"{"max_tokens":1,"anthropic_version":"2026-10-21"}"#.to_owned(),
+        ),
+        (
+            "/v1/messages/count_tokens",
+            "2023-06-01",
+            r#"{"model":"claude-opus-5-6","messages":[]}"#,
+            "count-tokens:rawPredict",
+            format!(r#"{{{common},"model":"claude-opus-5-6","messages":[]}}"#),
+        ),
+        // A name can't lead out of the project.
+        (
+            "/v1/messages",
+            "2023-06-01",
+            r#"{"model":"../../../x?y"}"#,
+            "..%2F..%2F..%2Fx%3Fy:rawPredict",
+            format!("{{{common}}}"),
+        ),
+    ] {
+        let request = Request::post(format!("{endpoint}?beta=true"))
+            .header("anthropic-version", version)
+            .header("anthropic-beta", "a,b")
+            .header("x-api-key", "client-key");
+        let res = h.send(request, sent).await;
+        assert_eq!(res.status(), StatusCode::OK, "{sent}");
+        read_body(res).await;
+        let (uri, headers, body) = rx.recv().await.unwrap();
+        assert_eq!(
+            uri,
+            format!("{VERTEX_LOCATION}/publishers/anthropic/models/{path}")
+        );
+        assert_eq!(body, received);
+        assert_eq!(
+            headers["content-length"],
+            received.len().to_string().as_str()
+        );
+        assert_eq!(headers["authorization"], "Bearer ya29.token");
+        assert_eq!(headers["anthropic-beta"], "a,b");
+        assert!(headers.get("x-api-key").is_none());
+        assert_eq!(h.usage_record().await["upstream"], "vertex");
+    }
+    // It has models and nothing else, and wants to know which one.
+    let hits = h.upstream_hits.load(Ordering::Relaxed);
+    let batches = Request::post("/v1/messages/batches");
+    let models = Request::get("/v1/models").header("anthropic-version", "2023-06-01");
+    for (request, status, message) in [
+        (messages(), 400, "request has no model"),
+        (batches, 404, "unsupported endpoint"),
+        (models, 404, "unsupported endpoint"),
+    ] {
+        let (refused, _, why) = refusal(h.send(request, "{}").await).await.unwrap();
+        assert_eq!((refused, &*why), (status, message));
+    }
+    assert_eq!(h.upstream_hits.load(Ordering::Relaxed), hits);
+}

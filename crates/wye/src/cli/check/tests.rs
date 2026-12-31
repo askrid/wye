@@ -93,7 +93,10 @@ async fn an_address_that_is_not_the_apis_is_a_problem() {
             assert!(req.headers().get("authorization").is_none());
             let mut res = http::Response::new(http_body_util::Full::new(Bytes::new()));
             *res.status_mut() = match req.uri().path() {
-                "/anthropic/v1/messages" | "/v1/chat/completions" | "/new/responses" => {
+                "/anthropic/v1/messages"
+                | "/v1/chat/completions"
+                | "/new/responses"
+                | "/projects/p/locations/eu/publishers/anthropic/models/count-tokens:rawPredict" => {
                     StatusCode::UNAUTHORIZED
                 }
                 _ => StatusCode::NOT_FOUND,
@@ -117,6 +120,11 @@ async fn an_address_that_is_not_the_apis_is_a_problem() {
         ("openai", "/v1", "/v1/chat/completions"),
         // A service with the Responses API alone.
         ("openai", "/new", "/new/responses"),
+        (
+            "vertex",
+            "/projects/p/locations/eu",
+            "/projects/p/locations/eu/publishers/anthropic/models/count-tokens:rawPredict",
+        ),
     ] {
         let (report, ok) = check(provider, path).await;
         assert!(ok, "{report}");
@@ -130,6 +138,12 @@ async fn an_address_that_is_not_the_apis_is_a_problem() {
             report.contains("(answered 401; any status but 404 will do)"),
             "{report}"
         );
+        let header = if provider == "bedrock" {
+            "(sent as x-api-key)\n"
+        } else {
+            "(sent as Authorization: Bearer)\n"
+        };
+        assert!(report.contains(header), "{report}");
     }
     for (provider, path, asked) in [
         ("bedrock", "", "/v1/messages"),

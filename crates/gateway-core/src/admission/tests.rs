@@ -1,5 +1,8 @@
 use super::*;
-use crate::test_support::{config, patterns};
+use crate::{
+    config::Config,
+    test_support::{KEYED, config, patterns},
+};
 
 fn aliases() -> Aliases {
     config(
@@ -12,12 +15,24 @@ fn aliases() -> Aliases {
 }
 
 const NONE: BodyChecks<'static> = BodyChecks {
+    api: Api::Messages,
     configured: None,
     granted: None,
     output_ceiling: None,
     aliases: None,
     route_reads_model: false,
+    route_reads_stream: false,
 };
+
+/// The route to Anthropic's API that `upstreams` make.
+fn route(upstreams: &str) -> Route {
+    let config = Config::from_toml_str(upstreams).unwrap();
+    config.routes.anthropic.unwrap()
+}
+
+/// An upstream at Vertex AI.
+const VERTEX: &str = "[[upstreams]]\nprovider = \"vertex\"\nprovider_key = { env = \"V\" }\n\
+    base_url = \"https://aiplatform.googleapis.com/v1/projects/p/locations/global\"\n";
 
 #[test]
 fn the_body_is_held_for_any_check_and_lexed_on_for_permissions_and_ceilings() {
@@ -132,45 +147,102 @@ fn a_token_value_is_final_when_read_and_a_missing_one_at_the_end() {
         output_ceiling: Some(100),
         ..NONE
     };
-    assert_eq!(
-        checks.check_output_ceiling(Api::Messages, Some(100), false),
-        Ok(())
-    );
-    let refusal = checks
-        .check_output_ceiling(Api::Messages, Some(101), false)
-        .unwrap_err();
+    assert_eq!(checks.check_output_ceiling(Some(100), false), Ok(()));
+    let refusal = checks.check_output_ceiling(Some(101), false).unwrap_err();
     assert_eq!(
         refusal.to_string(),
         "max_tokens 101 exceeds the output-token ceiling of 100"
     );
     // The OpenAI APIs let the field out; under a ceiling it is required,
     // once the whole body shows it is missing.
-    assert_eq!(
-        checks.check_output_ceiling(Api::Responses, None, false),
-        Ok(())
-    );
-    let refusal = checks
-        .check_output_ceiling(Api::Responses, None, true)
-        .unwrap_err();
+    let responses = BodyChecks {
+        api: Api::Responses,
+        ..checks
+    };
+    assert_eq!(responses.check_output_ceiling(None, false), Ok(()));
+    let refusal = responses.check_output_ceiling(None, true).unwrap_err();
     assert_eq!(
         (refusal.status(), refusal.kind()),
         (403, "permission_error")
     );
-    assert_eq!(
-        NONE.check_output_ceiling(Api::Responses, None, true),
-        Ok(())
-    );
+    let free = BodyChecks {
+        output_ceiling: None,
+        ..responses
+    };
+    assert_eq!(free.check_output_ceiling(None, true), Ok(()));
+}
+
+/// Vertex AI has the model and `stream` in its addresses, so both are read
+/// for it, and what has neither goes to another upstream or nowhere.
+#[test]
+fn a_request_goes_only_where_it_can_be_named() {
+    let messages = crate::api::endpoint("/v1/messages").unwrap();
+    let count = crate::api::endpoint("/v1/messages/count_tokens").unwrap();
+    let vertex = route(VERTEX);
+    let mixed = route(&format!("{VERTEX}{KEYED}"));
+    let aside = route(&format!("{VERTEX}{KEYED}standby = true\n"));
+    let first = |route: &Route, kind, model| {
+        let ranking = choose(route, kind, b"s-1", model, model);
+        ranking
+            .map(|r| &*route.upstreams()[r.first()].id == "vertex")
+            .map_err(|refusal| refusal.status())
+    };
+    for (route, other) in [(&vertex, Err(404)), (&mixed, Ok(false)), (&aside, Err(404))] {
+        let checks = |endpoint| BodyChecks::new(None, None, None, None, endpoint, route);
+        assert!(checks(messages).route_reads_model && checks(messages).route_reads_stream);
+        assert!(checks(count).route_reads_model && !checks(count).route_reads_stream);
+        assert_eq!(first(route, Kind::Other, None), other);
+        let unnamed = other.map_err(|_| 400);
+        assert_eq!(first(route, Kind::Limited, None), unnamed);
+        assert!(first(route, Kind::Limited, Some("claude-opus-5-6")).is_ok());
+    }
+    let plain = route(KEYED);
+    let checks = BodyChecks::new(None, None, None, None, messages, &plain);
+    assert!(!checks.route_reads_model && !checks.route_reads_stream);
+    // One list and a model that isn't on it.
+    let listed = route(&format!("{KEYED}models = [\"claude-*\"]\n"));
+    let refusal = choose(&listed, Kind::Limited, b"", Some("glm-5"), Some("cheap"));
+    let message = refusal.unwrap_err().to_string();
+    assert!(message.starts_with("no upstream serves the model \"cheap\""));
+}
+
+/// A value that nobody wants to know can't be the reason for a refusal, or for
+/// holding a body.
+#[test]
+fn a_body_is_read_only_for_what_somebody_wants() {
+    let odd: &[u8] = br#"{"model":"m","max_tokens":"many","stream":true"#;
+    let read = |checks: BodyChecks<'_>, bytes| {
+        let mut scanner = checks.scanner();
+        scanner.feed(&odd[..bytes]);
+        (scanner.is_complete(), scanner.error().is_some())
+    };
+    let (model, all) = (br#"{"model":"m""#.len(), odd.len());
+    let limited = BodyChecks {
+        output_ceiling: Some(1),
+        ..NONE
+    };
+    let streamed = BodyChecks {
+        route_reads_stream: true,
+        ..NONE
+    };
+    assert_eq!(read(NONE, model), (true, false));
+    assert_eq!(read(NONE, all), (true, false));
+    assert_eq!(read(limited, all), (true, true));
+    assert_eq!(read(streamed, model), (false, false));
+    assert_eq!(read(streamed, all), (true, false));
 }
 
 #[test]
 fn the_ceiling_is_the_stricter_one_and_only_where_a_field_limits_the_output() {
-    let checks = |configured, kind| {
-        BodyChecks::new(None, configured, None, None, kind, false).output_ceiling
+    let route = route(KEYED);
+    let endpoint = |path| crate::api::endpoint(path).unwrap();
+    let checks = |configured, path| {
+        BodyChecks::new(None, configured, None, None, endpoint(path), &route).output_ceiling
     };
-    assert_eq!(checks(Some(100), Kind::Limited), Some(100));
-    assert_eq!(checks(Some(100), Kind::Counted), None, "embeddings");
-    assert_eq!(checks(Some(100), Kind::Free), None, "count_tokens");
-    assert_eq!(checks(None, Kind::Limited), None);
+    assert_eq!(checks(Some(100), "/v1/messages"), Some(100));
+    assert_eq!(checks(Some(100), "/v1/embeddings"), None);
+    assert_eq!(checks(Some(100), "/v1/messages/count_tokens"), None);
+    assert_eq!(checks(None, "/v1/messages"), None);
     let with_token = |configured, granted| {
         let identity = Identity {
             subject: "alice".into(),
@@ -183,8 +255,8 @@ fn the_ceiling_is_the_stricter_one_and_only_where_a_field_limits_the_output() {
             Some(configured),
             None,
             Some(&identity),
-            Kind::Limited,
-            false,
+            endpoint("/v1/messages"),
+            &route,
         )
         .output_ceiling
     };

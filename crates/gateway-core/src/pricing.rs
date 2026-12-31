@@ -81,14 +81,16 @@ static LIST: LazyLock<Option<Pricing>> =
 
 /// The prices of `model` at `upstream` (an upstream's id) and the version of
 /// their table: the config's `own` table comes before the list built in. The
-/// list has no say at Bedrock, where AWS sets the prices.
+/// list has no say at Bedrock and at Vertex AI, where AWS and Google set the
+/// prices.
 pub fn find<'a>(
     own: Option<&'a Pricing>,
     provider: Provider,
     upstream: Option<&str>,
     model: &str,
 ) -> Option<(&'a PriceEntry, &'a str)> {
-    let list = LIST.as_ref().filter(|_| provider != Provider::Bedrock);
+    let others = matches!(provider, Provider::Bedrock | Provider::Vertex);
+    let list = LIST.as_ref().filter(|_| !others);
     [own, list].into_iter().flatten().find_map(|table| {
         let entry = table.entry(model, upstream)?;
         Some((entry, &*table.version))
@@ -157,15 +159,17 @@ impl Pricing {
 }
 
 /// `model` without the date that ends a snapshot's name:
-/// `claude-haiku-4-5-20251001`, `gpt-5.5-2026-04-23`.
+/// `claude-haiku-4-5-20251001`, `claude-haiku-4-5@20251001`,
+/// `gpt-5.5-2026-04-23`.
 fn undated(model: &str) -> &str {
     let without = |shape: &str| {
         let (name, date) = model.split_at_checked(model.len().checked_sub(shape.len())?)?;
         let fits = |(a, b): (u8, u8)| a == b || (b == b'0' && a.is_ascii_digit());
         date.bytes().zip(shape.bytes()).all(fits).then_some(name)
     };
-    without("-00000000")
-        .or_else(|| without("-0000-00-00"))
+    ["-00000000", "@00000000", "-0000-00-00"]
+        .into_iter()
+        .find_map(without)
         .unwrap_or(model)
 }
 

@@ -729,7 +729,7 @@ fn checks_exit_1_on_problems_and_3_on_what_to_act_on() {
     assert_eq!(status(&["check", "--offline", "-c", &command]), Some(0));
     let (_, explained) = run(&["explain", "-c", &command, &request]);
     assert!(
-        explained.contains("x-api-key from a command"),
+        explained.contains("credential: the key from a command"),
         "{explained}"
     );
     assert!(!dir.join("ran").exists());

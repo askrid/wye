@@ -4,7 +4,8 @@
 //!
 //! [`hold_until_model`] reads the request body only until its top-level
 //! `model` value has been read. Claude Code sends `model` first, so usually
-//! only the first chunk waits. The held bytes count against a process-wide
+//! only the first chunk waits. A route to Vertex AI needs `stream` too, which
+//! Claude Code sends last. The held bytes count against a process-wide
 //! budget (twice `server.max_request_body_bytes`). When the model is allowed,
 //! [`RequestBody`] replays the held chunks and streams the rest, and keeps
 //! checking it: a second top-level `model` key, an output-token maximum above
@@ -24,8 +25,7 @@ use std::{
 
 use bytes::Bytes;
 use gateway_core::{
-    admission::{self, OutputCeiling},
-    api::Api,
+    admission::{BodyChecks, OutputCeiling},
     policy::{PolicyError, PolicyScanner},
 };
 use http_body_util::{BodyExt, LengthLimitError, Limited};
@@ -146,6 +146,11 @@ impl Hold {
         self.ended
     }
 
+    /// Whether the request asks for a stream, if that was wanted.
+    pub(crate) fn streams(&self) -> bool {
+        self.scanner.streams()
+    }
+
     /// The request's output-token maximum, if it was read before the hold ended.
     pub(crate) fn max_output_tokens(&self) -> Option<u64> {
         self.scanner.max_output_tokens()
@@ -176,17 +181,17 @@ impl Hold {
     }
 }
 
-/// Reads `body` until its model is known (or it ends), holding what it read.
-/// Whether it may end without one is for the caller to say.
+/// Reads `body` until its model is known (or it ends), and `stream` if the
+/// `checks` want that, holding what it read. Whether it may end without a
+/// model is for the caller to say.
 ///
 /// Cancel safety: dropping the future drops the held chunks and releases
 /// their budget.
 pub(crate) async fn hold_until_model<B>(
     body: &mut B,
-    api: Api,
+    checks: &BodyChecks<'_>,
     budget: &Gauge,
     max_held: usize,
-    output_ceiling: Option<u64>,
 ) -> Result<Box<Hold>, HoldError>
 where
     B: Body<Data = Bytes> + Unpin,
@@ -195,13 +200,13 @@ where
     let mut hold = Box::new(Hold {
         chunks: Chunks::default(),
         budget: budget.reserve_none(),
-        scanner: admission::scanner(api, output_ceiling),
+        scanner: checks.scanner(),
         ended: false,
-        ceiling: output_ceiling.map(|limit| OutputCeiling { api, limit }),
+        ceiling: checks.ceiling(),
         check_rest: true,
     });
     let deadline = Instant::now() + HOLD_TIMEOUT;
-    while hold.scanner.model().is_none() {
+    while !hold.scanner.is_complete() {
         let wait = HOLD_IDLE_TIMEOUT.min(deadline.saturating_duration_since(Instant::now()));
         let frame = tokio::time::timeout(wait, body.frame())
             .await

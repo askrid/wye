@@ -21,6 +21,8 @@ base_url = "http://localhost:11434"
 
 A provider on the gateway's own machine needs no key. For any other, `provider_key = "caller"` passes on the key that the client sends.
 
+On Azure, Claude is `provider = "anthropic"` at `https://<resource>.services.ai.azure.com/anthropic`, and OpenAI's models are `provider = "openai"` at `https://<resource>.openai.azure.com/openai/v1`. Requests there name your deployment, which can have another name than its model.
+
 Wye doesn't translate one API into the other, so an agent needs a provider with an API it speaks. It also has to ask for a model by the name the service has for it, or by [one of yours](models.md) that stands for it. If the service only puts something in front of the usual name, `model_prefix` does the same. With `model_prefix = "openai/"`, a request for `gpt-6.3-astra` asks OpenRouter for `openai/gpt-6.3-astra`.
 
 `wye check`, or `wye doctor` in Wye 0.2, finds a wrong address if the service answers 404 there. Most do, but DeepSeek, for one, answers 401 to everything.
@@ -83,7 +85,7 @@ In the log, `upstream` names the provider that answered, or the last one tried, 
 
 ## What counts as a second provider
 
-Anthropic sets rate limits per organization, so a second key from the same organization runs into the same limit. You need another organization or another platform. Claude Platform on AWS is run by Anthropic, has the same models, and has [capacity of its own](https://platform.claude.com/docs/en/build-with-claude/claude-platform-on-aws). A new account there starts with the lowest rate limits, so it helps to ask for higher ones before you need them.
+Anthropic sets rate limits per organization, so a second key from the same organization runs into the same limit. You need another organization or another platform. Claude Platform on AWS is run by Anthropic, has the same models, and has [capacity of its own](https://platform.claude.com/docs/en/build-with-claude/claude-platform-on-aws). A new account there starts with the lowest rate limits, so it helps to ask for higher ones before you need them. Bedrock and [Vertex AI](#claude-on-google-cloud) count too, but don't have everything that Anthropic's own API has.
 
 ## What a session loses when it moves
 
@@ -145,6 +147,30 @@ The command runs in `sh`, in the folder of the config, and has a minute to end. 
 
 If the command fails while the gateway runs, the old key stays in use and Wye tries again after a minute. The gateway's messages say why. `wye check` runs the command too, and tells you whether it printed a key. Wye 0.2 takes a key only from a variable or a file.
 
+## Claude on Google Cloud
+
+Vertex AI, which Google now calls Agent Platform, has Claude at an address with your project and a location in it, here `app` and `global`. I've tried it only with a stand-in so far, which got the same requests from Wye as from Anthropic's own client for Vertex AI.
+
+```toml wye.toml
+[[upstreams]]
+provider = "vertex"
+base_url = "https://aiplatform.googleapis.com/v1/projects/app/locations/global"
+provider_key = { command = "gcloud auth print-access-token" }
+```
+
+This command prints an access token for the account you use with `gcloud`, so run `gcloud auth login` first if you never have. Such a token ends after an hour, and `gcloud` prints the same one again until five minutes before that. So Wye runs the command every four minutes, unless `every` says otherwise.
+
+To keep requests in the US, use `https://aiplatform.us.rep.googleapis.com/v1/projects/app/locations/us`, and for the EU the same with `eu` in both places. Either [costs 10% more](https://platform.claude.com/docs/en/about-claude/pricing#cloud-platform-pricing) than `global`.
+
+Agents and SDKs talk to Wye as if it were Anthropic. Wye puts the model into the address, where Vertex AI wants it, and writes `claude-haiku-4-5-20251001` as `claude-haiku-4-5@20251001` there. Some things are different from Anthropic's own API:
+
+- Vertex AI has messages and token counting. Requests for files, batches and the list of models go to another provider with Anthropic's API, or get a 404 if there is none.
+- It [doesn't have every feature](https://platform.claude.com/docs/en/build-with-claude/claude-models-on-google-cloud/google-managed#feature-support). Web fetch and code execution are missing, for example. A beta feature that it doesn't know gets a 400, and Claude Code 2.1.314 or later then [asks again without it](https://code.claude.com/docs/en/llm-gateway-protocol#automatic-retry-and-error-forwarding). So the log can show a few of these errors at the start of a session.
+- Opus 5.6 answers 403 until you [turn on data sharing](https://platform.claude.com/docs/en/build-with-claude/claude-models-on-google-cloud/google-managed#data-sharing).
+- Google sets the prices, so the log has no costs until you [enter them](usage.md#prices).
+
+Google Cloud also has [a service that Anthropic runs](https://platform.claude.com/docs/en/build-with-claude/claude-models-on-google-cloud/anthropic-managed), with Anthropic's own API. For that service, take `provider = "anthropic"`, the address `https://claude.googleapis.com/v1/projects/app/locations/global/workspaces/<workspace>/invoke`, and the command `gcloud auth application-default print-access-token`.
+
 ## Behind a company proxy
 
 If `HTTPS_PROXY` names a proxy, the gateway uses it for every connection to another machine, except to the hosts in `NO_PROXY`. curl and many agents read the same variables, so in a company your shell may have them already. Wye 0.2 ignores them.
@@ -166,11 +192,12 @@ I tried this with [mitmproxy](https://mitmproxy.org), but I don't work behind a 
 
 ## The providers
 
-- `anthropic` is Anthropic, or with a `base_url` any service that has its API. Wye sends the key as `x-api-key`. If your key isn't tied to a workspace, set `workspace_id`, which Wye 0.2 doesn't have here. In 0.2, an entry without `provider` is this one.
+- `anthropic` is Anthropic, or with a `base_url` any service that has its API. Wye sends the key as `x-api-key`, and a short-lived access token as `Authorization: Bearer`. If your key isn't tied to a workspace, set `workspace_id`, which Wye 0.2 doesn't have here. In 0.2, an entry without `provider` is this one.
 - `openai` is OpenAI, or with a `base_url` any service that has its Responses or Chat Completions API. Wye sends the key as `Authorization: Bearer`.
 - `claude-platform-aws` needs the address with your region, a workspace id, and an API key from the AWS Console. AWS also has short-term keys, which end after 12 hours at most. [A command](#a-key-from-a-command) can make them from your AWS credentials.
 - `bedrock` takes a Bedrock API key, which can also [come from your AWS credentials](#a-key-from-a-command), and one of two addresses. AWS [recommends](https://docs.aws.amazon.com/bedrock/latest/userguide/endpoints.html) `https://bedrock-runtime.<region>.amazonaws.com/anthropic`. A model's name says there where it may run, so set `model_prefix = "us.anthropic."` for the US, or `"global.anthropic."` for anywhere. `https://bedrock-mantle.<region>.api.aws/anthropic` needs no `model_prefix`, but [doesn't have](https://docs.aws.amazon.com/bedrock/latest/userguide/models-endpoint-availability.html) Opus 5.6, Sonnet 5.6 and Fable 5.2. Wye 0.2 can use only this address. [Neither has](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-5.html) web search, web fetch or code execution.
+- `vertex` is Vertex AI, where Google runs [Claude on Google Cloud](#claude-on-google-cloud). It takes an access token of Google's.
 
-I haven't yet run Claude Platform on AWS or Bedrock against the real services, and I haven't tried Microsoft Foundry on Azure at all. With Ollama, I've had answers from a small model in Claude Code, Codex, Goose and Aider. At OpenRouter, Groq, Google's Gemini API and ten more I've only run `wye check`, which found the address right. Google's Vertex AI is [planned](roadmap.md#next).
+I haven't yet run Claude Platform on AWS, Bedrock or Vertex AI against the real services. Azure, and the service that Anthropic runs on Google Cloud, I know only from their documentation. With Ollama, I've had answers from a small model in Claude Code, Codex, Goose and Aider. At OpenRouter, Groq, Google's Gemini API and ten more I've only run `wye check`, which found the address right.
 
 A provider that gets your own login can't share a model with another. If `wye init` set you up that way, a second provider for the same models means giving Wye an API key for the first as well. When Wye runs as a service, put the keys in files, as in `provider_key = { file = "anthropic.key" }`, or in your keychain, since a service doesn't get the keys in your shell's variables.

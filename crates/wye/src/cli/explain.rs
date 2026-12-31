@@ -13,8 +13,9 @@ use http::{HeaderMap, HeaderName, HeaderValue, header::HOST};
 
 use gateway_core::{
     admission::{self, BodyChecks, Refusal},
-    api::{self, Api, Endpoint, Kind},
+    api::{self, ANTHROPIC_VERSION, Api, Endpoint, Kind},
     config::{Config, ProviderKey, Upstream},
+    naming::{self, Naming, Wanted},
     policy::{self, PolicyError},
     pricing::{self, Pico, PriceEntry, Usd},
     route::{self, FAILOVER_MAX_BODY_BYTES, FailoverReason, Route},
@@ -312,17 +313,17 @@ impl Explanation {
 
     /// Aliases, model permissions, and output-token ceilings, read from the
     /// body as the server's hold reads it. The result is the model as the
-    /// body names it, `None` when it names none or the server would not read
-    /// it.
+    /// body names it and what the request wants with it, `None` when it names
+    /// none or the server would not read it.
     fn policy(
         &mut self,
         config: &Config,
-        api: Api,
+        kind: Kind,
         checks: &BodyChecks<'_>,
         identity: Option<&Identity>,
         headers: &HeaderMap,
         body: &[u8],
-    ) -> Stage<Option<String>> {
+    ) -> Stage<Option<(String, Wanted)>> {
         let configured = config.auth.as_ref().and_then(|a| a.models.as_deref());
         let list = |patterns: Option<&[policy::ModelPattern]>| match patterns {
             None => "any".to_owned(),
@@ -345,42 +346,51 @@ impl Explanation {
         }
         // The server holds the body until its model is read, decides on what
         // it knows then, and checks the rest as it streams; explain reads the
-        // file the same way, as if the hold ended right after the model.
-        let mut scanner = admission::scanner(api, checks.output_ceiling);
-        let held = held_len(api, checks.output_ceiling, body);
-        let (start, rest) = body.split_at(held);
-        scanner.feed(start);
+        // file the same way, as if the hold ended with the byte that it was
+        // waiting for.
+        let mut scanner = checks.scanner();
+        let last = body.iter().position(|byte| {
+            scanner.feed(std::slice::from_ref(byte));
+            scanner.is_complete() || scanner.error().is_some()
+        });
+        let rest = last.and_then(|last| body.get(last + 1..));
+        let rest = rest.unwrap_or_default();
         let sent = match scanner.finish() {
             Ok(model) => Some(model.to_owned()),
             Err(PolicyError::Missing) if !checks.needs_model() => None,
             Err(e) => return Err(self.refuse_policy(&Refusal::Invalid(e))),
         };
-        if let Some(sent) = &sent {
+        let request = sent.map(|sent| {
             let subject = identity.map(|i| &*i.subject);
-            let model = match checks.resolve(sent, subject) {
-                Some((_, resolved)) => {
-                    self.step(format!(
-                        "alias: {sent} resolves to {resolved}{}; the body names {resolved} upstream",
-                        subject.map_or(String::new(), |s| format!(" for subject {s}"))
-                    ));
-                    resolved.to_string()
-                }
-                None => sent.clone(),
+            let alias = checks.resolve(&sent, subject);
+            if let Some((_, model)) = alias {
+                let subject = subject.map_or(String::new(), |s| format!(" for subject {s}"));
+                self.step(format!("alias: {sent} resolves to {model}{subject}"));
+            }
+            let wanted = Wanted {
+                model: alias.map_or_else(|| sent.as_str().into(), |(_, model)| Arc::clone(model)),
+                aliased: alias.is_some(),
+                kind,
+                streamed: scanner.streams(),
+                version: headers.get(ANTHROPIC_VERSION).cloned(),
             };
-            self.model = Some(model.clone());
+            (sent, wanted)
+        });
+        if let Some((sent, Wanted { model, .. })) = &request {
+            self.model = Some(model.to_string());
             self.step(format!(
                 "model: {model}; allowed by config: {}; by token: {}",
                 list(configured),
                 list(checks.granted)
             ));
-            if let Err(refusal) = checks.permit(&model, sent) {
+            if let Err(refusal) = checks.permit(model, sent) {
                 return Err(self.refuse_policy(&refusal));
             }
         } else {
             self.step("model: the body names none".into());
         }
         if let Err(refusal) =
-            checks.check_output_ceiling(api, scanner.max_output_tokens(), rest.is_empty())
+            checks.check_output_ceiling(scanner.max_output_tokens(), rest.is_empty())
         {
             return Err(self.refuse_policy(&refusal));
         }
@@ -394,16 +404,16 @@ impl Explanation {
         }
         if let Some(limit) = checks.output_ceiling {
             let requested = scanner.max_output_tokens();
-            if let Err(refusal) = checks.check_output_ceiling(api, requested, true) {
+            if let Err(refusal) = checks.check_output_ceiling(requested, true) {
                 return Err(self.refuse_policy(&refusal));
             }
-            let field = api.output_token_field();
+            let field = checks.api.output_token_field();
             self.step(match requested {
                 Some(requested) => format!("{field}: {requested} (ceiling {limit})"),
                 None => format!("{field}: absent (ceiling {limit}; the provider requires it)"),
             });
         }
-        Ok(sent)
+        Ok(request)
     }
 
     /// The upstream the route picks for this request (upstream selection),
@@ -413,19 +423,13 @@ impl Explanation {
         &mut self,
         route: &'r Route,
         kind: Kind,
-        sent: Option<String>,
+        sent: Option<&str>,
         session: Option<&[u8]>,
         identity: Option<&Identity>,
     ) -> Stage<&'r Upstream> {
         let key = route::affinity_key(session, identity.map(|i| &*i.subject)).unwrap_or_default();
-        let ranking = match kind {
-            Kind::Other => Some(route.fixed()),
-            _ => route.rank(key, self.model.as_deref()),
-        };
-        let Some(ranking) = ranking else {
-            let refusal = Refusal::Unserved(sent.unwrap_or_default().into());
-            return Err(self.refuse_policy(&refusal));
-        };
+        let ranking = admission::choose(route, kind, key, self.model.as_deref(), sent)
+            .map_err(|refusal| self.refuse_policy(&refusal))?;
         let upstreams = route.upstreams();
         let Some(upstream) = upstreams.get(ranking.first()) else {
             unreachable!("a ranking has at least one of the route's upstreams")
@@ -479,50 +483,55 @@ impl Explanation {
     }
 
     /// Where the request goes, with the method if only one is served there,
-    /// and the credential it carries.
-    fn upstream(&mut self, upstream: &Upstream, kind: Kind, path: &str) {
+    /// what changes in its body, and the credential it carries.
+    fn upstream(
+        &mut self,
+        upstream: &Upstream,
+        kind: Kind,
+        path: &str,
+        request: Option<&(String, Wanted)>,
+    ) {
+        let naming = request.map(|(_, wanted)| upstream.naming(wanted));
+        let Naming {
+            in_body,
+            path: other,
+        } = naming.unwrap_or_default();
         self.step(format!(
             "upstream: {}{}{}",
             if kind == Kind::Other { "" } else { "POST " },
             upstream.api_url(),
-            api::unversioned(path)
+            other.as_deref().unwrap_or(api::unversioned(path))
         ));
+        if let (Some((sent, _)), Some(now)) = (request, in_body) {
+            let sent = naming::in_body("", sent);
+            self.step(format!("change: {sent} becomes {now}"));
+        }
         if let Some(workspace) = &upstream.workspace_id {
             self.step(format!("workspace: {workspace}, as anthropic-workspace-id"));
         }
-        let header = upstream.provider.key_header();
         self.step(match &upstream.provider_key {
             ProviderKey::ForwardCaller => "credential: the caller's own (passthrough)".into(),
             ProviderKey::None => "credential: none, for a provider on this machine".into(),
-            ProviderKey::Secret(source) => format!("provider key: {header} from {source}"),
+            ProviderKey::Secret(source) => format!("credential: the key from {source}"),
         });
     }
 
-    /// The name the provider gets and the price, for the model the body
-    /// names.
-    fn model_and_price(
+    /// The price of the model the body names.
+    fn price(
         &mut self,
         config: &Config,
         upstream: &Upstream,
         endpoint: Endpoint,
-        output_ceiling: Option<u64>,
+        checks: &BodyChecks<'_>,
         body: &[u8],
     ) {
-        // The gateway reads the model for a prefix even when no policy does;
-        // explain reads it for the price too.
+        // The gateway takes the model from the answer; explain has to read
+        // the body for it, if nothing else did.
         let model = self.model.clone().or_else(|| {
-            let mut scanner = admission::scanner(endpoint.api, output_ceiling);
+            let mut scanner = checks.scanner();
             scanner.feed(body);
             scanner.finish().ok().map(str::to_owned)
         });
-        if let Some(model) = &model
-            && let Some(prefix) = &upstream.model_prefix
-            && let Some(prefix) = prefix.needed_by(model)
-        {
-            self.step(format!(
-                "model_prefix: the body names {prefix}{model} upstream"
-            ));
-        }
         if let Some(model) = &model
             && endpoint.costs()
         {
@@ -604,7 +613,7 @@ pub fn explain(
         let route = out.route(config, endpoint, &headers)?;
         if kind == Kind::Other {
             let upstream = out.selection(route, kind, None, session, identity)?;
-            out.upstream(upstream, kind, path);
+            out.upstream(upstream, kind, path, None);
         } else {
             out.body_size(config, body)?;
             let checks = BodyChecks::new(
@@ -612,13 +621,14 @@ pub fn explain(
                 config.auth.as_ref().and_then(|a| a.max_output_tokens),
                 config.aliases.as_ref(),
                 identity,
-                kind,
-                route.reads_model(),
+                endpoint,
+                route,
             );
-            let sent = out.policy(config, api, &checks, identity, &headers, body)?;
+            let request = out.policy(config, kind, &checks, identity, &headers, body)?;
+            let sent = request.as_ref().map(|(sent, _)| &**sent);
             let upstream = out.selection(route, kind, sent, session, identity)?;
-            out.upstream(upstream, kind, path);
-            out.model_and_price(config, upstream, endpoint, checks.output_ceiling, body);
+            out.upstream(upstream, kind, path, request.as_ref());
+            out.price(config, upstream, endpoint, &checks, body);
             if api == Api::Messages {
                 out.upgrade_check(config, body, targets);
             }
@@ -640,17 +650,6 @@ fn with_host(headers: &HeaderMap, listen: SocketAddr) -> Cow<'_, HeaderMap> {
         headers.insert(HOST, listen);
     }
     Cow::Owned(headers)
-}
-
-/// Bytes of `body` through the end of its top-level `model` value, where
-/// the server's hold ends; the whole body when there is none to find.
-fn held_len(api: Api, output_ceiling: Option<u64>, body: &[u8]) -> usize {
-    let mut probe = admission::scanner(api, output_ceiling);
-    probe.feed(body);
-    probe
-        .model_pair()
-        .and_then(|pair| usize::try_from(pair.end).ok())
-        .unwrap_or(body.len())
 }
 
 /// An entry's prices per million tokens, exact and with at least two

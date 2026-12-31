@@ -1,6 +1,7 @@
 //! Admission: what config and a gateway token decide about one request, from
 //! its headers ([`check_local_client`], [`check_readable`]) and its body,
-//! before and once its `model` is read ([`BodyChecks`]).
+//! before and once its `model` is read ([`BodyChecks`]), and which upstreams
+//! get it ([`choose`]).
 //!
 //! `serve` (`crates/wye/src/gateway.rs` and `gateway/admit.rs`) and `wye
 //! explain` both decide through these, so an offline answer cannot drift
@@ -19,7 +20,7 @@ use crate::{
     api::{Api, Endpoint, Kind},
     config::{Provider, is_loopback_host},
     policy::{self, ModelPattern, PolicyError, PolicyScanner},
-    route::RouteId,
+    route::{Ranking, Route, RouteId},
     token::Identity,
 };
 
@@ -140,21 +141,33 @@ pub fn check_readable(headers: &HeaderMap) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// The scanner for a request body under `output_ceiling`: the field is read
-/// only when a ceiling applies, so a value only a ceiling would mind is not
-/// refused.
-pub fn scanner(api: Api, output_ceiling: Option<u64>) -> PolicyScanner {
-    let scanner = PolicyScanner::for_api(api);
-    if output_ceiling.is_some() {
-        scanner
-    } else {
-        scanner.without_token_field()
-    }
+/// The upstreams of `route` that get a request to an endpoint of `kind`, in
+/// the order it tries them. `key` is its affinity key, `model` the one that
+/// runs, and `sent` the client's name for that.
+pub fn choose(
+    route: &Route,
+    kind: Kind,
+    key: &[u8],
+    model: Option<&str>,
+    sent: Option<&str>,
+) -> Result<Ranking, Refusal> {
+    let ranking = match kind {
+        Kind::Other => route.fixed(),
+        Kind::Free | Kind::Counted | Kind::Limited => route.rank(key, model),
+    };
+    ranking.ok_or_else(|| match (kind, sent) {
+        // Vertex AI has models and nothing else, and wants to know which one.
+        (Kind::Other, _) => Refusal::NotProxied,
+        (_, None) => Refusal::Invalid(PolicyError::Missing),
+        (_, Some(sent)) => Refusal::Unserved(sent.into()),
+    })
 }
 
-/// The checks that apply to one request's body.
+/// The checks that apply to one request's body, and what has to be read of it.
 #[derive(Debug, Clone, Copy)]
 pub struct BodyChecks<'a> {
+    /// The API whose format it has.
+    pub api: Api,
     /// `[auth] models`: models any gateway token may use.
     pub configured: Option<&'a [ModelPattern]>,
     /// The token's own list, which can only narrow `configured`.
@@ -165,23 +178,27 @@ pub struct BodyChecks<'a> {
     /// `[[aliases]]`, applied before the model is checked.
     pub aliases: Option<&'a Aliases>,
     /// The route reads the model, to choose the upstream or to give a
-    /// provider its own id for it
-    /// ([`Route::reads_model`](crate::route::Route::reads_model)).
+    /// provider its own id for it ([`Route::reads_model`]).
     pub route_reads_model: bool,
+    /// The route reads `stream`, which an upstream wants in the address
+    /// ([`Route::reads_stream`]).
+    pub route_reads_stream: bool,
 }
 
 impl<'a> BodyChecks<'a> {
     /// The checks config's `[auth]` and `aliases`, and `identity`, set for
-    /// one request to an endpoint of `kind`.
+    /// one request to `endpoint`, which `route` serves.
     pub fn new(
         configured: Option<&'a [ModelPattern]>,
         configured_max_output_tokens: Option<u64>,
         aliases: Option<&'a Aliases>,
         identity: Option<&'a Identity>,
-        kind: Kind,
-        route_reads_model: bool,
+        endpoint: Endpoint,
+        route: &Route,
     ) -> Self {
-        let output_ceiling = (kind == Kind::Limited)
+        // The same endpoints can stream.
+        let limited = endpoint.kind == Kind::Limited;
+        let output_ceiling = limited
             .then(|| {
                 policy::output_ceiling(
                     configured_max_output_tokens,
@@ -190,12 +207,27 @@ impl<'a> BodyChecks<'a> {
             })
             .flatten();
         Self {
+            api: endpoint.api,
             configured,
             granted: identity.and_then(|i| i.models.as_deref()),
             output_ceiling,
             aliases,
-            route_reads_model,
+            route_reads_model: route.reads_model(),
+            route_reads_stream: limited && route.reads_stream(),
         }
+    }
+
+    /// What reads the body. It reads the output-token field only when a
+    /// ceiling applies, so a value only a ceiling would mind is not refused.
+    pub fn scanner(&self) -> PolicyScanner {
+        let mut scanner = PolicyScanner::for_api(self.api);
+        if self.output_ceiling.is_none() {
+            scanner = scanner.without_token_field();
+        }
+        if self.route_reads_stream {
+            scanner = scanner.with_stream();
+        }
+        scanner
     }
 
     /// Whether a body with `headers` is held until its `model` is read;
@@ -250,16 +282,19 @@ impl<'a> BodyChecks<'a> {
     /// The output-token check ([`OutputCeiling::check`]).
     pub fn check_output_ceiling(
         &self,
-        api: Api,
         requested: Option<u64>,
         body_read: bool,
     ) -> Result<(), Refusal> {
-        match self.output_ceiling {
-            Some(limit) => OutputCeiling { api, limit }
-                .check(requested, body_read)
-                .map_or(Ok(()), |e| Err(Refusal::OutputCeiling(e))),
-            None => Ok(()),
-        }
+        self.ceiling()
+            .and_then(|ceiling| ceiling.check(requested, body_read))
+            .map_or(Ok(()), |e| Err(Refusal::OutputCeiling(e)))
+    }
+
+    /// The output-token ceiling, if one applies.
+    pub fn ceiling(&self) -> Option<OutputCeiling> {
+        let api = self.api;
+        self.output_ceiling
+            .map(|limit| OutputCeiling { api, limit })
     }
 }
 

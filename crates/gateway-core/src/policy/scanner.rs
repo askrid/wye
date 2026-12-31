@@ -54,6 +54,12 @@ pub struct PolicyScanner {
     output_tokens_seen: bool,
     /// The output-token field, once its value has been read completely.
     output_tokens: Option<u64>,
+    /// Somebody wants to know `stream`.
+    wants_stream: bool,
+    /// The last top-level key was `stream` and its value comes next.
+    stream_next: bool,
+    /// `stream`, once its value has begun.
+    stream: Option<bool>,
 }
 
 impl PolicyScanner {
@@ -80,6 +86,9 @@ impl PolicyScanner {
             output_tokens_value: 0,
             output_tokens_seen: false,
             output_tokens: None,
+            wants_stream: false,
+            stream_next: false,
+            stream: None,
         }
     }
 
@@ -88,6 +97,23 @@ impl PolicyScanner {
     pub(crate) fn without_token_field(mut self) -> Self {
         self.output_token_fields = &[];
         self
+    }
+
+    /// Reads `stream` too, which can stand far behind the model.
+    pub(crate) fn with_stream(mut self) -> Self {
+        self.wants_stream = true;
+        self
+    }
+
+    /// Whether the model is known, and `stream` if somebody wants that.
+    pub fn is_complete(&self) -> bool {
+        self.model().is_some() && (self.stream.is_some() || !self.wants_stream)
+    }
+
+    /// Whether the request asks for a stream, as far as it has been read. A
+    /// provider refuses a `stream` that is neither `true` nor `false`.
+    pub fn streams(&self) -> bool {
+        self.stream == Some(true)
     }
 
     /// The model, once its value has been read completely.
@@ -188,6 +214,7 @@ impl PolicyScanner {
                 let model_value = self.nest.depth() == 1 && self.model_next;
                 self.expect_key = false;
                 self.model_next = false;
+                self.stream_next = false;
                 if !top_key && !model_value {
                     // Most strings: nested or ordinary values, often short.
                     let rest = chunk.get(*i..).unwrap_or_default();
@@ -254,6 +281,10 @@ impl PolicyScanner {
             | b't'
             | b'u' => {
                 self.check_not_model_value()?;
+                if self.stream_next && self.nest.depth() == 1 {
+                    self.stream_next = false;
+                    self.stream = Some(byte == b't');
+                }
                 if self.output_tokens_next || self.output_tokens_reading {
                     self.output_tokens_next = false;
                     self.output_tokens_reading = true;
@@ -331,6 +362,8 @@ impl PolicyScanner {
                     }
                     self.output_tokens_seen = true;
                     self.output_tokens_next = true;
+                } else if self.wants_stream && key == Some(b"stream") {
+                    self.stream_next = true;
                 }
             }
             Capture::Model => {

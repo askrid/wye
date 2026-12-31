@@ -8,7 +8,19 @@ use std::{
 };
 
 use bytes::Bytes;
+use gateway_core::{admission::BodyChecks, api::Api};
 use hyper::body::{Body, Frame};
+
+/// Checks that let every body of Anthropic's through.
+pub(crate) const UNCHECKED: BodyChecks<'static> = BodyChecks {
+    api: Api::Messages,
+    configured: None,
+    granted: None,
+    output_ceiling: None,
+    aliases: None,
+    route_reads_model: false,
+    route_reads_stream: false,
+};
 
 /// A client body that yields its chunks, one per poll.
 pub(crate) struct Client(pub(crate) VecDeque<Bytes>);

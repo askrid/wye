@@ -17,7 +17,8 @@ listen = "127.0.0.1:9930"
 #cert_file = "fullchain.pem"
 #key_file = "privkey.pem"
 # The largest request in bytes, 32 MiB. Anthropic takes up to 128 MB, Claude
-# Platform on AWS 32 MB, and Bedrock 20 MB. Files for `/v1/files` can be larger.
+# Platform on AWS 32 MB, Vertex AI 30 MB, and Bedrock 20 MB. Files for
+# `/v1/files` can be larger.
 max_request_body_bytes = 33554432
 # How many requests Wye handles at once. It answers the next one with an
 # overload error, and Claude Code and the SDKs try again. Allow the process
@@ -31,30 +32,32 @@ shutdown_grace = "30s"
 
 # One of these for each account you have with a provider. If you write none, Wye
 # has one for `anthropic` and one for `openai`, but not with `[auth]`, where it
-# needs to know which keys it has. The entries for `anthropic`,
-# `claude-platform-aws` and `bedrock` serve the Anthropic API, and those for
-# `openai` the OpenAI API, with up to 16 for each API. If there are several,
-# [each session stays with one of
+# needs to know which keys it has. The entries for `openai` serve the OpenAI
+# API, and all others the Anthropic API, with up to 16 for each API. If there
+# are several, [each session stays with one of
 # them](https://askrid.github.io/wye/docs/providers/).
 [[upstreams]]
 # Its name in the usage log and the price list, which no two entries can share.
 # If you leave it out, that is the provider's name.
 #id = "anthropic"
-# `anthropic`, `claude-platform-aws`, `bedrock` or `openai`. [Any other
-# service](https://askrid.github.io/wye/docs/providers/#other-services) with the
-# API of Anthropic or OpenAI is `anthropic` or `openai` too.
+# `anthropic`, `claude-platform-aws`, `bedrock`, `vertex` or `openai`. [Any
+# other service](https://askrid.github.io/wye/docs/providers/#other-services)
+# with the API of Anthropic or OpenAI is `anthropic` or `openai` too.
 provider = "anthropic"
 # Where its API is, as the provider gives it for its SDK. For `openai`, the
 # default is `https://api.openai.com/v1`. The two on AWS have your region in the
 # address and no default: `https://aws-external-anthropic.<region>.api.aws` for
 # `claude-platform-aws`, and [one of
 # two](https://askrid.github.io/wye/docs/providers/#the-providers) for `bedrock`.
+# The one for `vertex` [has your
+# project](https://askrid.github.io/wye/docs/providers/#claude-on-google-cloud).
 base_url = "https://api.anthropic.com"
 # The key to use there, from a variable, or from a file next to the config with
 # `{ file = "anthropic.key" }`. [A command that prints
 # it](https://askrid.github.io/wye/docs/providers/#a-key-from-a-command) is
 # `{ command = "..." }`, and with `every = "1h"` it runs again each hour, for a
-# key that ends. If you leave this out, Anthropic and OpenAI get what the caller
+# key that ends. For `vertex`, it runs every four minutes unless you set another
+# `every`. If you leave this out, Anthropic and OpenAI get what the caller
 # sends, such as your Claude login. With `[auth]`, callers send a token instead,
 # and Wye takes the key from `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`. A provider
 # on the gateway's own machine needs no key. For any other address, `"caller"`
@@ -63,7 +66,7 @@ base_url = "https://api.anthropic.com"
 #provider_key = { env = "ANTHROPIC_API_KEY" }
 # The workspace that pays, whatever a caller asks for. `claude-platform-aws`
 # always needs one, and `anthropic` if the key isn't tied to a workspace. With
-# `bedrock` it's a project (`proj_...`). `openai` doesn't take one.
+# `bedrock` it's a project (`proj_...`). `openai` and `vertex` don't take one.
 #workspace_id = "wrkspc_01AbCdEf23GhIj"
 # The models it serves, by name or by how the name begins. An entry without this
 # gets [the models that no other
@@ -143,8 +146,9 @@ http_version = "auto"
 # The models it gets, out of those that `[auth]` allows.
 #models = ["claude-haiku-*"]
 
-# Prices of your own, such as for a discount or for Bedrock. They come before
-# [the ones Wye knows](https://askrid.github.io/wye/docs/usage/#prices).
+# Prices of your own, such as for a discount, for Bedrock or for Vertex AI. They
+# come before [the ones Wye
+# knows](https://askrid.github.io/wye/docs/usage/#prices).
 #[pricing]
 # The list's name, which goes into the records it priced. If you leave it out,
 # that is a hash of the prices.

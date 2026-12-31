@@ -61,7 +61,12 @@ async fn losing() -> SocketAddr {
 
 /// The lines of an upstream of `provider`, whose API is at `addr`.
 fn lines(provider: &str, addr: SocketAddr) -> String {
-    format!("provider = \"{provider}\"\nbase_url = \"http://{addr}\"")
+    let path = if provider == "vertex" {
+        VERTEX_LOCATION
+    } else {
+        ""
+    };
+    format!("provider = \"{provider}\"\nbase_url = \"http://{addr}{path}\"")
 }
 
 /// [`lines`] of Anthropic's.
@@ -195,25 +200,57 @@ async fn other_failures_and_large_bodies_are_answered_as_they_are() {
 
 #[tokio::test]
 async fn failover_names_the_model_as_each_upstream_does() {
-    let named = |prefix: &str| BODY.replace("claude-", &format!("{prefix}claude-"));
     let alias = "[[aliases]]\nname = \"coding\"\nmodel = \"claude-opus-5-5\"\n";
     let aliased = BODY.replace("claude-opus-5-5", "coding");
-    // The provider, its own setting, and the prefix a name gets there.
-    let anthropic = ("anthropic", "", "");
-    let bedrock = ("bedrock", "", "anthropic.");
-    let other = ("anthropic", "model_prefix = \"anthropic/\"", "anthropic/");
-    for (first, second) in [(anthropic, bedrock), (bedrock, anthropic), (bedrock, other)] {
-        let (a, mut seen_a) = upstream(StatusCode::TOO_MANY_REQUESTS).await;
-        let (b, mut seen_b) = upstream(StatusCode::OK).await;
-        let entry = |(provider, extra, _): (&str, &str, &str), addr| {
+    let messages = "/v1/messages?beta=true".to_owned();
+    let prefixed = |prefix: &str| {
+        let body = BODY.replace("claude-", &format!("{prefix}claude-"));
+        (messages.clone(), body)
+    };
+    let in_address = (
+        format!("{VERTEX_LOCATION}/publishers/anthropic/models/claude-opus-5-5:rawPredict"),
+        BODY.replace(
+            r#""model":"claude-opus-5-5""#,
+            r#""anthropic_version":"vertex-2023-10-16""#,
+        ),
+    );
+    // The provider, its own setting, and the address and the body it gets.
+    let anthropic = ("anthropic", "", prefixed(""));
+    let bedrock = ("bedrock", "", prefixed("anthropic."));
+    let other = (
+        "anthropic",
+        "model_prefix = \"anthropic/\"",
+        prefixed("anthropic/"),
+    );
+    let vertex = ("vertex", "", in_address);
+    let recorder = |status| {
+        let what = |seen: Seen| {
+            let body = String::from_utf8(seen.body.to_vec()).unwrap();
+            (seen.uri.to_string(), body)
+        };
+        recording_reply(what, move || full(status, "{}"))
+    };
+    for (first, second) in [
+        (&anthropic, &bedrock),
+        (&bedrock, &anthropic),
+        (&bedrock, &other),
+        (&anthropic, &vertex),
+        (&vertex, &anthropic),
+        (&vertex, &bedrock),
+    ] {
+        let (handler_a, mut seen_a) = recorder(StatusCode::TOO_MANY_REQUESTS);
+        let (handler_b, mut seen_b) = recorder(StatusCode::OK);
+        let a = spawn_upstream(handler_a, Arc::default(), None, None).await;
+        let b = spawn_upstream(handler_b, Arc::default(), None, None).await;
+        let entry = |(provider, extra, _): &(&str, &str, _), addr| {
             format!("{}\n{extra}", lines(provider, addr))
         };
         let config = two_upstreams(1024, &entry(first, a), &entry(second, b));
         let h = launch(&format!("{config}\n{alias}"), key("key-a")).await;
         for sent in [BODY.to_owned(), aliased.clone()] {
             h.send_ok(sent).await;
-            assert_eq!(seen_a.recv().await.unwrap(), named(first.2));
-            assert_eq!(seen_b.recv().await.unwrap(), named(second.2));
+            assert_eq!(seen_a.recv().await.unwrap(), first.2);
+            assert_eq!(seen_b.recv().await.unwrap(), second.2);
             assert_eq!(h.usage_record().await["upstream"], "b");
         }
     }

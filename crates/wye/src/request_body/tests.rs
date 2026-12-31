@@ -1,7 +1,7 @@
 use gateway_core::{admission::OutputCeilingError, api::Api};
 
 use super::*;
-use crate::test_body::{Client, Stalling};
+use crate::test_body::{Client, Stalling, UNCHECKED};
 
 async fn collect(body: RequestBody<Client>) -> Result<Bytes, BoxError> {
     body.collect().await.map(|c| c.to_bytes())
@@ -13,7 +13,12 @@ where
     B: Body<Data = Bytes> + Unpin,
     B::Error: Into<BoxError>,
 {
-    hold_until_model(client, api, &Gauge::default(), 1 << 20, Some(4000))
+    let checks = BodyChecks {
+        api,
+        output_ceiling: Some(4000),
+        ..UNCHECKED
+    };
+    hold_until_model(client, &checks, &Gauge::default(), 1 << 20)
         .await
         .unwrap()
 }
@@ -23,7 +28,7 @@ async fn holds_only_until_the_model_then_replays_everything() {
     let budget = Gauge::default();
     let parts = [r#"{"model":"m","#, r#""messages":[]"#, "}"];
     let mut client = Client::of(&parts);
-    let held = hold_until_model(&mut client, Api::Messages, &budget, 1 << 20, None)
+    let held = hold_until_model(&mut client, &UNCHECKED, &budget, 1 << 20)
         .await
         .unwrap();
     assert_eq!(held.model(), Some("m"));
@@ -50,7 +55,7 @@ async fn splicing_the_model_keeps_every_other_byte_under_any_chunking() {
                     .collect();
                 let budget = Gauge::default();
                 let mut client = Client::of(&parts);
-                let held = hold_until_model(&mut client, Api::Messages, &budget, 1 << 20, None)
+                let held = hold_until_model(&mut client, &UNCHECKED, &budget, 1 << 20)
                     .await
                     .unwrap();
                 let pair = held.model_pair().unwrap();
@@ -64,11 +69,54 @@ async fn splicing_the_model_keeps_every_other_byte_under_any_chunking() {
     }
 }
 
+/// An upstream that has `stream` in its address needs that before anything is
+/// sent, and Claude Code sends it last.
+#[tokio::test]
+async fn holds_until_stream_is_known_where_that_is_wanted() {
+    let checks = BodyChecks {
+        route_reads_stream: true,
+        ..UNCHECKED
+    };
+    let budget = Gauge::default();
+    for (parts, held_whole, streams) in [
+        (
+            &[r#"{"model":"m","#, r#""stream":true,"#, r#""messages":[]}"#][..],
+            false,
+            true,
+        ),
+        (
+            &[r#"{"stream":false,"#, r#""model":"m","#, "\"x\":1}"][..],
+            false,
+            false,
+        ),
+        (
+            &[r#"{"model":"m","#, r#""messages":[]"#, "}"][..],
+            true,
+            false,
+        ),
+    ] {
+        let mut client = Client::of(parts);
+        let held = hold_until_model(&mut client, &checks, &budget, 1 << 20)
+            .await
+            .unwrap();
+        assert_eq!((held.ended(), held.streams()), (held_whole, streams));
+        let known: usize = parts
+            .iter()
+            .take(if held_whole { 3 } else { 2 })
+            .map(|p| charge(p.len()))
+            .sum();
+        assert_eq!(budget.current(), known);
+        let body = RequestBody::after_hold(held, client);
+        assert_eq!(collect(body).await.unwrap(), parts.concat());
+        assert_eq!(budget.current(), 0);
+    }
+}
+
 #[tokio::test]
 async fn a_repeated_model_later_fails_the_body() {
     let budget = Gauge::default();
     let mut client = Client::of(&[r#"{"model":"allowed","#, r#""model":"other"}"#]);
-    let held = hold_until_model(&mut client, Api::Messages, &budget, 1 << 20, None)
+    let held = hold_until_model(&mut client, &UNCHECKED, &budget, 1 << 20)
         .await
         .unwrap();
     let error = collect(RequestBody::after_hold(held, client))
@@ -126,16 +174,10 @@ async fn tiny_chunks_count_at_least_the_minimum_charge() {
     let bytes = r#"{"messages":[{"role":"user","content":"hi"}],"model":"m"}"#;
     let parts: Vec<&str> = (0..bytes.len()).map(|i| &bytes[i..=i]).collect();
     let mut client = Client::of(&parts);
-    let error = hold_until_model(
-        &mut client,
-        Api::Messages,
-        &budget,
-        8 * MIN_CHUNK_CHARGE,
-        None,
-    )
-    .await
-    .err()
-    .unwrap();
+    let error = hold_until_model(&mut client, &UNCHECKED, &budget, 8 * MIN_CHUNK_CHARGE)
+        .await
+        .err()
+        .unwrap();
     // This body alone passes the budget, so no retry could succeed: it is
     // refused for good (413), not as an overload.
     assert!(matches!(error, HoldError::TooLarge), "{error:?}");
@@ -149,15 +191,9 @@ async fn tiny_chunks_count_at_least_the_minimum_charge() {
             .map(Bytes::from)
             .collect(),
     );
-    let held = hold_until_model(
-        &mut client,
-        Api::Messages,
-        &budget,
-        8 * MIN_CHUNK_CHARGE,
-        None,
-    )
-    .await
-    .unwrap();
+    let held = hold_until_model(&mut client, &UNCHECKED, &budget, 8 * MIN_CHUNK_CHARGE)
+        .await
+        .unwrap();
     assert_eq!(held.model(), Some("m"));
     assert_eq!(budget.current(), big.len() + 2 * MIN_CHUNK_CHARGE);
 }
@@ -187,7 +223,7 @@ async fn a_dripping_hold_is_refused_at_its_deadline() {
     let budget = Gauge::default();
     let mut client = Dripping(Box::pin(tokio::time::sleep(Duration::ZERO)), false);
     let started = tokio::time::Instant::now();
-    let error = hold_until_model(&mut client, Api::Messages, &budget, 1 << 20, None)
+    let error = hold_until_model(&mut client, &UNCHECKED, &budget, 1 << 20)
         .await
         .err()
         .unwrap();
@@ -203,7 +239,7 @@ async fn a_stalled_hold_is_refused_and_released() {
     let budget = Gauge::default();
     let mut client = crate::test_body::Stalling(Client::of(&[r#"{"messages":["#]));
     let started = tokio::time::Instant::now();
-    let error = hold_until_model(&mut client, Api::Messages, &budget, 1 << 20, None)
+    let error = hold_until_model(&mut client, &UNCHECKED, &budget, 1 << 20)
         .await
         .err()
         .unwrap();
@@ -223,7 +259,7 @@ async fn refuses_beyond_the_budget_or_the_limit() {
         other
     };
     let mut client = Client::of(&[r#"{"messages":[], "#, r#""model":"m"}"#]);
-    let error = hold_until_model(&mut client, Api::Messages, &budget, max, None)
+    let error = hold_until_model(&mut client, &UNCHECKED, &budget, max)
         .await
         .err()
         .unwrap();
@@ -234,7 +270,7 @@ async fn refuses_beyond_the_budget_or_the_limit() {
         Client::of(&[r#"{"messages":[1,2,3,4], "#, r#""model":"m"}"#]),
         10,
     );
-    let error = hold_until_model(&mut client, Api::Messages, &Gauge::default(), 1 << 20, None)
+    let error = hold_until_model(&mut client, &UNCHECKED, &Gauge::default(), 1 << 20)
         .await
         .err()
         .unwrap();
@@ -245,15 +281,9 @@ async fn refuses_beyond_the_budget_or_the_limit() {
 #[tokio::test]
 async fn a_body_without_a_model_is_held_whole() {
     let mut client = Client::of(&[r#"{"input":"#, r#""a cat"}"#]);
-    let held = hold_until_model(
-        &mut client,
-        Api::Responses,
-        &Gauge::default(),
-        1 << 20,
-        None,
-    )
-    .await
-    .unwrap();
+    let held = hold_until_model(&mut client, &UNCHECKED, &Gauge::default(), 1 << 20)
+        .await
+        .unwrap();
     assert!(held.ended() && held.model().is_none());
     let body = RequestBody::after_hold(held, client);
     assert_eq!(collect(body).await.unwrap(), r#"{"input":"a cat"}"#);

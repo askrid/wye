@@ -1,10 +1,10 @@
 //! Forwarding to an upstream of the route.
 //!
 //! Request and response bodies stream through without buffering. The one
-//! change a request body can carry is another name for its model (an alias's,
-//! or with the upstream's prefix), made before forwarding; the body is read
-//! in passing for model permissions, output-token ceilings, and upgrade
-//! checks, when those are on.
+//! change a request body can carry is what it has in the place of its model
+//! ([`Naming`](gateway_core::naming::Naming)), made before forwarding; the
+//! body is read in passing for model permissions, output-token ceilings, and
+//! upgrade checks, when those are on.
 //!
 //! Headers change only where listed. On the request:
 //!
@@ -233,16 +233,18 @@ impl Upstream {
         })
     }
 
-    /// Forwards `req` to the same endpoint at this upstream and returns the
-    /// response with a streaming body. With an `upgrade` slot, the request
-    /// body's upgrade-check findings land there.
+    /// Forwards `req` to the same endpoint at this upstream, which can have
+    /// another `path` for it, and returns the response with a streaming body.
+    /// With an `upgrade` slot, the request body's upgrade-check findings land
+    /// there.
     pub(crate) async fn forward(
         &self,
         req: Request<SendBody>,
+        path: Option<&str>,
         upgrade: Option<UpgradeSlot>,
     ) -> Result<Response<UpstreamBody<Incoming>>, ForwardError> {
         let (mut parts, body) = req.into_parts();
-        parts.uri = self.upstream_uri(&parts.uri)?;
+        parts.uri = self.upstream_uri(&parts.uri, path)?;
         // TLS ALPN picks the upstream's protocol; this only resets the caller's
         // version so it cannot.
         parts.version = Version::HTTP_11;
@@ -312,18 +314,19 @@ impl Upstream {
         ))
     }
 
-    /// This upstream's address for the endpoint and query the client `sent`.
-    fn upstream_uri(&self, sent: &Uri) -> Result<Uri, ForwardError> {
+    /// This upstream's address for the endpoint and query the client `sent`,
+    /// or for `path` in their place.
+    fn upstream_uri(&self, sent: &Uri, path: Option<&str>) -> Result<Uri, ForwardError> {
         // The upstream's prefix has its version.
-        let path = api::unversioned(sent.path());
+        let (path, query) = match path {
+            Some(path) => (path, None),
+            None => (api::unversioned(sent.path()), sent.query()),
+        };
         let path_and_query = match sent.path_and_query() {
             // Cheap clone: `PathAndQuery` is backed by shared `Bytes`.
             Some(pq) if pq.path().strip_prefix(&*self.path_prefix) == Some(path) => pq.clone(),
-            sent => {
-                let (mark, query) = match sent.and_then(PathAndQuery::query) {
-                    Some(query) => ("?", query),
-                    None => ("", ""),
-                };
+            _ => {
+                let (mark, query) = query.map_or(("", ""), |query| ("?", query));
                 PathAndQuery::try_from(format!("{}{path}{mark}{query}", self.path_prefix))
                     .map_err(|_| ForwardError::Upstream(UpstreamError::Other))?
             }

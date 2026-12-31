@@ -13,7 +13,7 @@ The code and the documentation use one name for each thing.
 | Term | Meaning |
 |---|---|
 | Upstream | One account at a provider, an `[[upstreams]]` entry in the config |
-| Route | The upstreams that speak one API. The Anthropic route has `anthropic`, `bedrock` and `claude-platform-aws`, the OpenAI route `openai` |
+| Route | The upstreams that speak one API. The OpenAI route has `openai`, the Anthropic route all others |
 | Standby | An upstream that's used only for failover |
 | Provider key | What Wye shows a provider |
 | Gateway token | What a caller shows Wye. Its subject is the name that the log has for the caller |
@@ -44,9 +44,9 @@ The code and the documentation use one name for each thing.
 
 ## The body of a request
 
-A body streams through without being read, unless something needs its model. That can be a list of models, an output limit, an alias, or a `model_prefix`. Then Wye holds the request until it has seen the top-level `model`. Claude Code, Codex and the SDKs send that first, so it's usually one piece.
+A body streams through without being read, unless something needs its model. That can be a list of models, an output limit, an alias, a `model_prefix`, or [Vertex AI](#what-differs-between-providers). Then Wye holds the request until it has seen the top-level `model`. Claude Code, Codex and the SDKs send that first, so it's usually one piece.
 
-All held bodies together may take twice `max_request_body_bytes`, so that a single request with its model at the end still fits. Beyond that, a request gets an overload error and can come back. A request that sends nothing for 60 seconds while it's held, or takes 5 minutes, gets a 408.
+All held bodies together may take twice `max_request_body_bytes`, so that a single request with its model at the end still fits. Beyond that, a request gets an overload error. One that sends nothing for 60 seconds while it's held, or takes 5 minutes, gets a 408.
 
 ### Reading what the provider will read
 
@@ -65,7 +65,7 @@ An output limit works the same way. Wye reads `max_tokens`, `max_output_tokens` 
 
 Everything else is passed on byte for byte. Adding to this list is a design decision.
 
-- `model`, for an alias or a provider's `model_prefix`. The new name replaces the old one in place, and `content-length` follows.
+- `model`, for an alias or a provider's `model_prefix`. The new name replaces the old one in place, and `content-length` follows. For Vertex AI, the name moves to the address and `anthropic_version` takes its place.
 - The address, `host`, and headers that concern only one connection.
 - `accept-encoding` becomes `identity`. Anthropic would otherwise answer with Brotli, which hides the token counts. An answer gets 10 to 30 KB larger that way. Unpacking a copy would cost about as much CPU per event as everything else together.
 - The credential. With a provider key, Wye puts it in place of the caller's, and a provider without a key gets no credential. It also drops the headers that choose who pays, adds the config's `workspace_id`, and takes the headers that name your account out of the answer.
@@ -107,7 +107,7 @@ To be able to send a body again, Wye keeps the pieces it has sent, up to 8 MiB f
 
 hyper's pool opens one HTTP/2 connection to a host, and all its streams share a lock. With many streams, that lock cost more than everything else together. `upstream/pool.rs` has 64 pools instead and picks the one with the fewest streams, so someone who sends one request after another still uses a single connection. With 256 pools, the connections cost more CPU than the waiting did.
 
-A laptop that sleeps loses its connections without noticing, because the clock that measures idle time stops as well. The next request would go out on a dead connection. On a Mac that has slept for ten minutes, it fails after about 17 seconds. `upstream/clock.rs` compares two clocks once a second to detect the sleep, and then opens new ones.
+A laptop that sleeps loses its connections without noticing, because the clock that measures idle time stops as well. The next request would go out on a dead connection, and on a Mac that slept for ten minutes, it would fail after about 17 seconds. `upstream/clock.rs` compares two clocks once a second to detect the sleep, and then opens new ones.
 
 Each stream may have 256 KiB on its way, and the connection as much as HTTP/2 allows. With hyper's defaults, three clients that stopped reading were enough to block every other stream on the same connection.
 
@@ -192,9 +192,11 @@ Several agents first ask for paths that Wye doesn't have, such as `/props` or `/
 
 ## What differs between providers
 
-The enum `config::Provider` holds it. Anthropic and Bedrock take the key as `x-api-key`, Claude Platform on AWS and OpenAI as `Authorization`. Only Claude Platform on AWS always needs a workspace, and only Bedrock has a `model_prefix` by default.
+The enum `config::Provider` holds it, and `naming.rs` writes a model as each one wants it. Anthropic and Bedrock take a key as `x-api-key`, the others as `Authorization`. Access tokens always go as `Authorization`, because Anthropic and Google look for them nowhere else.
 
-Bedrock has two endpoints, `bedrock-mantle` and `bedrock-runtime`, and both speak the Messages API. The default prefix, `anthropic.`, is what the first wants. At the second, most names also say where a request may run, such as `us.anthropic.claude-opus-5-6`. If a name for Bedrock doesn't begin with `claude-`, Wye takes it for one of Bedrock's own and leaves it alone.
+If a name for Bedrock doesn't begin with `claude-`, Wye takes it for one of Bedrock's own and leaves it alone.
+
+Vertex AI reads from the address which model runs and whether to stream the answer. Claude Code writes `stream` at the end of a request, so Wye holds all of it. With Vertex AI in the config, that applies to every request on the Anthropic API.
 
 ## The upgrade check
 

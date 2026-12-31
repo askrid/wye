@@ -418,6 +418,9 @@ pub(crate) fn config(server_extra: &str, rest: &str) -> String {
     )
 }
 
+/// What a `base_url` of Vertex AI's has after its host.
+pub(crate) const VERTEX_LOCATION: &str = "/v1/projects/p/locations/global";
+
 /// An `[[upstreams]]` entry for the plain mock at `addr`, with `lines`, its
 /// provider key from an unset variable; Anthropic's unless `lines` name
 /// another provider.
@@ -428,13 +431,15 @@ pub(crate) fn upstream(addr: SocketAddr, lines: &str) -> String {
         "provider = \"anthropic\"\n"
     };
     // As the providers write their addresses.
-    let version = if lines.contains("provider = \"openai\"") {
+    let path = if lines.contains("provider = \"openai\"") {
         "/v1"
+    } else if lines.contains("provider = \"vertex\"") {
+        VERTEX_LOCATION
     } else {
         ""
     };
     format!(
-        "[[upstreams]]\n{provider}base_url = \"http://{addr}{version}\"\n\
+        "[[upstreams]]\n{provider}base_url = \"http://{addr}{path}\"\n\
          provider_key = {{ env = \"UNUSED\" }}\n{lines}\n"
     )
 }

@@ -176,7 +176,7 @@ fn explains_alias_resolution_before_permissions() {
     .unwrap();
     let report = explain_messages(&config, CallerToken::None, br#"{"model":"coding"}"#).report();
     assert!(
-        report.contains("alias: coding resolves to claude-opus-5-5;"),
+        report.contains("alias: coding resolves to claude-opus-5-5\n"),
         "{report}"
     );
     assert!(report.contains("model: claude-opus-5-5;"), "{report}");
@@ -270,7 +270,7 @@ fn shows_the_upstream_a_session_goes_to() {
             "{report}"
         );
         assert!(report.contains(&format!(
-            "x-api-key from ${}",
+            "credential: the key from ${}\n",
             if id == "team-a" { "A" } else { "B" }
         )));
     }
@@ -337,33 +337,50 @@ fn shows_the_upstreams_that_serve_the_model() {
 }
 
 #[test]
-fn shows_the_model_with_its_prefix() {
-    let config = Config::from_toml_str(
-        "[server]\nlisten = \"127.0.0.1:8080\"\n\
-         [[upstreams]]\nid = \"bedrock\"\nprovider = \"bedrock\"\n\
-         base_url = \"https://bedrock-mantle.us-east-1.api.aws/anthropic\"\nprovider_key = { env = \"B\" }\n",
-    )
-    .unwrap();
-    for (body, step) in [
+fn shows_what_the_provider_gets_in_the_place_of_the_model() {
+    let after_selection = |entry: &str, body: &str| {
+        let config = Config::from_toml_str(&format!(
+            "[[upstreams]]\n{entry}\nprovider_key = {{ env = \"K\" }}\n\
+             [[aliases]]\nname = \"coding\"\nmodel = \"claude-opus-5-6\"\n"
+        ))
+        .unwrap();
+        let report = explain_messages(&config, CallerToken::None, body.as_bytes()).report();
+        let (_, rest) = report.split_once("the route's only one\n").unwrap();
+        let (steps, _) = rest.split_once("credential: the key from $K\n").unwrap();
+        steps.to_owned()
+    };
+    let bedrock = "provider = \"bedrock\"\n\
+                   base_url = \"https://bedrock-mantle.us-east-1.api.aws/anthropic\"";
+    let vertex = "provider = \"vertex\"\n\
+                  base_url = \"https://aiplatform.googleapis.com/v1/projects/p/locations/global\"";
+    let messages =
+        "upstream: POST https://bedrock-mantle.us-east-1.api.aws/anthropic/v1/messages\n";
+    let models = "upstream: POST https://aiplatform.googleapis.com/v1/projects/p/locations/global/\
+                  publishers/anthropic/models/";
+    for (entry, body, steps) in [
         (
-            &br#"{"model":"claude-opus-5-5"}"#[..],
-            Some("model_prefix: the body names anthropic.claude-opus-5-5 upstream"),
-        ),
-        (&br#"{"model":"anthropic.claude-opus-5-5"}"#[..], None),
-    ] {
-        let report = explain_messages(&config, CallerToken::None, body).report();
-        assert!(
-            report.contains(
-                "upstream: POST https://bedrock-mantle.us-east-1.api.aws/anthropic/v1/messages"
+            bedrock,
+            r#"{"model":"claude-opus-5-5"}"#,
+            format!(
+                "{messages}change: \"model\":\"claude-opus-5-5\" becomes \
+                 \"model\":\"anthropic.claude-opus-5-5\"\n"
             ),
-            "{report}"
-        );
-        assert!(report.contains("x-api-key from $B"), "{report}");
-        assert!(!report.contains("the body is not read"), "{report}");
-        assert_eq!(report.contains("model_prefix:"), step.is_some(), "{report}");
-        if let Some(step) = step {
-            assert!(report.contains(step), "{report}");
-        }
+        ),
+        (
+            bedrock,
+            r#"{"model":"anthropic.claude-opus-5-5"}"#,
+            messages.to_owned(),
+        ),
+        (
+            vertex,
+            r#"{"model":"coding","stream":true}"#,
+            format!(
+                "{models}claude-opus-5-6:streamRawPredict\nchange: \"model\":\"coding\" becomes \
+                 \"anthropic_version\":\"vertex-2023-10-16\"\n"
+            ),
+        ),
+    ] {
+        assert_eq!(after_selection(entry, body), steps);
     }
 }
 
@@ -392,7 +409,7 @@ fn explains_responses_on_the_openai_route() {
         "{report}"
     );
     assert!(
-        report.contains("provider key: Authorization: Bearer from $OPENAI_API_KEY"),
+        report.contains("credential: the key from $OPENAI_API_KEY"),
         "{report}"
     );
     assert!(
@@ -454,7 +471,7 @@ fn explains_an_endpoint_that_wye_does_not_know() {
          gateway token: not required (no [auth]); a local client: a loopback Host, no Origin\n\
          selection: upstream cloud, the one for requests whose model Wye can't tell\n\
          upstream: https://api.openai.com/v1/files\n\
-         provider key: Authorization: Bearer from $OPENAI_API_KEY\n\
+         credential: the key from $OPENAI_API_KEY\n\
          decision: forward\n"
     );
     let shared = report(Some(""));
@@ -611,8 +628,8 @@ fn reads_the_body_in_the_servers_order() {
     };
     // With an alias alone the server reads only to the model: the provider
     // answers the rest.
-    let late_error = br#"{"model":"coding","max_tokens":4096.0,"messages":[]}"#;
-    assert_eq!(anonymous("/v1/messages", late_error), None);
+    let twice = br#"{"model":"coding","model":"coding"}"#;
+    assert_eq!(anonymous("/v1/messages", twice), None);
     // The query string Claude Code sends is not part of the path.
     assert_eq!(
         anonymous("/v1/messages?beta=true", br#"{"model":"m"}"#),
@@ -628,10 +645,9 @@ fn reads_the_body_in_the_servers_order() {
             .refused
             .map(|(status, ..)| status)
     };
-    assert_eq!(
-        status(br#"{"model":"claude-opus-5-5","max_tokens":4096.0}"#),
-        Some(403)
-    );
+    let twice = |model| format!(r#"{{"model":"{model}","model":"{model}"}}"#);
+    assert_eq!(status(twice("claude-opus-5-5").as_bytes()), Some(403));
+    assert_eq!(status(twice("claude-haiku-4-5").as_bytes()), Some(400));
     // No ceiling: the field is the provider's to judge.
     assert_eq!(
         status(br#"{"model":"claude-haiku-4-5","max_tokens":4096.0}"#),

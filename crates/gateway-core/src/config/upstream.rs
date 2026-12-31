@@ -64,15 +64,20 @@ pub enum Provider {
     /// Amazon Bedrock's Anthropic Messages endpoint: the Bedrock API key goes
     /// in `x-api-key`, and models have names of its own ([`ModelPrefix`]).
     Bedrock,
+    /// Google's Vertex AI: Anthropic's Messages API, but for the model, which
+    /// the address names ([`Upstream::naming`]); an access token of Google's
+    /// goes in `Authorization: Bearer`.
+    Vertex,
     /// OpenAI's API: the key goes in `Authorization: Bearer`.
     OpenAi,
 }
 
 impl Provider {
-    pub(crate) const ALL: [Self; 4] = [
+    pub(crate) const ALL: [Self; 5] = [
         Self::Anthropic,
         Self::ClaudePlatformAws,
         Self::Bedrock,
+        Self::Vertex,
         Self::OpenAi,
     ];
 
@@ -84,7 +89,9 @@ impl Provider {
     /// The route whose API the provider speaks.
     pub fn route(self) -> RouteId {
         match self {
-            Self::Anthropic | Self::ClaudePlatformAws | Self::Bedrock => RouteId::Anthropic,
+            Self::Anthropic | Self::ClaudePlatformAws | Self::Bedrock | Self::Vertex => {
+                RouteId::Anthropic
+            }
             Self::OpenAi => RouteId::OpenAi,
         }
     }
@@ -104,17 +111,36 @@ impl Provider {
             Self::Anthropic => "anthropic",
             Self::ClaudePlatformAws => "claude-platform-aws",
             Self::Bedrock => "bedrock",
+            Self::Vertex => "vertex",
             Self::OpenAi => "openai",
         }
     }
 
+    /// Whether an address names the model there and says whether to stream,
+    /// so that only a request whose body Wye can read goes there.
+    pub(crate) fn has_model_in_address(self) -> bool {
+        self == Self::Vertex
+    }
+
+    /// Whether its key at `host` is one of Google's access tokens, which end
+    /// after an hour. The service that Anthropic runs in Google's cloud wants
+    /// one too.
+    pub(crate) fn takes_googles_token(self, host: &str) -> bool {
+        match self {
+            Self::Vertex => true,
+            Self::Anthropic => host.ends_with(".googleapis.com"),
+            Self::ClaudePlatformAws | Self::Bedrock | Self::OpenAi => false,
+        }
+    }
+
     /// The `base_url` of an upstream written without one, as the provider's
-    /// SDK has it; `None` where the URL names a region, so config must.
+    /// SDK has it; `None` where the URL names a region or a project, so config
+    /// must.
     pub(crate) fn default_base_url(self) -> Option<&'static str> {
         match self {
             Self::Anthropic => Some("https://api.anthropic.com"),
             Self::OpenAi => Some("https://api.openai.com/v1"),
-            Self::Bedrock | Self::ClaudePlatformAws => None,
+            Self::Bedrock | Self::ClaudePlatformAws | Self::Vertex => None,
         }
     }
 
@@ -128,7 +154,7 @@ impl Provider {
         match self {
             Self::Anthropic => Some("ANTHROPIC_API_KEY"),
             Self::OpenAi => Some("OPENAI_API_KEY"),
-            Self::Bedrock | Self::ClaudePlatformAws => None,
+            Self::Bedrock | Self::ClaudePlatformAws | Self::Vertex => None,
         }
     }
 
@@ -138,22 +164,8 @@ impl Provider {
         match self {
             Self::Anthropic | Self::ClaudePlatformAws => "anthropic",
             Self::Bedrock => "aws.bedrock",
+            Self::Vertex => "gcp.vertex_ai",
             Self::OpenAi => "openai",
-        }
-    }
-
-    /// Whether the provider key goes as `Authorization: Bearer` rather than
-    /// `x-api-key`.
-    pub fn bearer_key(self) -> bool {
-        matches!(self, Self::OpenAi | Self::ClaudePlatformAws)
-    }
-
-    /// How the key is sent, for diagnostics.
-    pub fn key_header(self) -> &'static str {
-        if self.bearer_key() {
-            "Authorization: Bearer"
-        } else {
-            "x-api-key"
         }
     }
 
@@ -161,7 +173,7 @@ impl Provider {
     pub(crate) fn default_model_prefix(self) -> Option<&'static str> {
         match self {
             Self::Bedrock => Some("anthropic."),
-            Self::Anthropic | Self::ClaudePlatformAws | Self::OpenAi => None,
+            Self::Anthropic | Self::ClaudePlatformAws | Self::Vertex | Self::OpenAi => None,
         }
     }
 }
@@ -239,5 +251,14 @@ impl Upstream {
     /// it: `https://api.anthropic.com/v1`.
     pub fn api_url(&self) -> String {
         format!("{}://{}{}", self.scheme, self.authority, self.path_prefix)
+    }
+
+    /// Whether every key goes as `Authorization: Bearer` there. Elsewhere
+    /// only an access token does, and an API key as `x-api-key`.
+    pub fn takes_only_bearer(&self) -> bool {
+        matches!(
+            self.provider,
+            Provider::ClaudePlatformAws | Provider::OpenAi
+        ) || self.provider.takes_googles_token(self.authority.host())
     }
 }

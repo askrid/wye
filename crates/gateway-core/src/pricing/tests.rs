@@ -111,18 +111,21 @@ fn own_prices_come_before_the_list() {
         Some((4_000_000, "list"))
     );
     assert_eq!(price(None, Provider::OpenAi, "local", "qwen3"), None);
-    // AWS sets the prices at Bedrock, and its regions differ.
-    assert_eq!(
-        price(own, Provider::Bedrock, "contract", opus),
-        Some((1_000_000, "own"))
-    );
-    assert_eq!(price(own, Provider::Bedrock, "other", opus), None);
+    // AWS and Google set the prices in their clouds, and regions differ.
+    for provider in [Provider::Bedrock, Provider::Vertex] {
+        assert_eq!(
+            price(own, provider, "contract", opus),
+            Some((1_000_000, "own"))
+        );
+        assert_eq!(price(own, provider, "other", opus), None);
+    }
 }
 
 #[test]
 fn a_snapshot_has_the_price_of_its_model() {
     for (snapshot, model) in [
         ("claude-haiku-4-5-20251001", "claude-haiku-4-5"),
+        ("claude-haiku-4-5@20251001", "claude-haiku-4-5"),
         ("gpt-5.5-2026-04-23", "gpt-5.5"),
         ("claude-haiku-4-5", "claude-haiku-4-5"),
         ("gpt-5.5-1", "gpt-5.5-1"),

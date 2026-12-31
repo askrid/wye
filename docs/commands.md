@@ -61,12 +61,14 @@ config: ~/.wye/wye.toml
 endpoint: POST /v1/messages
 gateway token: not required (no [auth]); a local client: a loopback Host, no Origin
 body: 87 bytes (limit 32 MiB)
-alias: claude-coding resolves to claude-opus-5-6; the body names claude-opus-5-6 upstream
+alias: claude-coding resolves to claude-opus-5-6
 model: claude-opus-5-6; allowed by config: any; by token: any
 selection: upstream anthropic of 2 (the only one not standby)
 failover: on 429, 529, connect, refused_stream to aws (standby) in that order, for bodies up to 8 MiB
 upstream: POST https://api.anthropic.com/v1/messages
-provider key: x-api-key from $ANTHROPIC_API_KEY
+change: "model":"claude-coding" becomes "model":"claude-opus-5-6"
+credential: the key from $ANTHROPIC_API_KEY
+price: claude-opus-5-6 at anthropic: input $4.00, output $20.00, cache read $0.20, cache write $5.00, long cache write $8.00 per million tokens (pricing version list-2026-12-31)
 decision: forward
 ```
 

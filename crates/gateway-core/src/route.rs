@@ -13,7 +13,7 @@
 
 use xxhash_rust::xxh3::{xxh3_64, xxh3_64_with_seed};
 
-use crate::config::Upstream;
+use crate::config::{Provider, Upstream};
 
 /// Most upstreams in a route.
 pub(crate) const MAX_UPSTREAMS: usize = 16;
@@ -140,8 +140,8 @@ pub fn sampled(key: Option<&[u8]>, percent: u8) -> bool {
 /// Each `[[upstreams]]` entry serves the route its provider speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RouteId {
-    /// Anthropic Messages: providers `anthropic`, `claude-platform-aws`, and
-    /// `bedrock`.
+    /// Anthropic Messages: providers `anthropic`, `claude-platform-aws`,
+    /// `bedrock` and `vertex`.
     Anthropic,
     /// OpenAI's: provider `openai`.
     OpenAi,
@@ -185,11 +185,19 @@ impl Route {
     }
 
     /// Whether requests need their model read: an upstream lists the models
-    /// it serves, or puts a prefix in front of their names.
+    /// it serves, puts a prefix in front of their names, or has them in its
+    /// addresses.
     pub fn reads_model(&self) -> bool {
-        self.upstreams
-            .iter()
-            .any(|u| u.models.is_some() || u.model_prefix.is_some())
+        self.upstreams.iter().any(|u| {
+            u.models.is_some() || u.model_prefix.is_some() || u.provider.has_model_in_address()
+        })
+    }
+
+    /// Whether requests need their `stream` read: an upstream has that in its
+    /// addresses.
+    pub fn reads_stream(&self) -> bool {
+        let mut providers = self.upstreams.iter().map(|u| u.provider);
+        providers.any(Provider::has_model_in_address)
     }
 
     /// The upstreams that serve `model`, in the order a request with affinity
@@ -197,7 +205,8 @@ impl Route {
     /// tries them: those that are not standby by falling score, then the
     /// standbys in config order. `None` when no upstream serves it. Without a
     /// `model`, all of them serve the request, and on a route that needs it to
-    /// tell ([`Self::reads_model`]), the [`fixed`](Self::fixed) one alone.
+    /// tell ([`Self::reads_model`]), the [`fixed`](Self::fixed) one alone, if
+    /// there is one.
     ///
     /// An upstream serves the models it lists. One without a list serves
     /// those that no upstream lists, a standby's list aside: it says what the
@@ -210,7 +219,7 @@ impl Route {
     /// 53-bit hashes, goes to the earlier upstream.
     pub fn rank(&self, key: &[u8], model: Option<&str>) -> Option<Ranking> {
         if model.is_none() && self.reads_model() {
-            return Some(self.fixed());
+            return self.fixed();
         }
         let lists = |u: &Upstream| match (&u.models, model) {
             (Some(models), Some(model)) => models.iter().any(|m| m.matches(model)),
@@ -258,20 +267,21 @@ impl Route {
     /// it doesn't know: the first that lists no models, else the first,
     /// standbys aside. There is no other to try after it, and every replica
     /// picks the same, so the next request finds what this one stores there.
-    pub fn fixed(&self) -> Ranking {
-        let sharing = self
-            .upstreams
-            .iter()
-            .enumerate()
-            .filter(|(_, u)| !u.standby);
+    /// `None` if every one has the model in its addresses and nothing but
+    /// models.
+    pub fn fixed(&self) -> Option<Ranking> {
+        let takes_any = |u: &Upstream| !u.standby && !u.provider.has_model_in_address();
+        let upstreams = self.upstreams.iter().enumerate();
         // Of several, the first.
-        let pick = sharing.min_by_key(|(_, u)| u.models.is_some());
-        Ranking {
+        let (pick, _) = upstreams
+            .filter(|(_, u)| takes_any(u))
+            .min_by_key(|(_, u)| u.models.is_some())?;
+        Some(Ranking {
             // At most MAX_UPSTREAMS (16): fits a byte.
-            order: [pick.map_or(0, |(i, _)| i as u8); MAX_UPSTREAMS],
+            order: [pick as u8; MAX_UPSTREAMS],
             len: 1,
             sharing: 1,
-        }
+        })
     }
 }
 

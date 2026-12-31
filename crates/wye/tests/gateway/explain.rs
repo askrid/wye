@@ -180,3 +180,50 @@ async fn explain_and_the_server_answer_alike_on_responses() {
         }
     }
 }
+
+/// The address that explain shows is the one the provider hears from, and the
+/// change is the only one in the body.
+#[tokio::test]
+async fn explain_shows_what_the_provider_gets() {
+    let (handler, mut rx) = recording(|seen| {
+        let host = seen.headers["host"].to_str().unwrap().to_owned();
+        let body = String::from_utf8(seen.body.to_vec()).unwrap();
+        (format!("http://{host}{}", seen.uri), body)
+    });
+    let alias = "[[aliases]]\nname = \"coding\"\nmodel = \"claude-opus-4-1-20250805\"";
+    let sent = r#"{"messages":[],"model":"coding","stream":true}"#;
+    for provider in ["anthropic", "bedrock", "vertex"] {
+        let lines = format!("provider = \"{provider}\"\n{alias}");
+        let h = Harness::single_route(
+            handler.clone(),
+            "",
+            &lines,
+            UpstreamAuth::api_key("key").unwrap(),
+        )
+        .await;
+        for path in ["/v1/messages", "/v1/messages/count_tokens"] {
+            let version = ("anthropic-version", "2026-10-21");
+            let headers =
+                HeaderMap::from_iter([(version.0.parse().unwrap(), version.1.parse().unwrap())]);
+            let explained = explain(
+                &h.config,
+                path,
+                CallerToken::None,
+                &headers,
+                sent.as_bytes(),
+                now(),
+                &[],
+            );
+            let step = |label: &str| {
+                let mut steps = explained.steps.iter();
+                steps.find_map(|step| step.strip_prefix(label)).unwrap()
+            };
+            let (from, to) = step("change: ").split_once(" becomes ").unwrap();
+            let request = Request::post(path).header(version.0, version.1);
+            read_body(h.send(request, sent).await).await;
+            let got = rx.recv().await.unwrap();
+            assert_eq!(got.0, step("upstream: POST "));
+            assert_eq!(got.1, sent.replace(from, to));
+        }
+    }
+}

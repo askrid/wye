@@ -72,7 +72,7 @@ Wye knows what Anthropic and OpenAI charge for text and embeddings. I copied the
 
 On a Claude or ChatGPT plan, the cost is what the API would have charged for the same tokens, not something you pay.
 
-Prices of your own go in the config, and Wye uses them before the ones it knows. You need them for a discount, for Amazon Bedrock, where [AWS sets the prices](https://aws.amazon.com/bedrock/pricing/), and for the models of any other provider:
+Prices of your own go in the config, and Wye uses them before the ones it knows. You need them for a discount, for Bedrock and Vertex AI, where [AWS](https://aws.amazon.com/bedrock/pricing/) and [Google](https://cloud.google.com/vertex-ai/generative-ai/pricing#claude-models) set the prices, and for the models of any other provider:
 
 ```toml ~/.wye/wye.toml
 [pricing]

@@ -7,9 +7,11 @@ use std::{ops::Range, sync::Arc};
 use bytes::Bytes;
 use gateway_core::{
     admission::{self, BodyChecks, Refusal},
-    api::Kind,
-    config, naming,
+    api::{ANTHROPIC_VERSION, Kind},
+    config,
+    naming::{self, Naming, Wanted},
     policy::PolicyError,
+    route::Route,
 };
 use http::{HeaderMap, Response};
 use http_body_util::Limited;
@@ -24,29 +26,32 @@ use crate::{
     usage_log::RequestInfo,
 };
 
-/// The model of a request, and how its body names it.
+/// The model of a request, and how that names it.
 pub(super) struct Model {
-    /// The one that runs, an alias already resolved.
-    pub(super) name: Arc<str>,
-    /// Whether the client sent an alias for it.
-    aliased: bool,
+    pub(super) wanted: Wanted,
     /// Where the body as received has its `"model": "…"`.
     at: Range<u64>,
     /// What it has there by now, if that's something else.
     now: Option<Bytes>,
+    /// What stands in the place of the path and the query by now, if that's
+    /// something else.
+    pub(super) path: Option<String>,
 }
 
 impl Model {
-    /// Lets the body name the model as `upstream` does, through `splice`,
-    /// which puts a value in the place of a span. `false` if it can't.
+    /// Lets the request name the model as `upstream` does, its body through
+    /// `splice`, which puts a value in the place of a span. `false` if it can't.
     pub(super) fn name_for(
         &mut self,
         upstream: &config::Upstream,
         splice: impl FnOnce(&Range<u64>, Bytes) -> bool,
     ) -> bool {
+        let Naming { in_body, path } = upstream.naming(&self.wanted);
+        self.path = path;
         // What an earlier upstream wanted has to go again.
-        let plain = || self.now.is_some().then(|| naming::in_body("", &self.name));
-        let value = upstream.naming(&self.name, self.aliased).or_else(plain);
+        let changed = self.now.is_some();
+        let plain = || changed.then(|| naming::in_body("", &self.wanted.model));
+        let value = in_body.or_else(plain);
         let Some(value) = value.filter(|value| Some(value.as_bytes()) != self.now.as_deref())
         else {
             return true;
@@ -85,6 +90,7 @@ impl Gateway {
         body: Incoming,
         info: &mut RequestInfo,
         headers: &HeaderMap,
+        route: &Route,
     ) -> Result<(RequestBody<ClientBody>, Option<Model>), Box<Response<ResBody>>> {
         let api = info.endpoint.api;
         if info.endpoint.kind == Kind::Other {
@@ -96,14 +102,13 @@ impl Gateway {
             return Err(refuse(Refusal::TooLarge));
         }
         let mut body = Limited::new(body, limit);
-        let route = self.routes.get(api);
         let checks = BodyChecks::new(
             self.models.as_deref(),
             self.max_output_tokens,
             self.aliases.as_ref(),
             info.identity.as_deref(),
-            info.endpoint.kind,
-            route.is_some_and(|r| r.route.reads_model()),
+            info.endpoint,
+            route,
         );
         if !checks.hold(headers).map_err(refuse)? {
             return Ok((RequestBody::new(body), None));
@@ -111,10 +116,9 @@ impl Gateway {
         admission::check_readable(headers).map_err(refuse)?;
         let mut held = hold_until_model(
             &mut body,
-            api,
+            &checks,
             &self.held_bytes,
             self.max_total_held_bytes,
-            checks.output_ceiling,
         )
         .await
         .map_err(|e| Box::new(hold_error(api, e)))?;
@@ -139,18 +143,24 @@ impl Gateway {
         }
         let body_read = held.ended() || body.is_end_stream();
         checks
-            .check_output_ceiling(api, held.max_output_tokens(), body_read)
+            .check_output_ceiling(held.max_output_tokens(), body_read)
             .map_err(refuse)?;
         let name = match alias {
             Some((_, model)) => Some(Arc::clone(model)),
             None if checks.route_reads_model => held.model().map(Arc::from),
             None => None,
         };
-        let model = name.zip(held.model_pair()).map(|(name, at)| Model {
-            name,
-            aliased: alias.is_some(),
+        let model = name.zip(held.model_pair()).map(|(model, at)| Model {
+            wanted: Wanted {
+                model,
+                aliased: alias.is_some(),
+                kind: info.endpoint.kind,
+                streamed: held.streams(),
+                version: headers.get(ANTHROPIC_VERSION).cloned(),
+            },
             at,
             now: None,
+            path: None,
         });
         Ok((RequestBody::after_hold(held, body), model))
     }
@@ -168,26 +178,35 @@ mod tests {
         let config = Config::from_toml_str(
             "[[upstreams]]\nprovider = \"anthropic\"\nprovider_key = { env = \"A\" }\n\
              [[upstreams]]\nprovider = \"bedrock\"\nbase_url = \"https://b.example\"\n\
-             provider_key = { env = \"B\" }\n",
+             provider_key = { env = \"B\" }\n\
+             [[upstreams]]\nprovider = \"vertex\"\nprovider_key = { env = \"V\" }\n\
+             base_url = \"https://v.example/projects/p/locations/global\"\n",
         )
         .unwrap();
         let upstreams: Vec<_> = config.routes.upstreams().collect();
-        let [anthropic, bedrock] = upstreams[..] else {
-            panic!("two upstreams")
+        let [anthropic, bedrock, vertex] = upstreams[..] else {
+            panic!("three upstreams")
         };
         let original = r#""model" : "claude-opus-5-6""#;
-        let (short, long) = (
+        let (short, long, version) = (
             r#""model":"claude-opus-5-6""#,
             r#""model":"anthropic.claude-opus-5-6""#,
+            r#""anthropic_version":"vertex-2023-10-16""#,
         );
         for (aliased, first) in [(false, original), (true, short)] {
             let mut body = format!("{{{original},\"stream\":true}}");
             let received = body.len() as u64;
             let mut model = Model {
-                name: "claude-opus-5-6".into(),
-                aliased,
+                wanted: Wanted {
+                    model: "claude-opus-5-6".into(),
+                    aliased,
+                    kind: Kind::Limited,
+                    streamed: true,
+                    version: None,
+                },
                 at: 1..1 + original.len() as u64,
                 now: None,
+                path: None,
             };
             let mut splices = 0;
             for (upstream, named) in [
@@ -195,6 +214,8 @@ mod tests {
                 (anthropic, first),
                 (bedrock, long),
                 (bedrock, long),
+                (vertex, version),
+                (vertex, version),
                 (anthropic, short),
                 (anthropic, short),
             ] {
@@ -207,8 +228,9 @@ mod tests {
                 assert_eq!(body, format!("{{{named},\"stream\":true}}"));
                 let changed = (splices > 0).then_some(body.len() as u64);
                 assert_eq!(model.length(received), changed);
+                assert_eq!(model.path.is_some(), upstream.id == vertex.id);
             }
-            assert_eq!(splices, 2 + usize::from(aliased));
+            assert_eq!(splices, 3 + usize::from(aliased));
 
             // The span is split between what was sent and what is to come.
             assert!(!model.name_for(bedrock, |_, _| false));

@@ -59,12 +59,13 @@ fn the_provider_decides_the_route() {
         (Provider::Anthropic, RouteId::Anthropic),
         (Provider::ClaudePlatformAws, RouteId::Anthropic),
         (Provider::Bedrock, RouteId::Anthropic),
+        (Provider::Vertex, RouteId::Anthropic),
         (Provider::OpenAi, RouteId::OpenAi),
     ] {
         assert_eq!(provider.route(), route);
         assert_eq!(Provider::parse(provider.as_str()), Some(provider));
     }
-    assert_eq!(Provider::parse("vertex"), None);
+    assert_eq!(Provider::parse("azure"), None);
 }
 
 #[test]
@@ -109,8 +110,8 @@ fn every_entry_names_its_provider() {
     assert_eq!(
         wrong.to_string(),
         "upstreams \"groq\": provider must be \"anthropic\", \"claude-platform-aws\", \
-         \"bedrock\" or \"openai\"; another service that speaks the API of Anthropic or \
-         OpenAI is \"anthropic\" or \"openai\" with a base_url"
+         \"bedrock\", \"vertex\" or \"openai\"; another service that speaks the API of \
+         Anthropic or OpenAI is \"anthropic\" or \"openai\" with a base_url"
     );
     // Without a provider, by its id or its place.
     let missing = |entry: &str| {
@@ -118,8 +119,8 @@ fn every_entry_names_its_provider() {
             .unwrap_err()
             .to_string()
     };
-    let add = "set provider to \"anthropic\", \"claude-platform-aws\", \"bedrock\" or \
-               \"openai\" (an entry without one was \"anthropic\" until Wye 0.2)";
+    let add = "set provider to \"anthropic\", \"claude-platform-aws\", \"bedrock\", \
+               \"vertex\" or \"openai\" (an entry without one was \"anthropic\" until Wye 0.2)";
     assert_eq!(
         missing("[[upstreams]]\nprovider_key = \"caller\"\n"),
         format!("upstreams \"#2\": {add}")
@@ -141,14 +142,14 @@ fn anthropic_and_openai_need_no_base_url_and_regional_providers_do() {
         urls,
         ["https://api.anthropic.com/v1", "https://api.openai.com/v1"]
     );
-    // Bedrock and Claude Platform on AWS URLs name a region.
-    for (provider, extra, region) in [
-        ("bedrock", "", "a Bedrock URL"),
+    for (provider, extra, why) in [
+        ("bedrock", "", "a Bedrock URL names its region"),
         (
             "claude-platform-aws",
             "workspace_id = \"wrkspc_1\"\n",
-            "a Claude Platform on AWS URL",
+            "a Claude Platform on AWS URL names its region",
         ),
+        ("vertex", "", "a Vertex AI URL ends in its project"),
     ] {
         let err = parse_upstreams(&format!(
             "[[upstreams]]\nprovider = \"{provider}\"\n{extra}\
@@ -157,9 +158,7 @@ fn anthropic_and_openai_need_no_base_url_and_regional_providers_do() {
         .unwrap_err()
         .to_string();
         assert!(
-            err.starts_with(&format!(
-                "upstreams \"{provider}\": set base_url: {region} names its region"
-            )),
+            err.starts_with(&format!("upstreams \"{provider}\": set base_url: {why}")),
             "{err}"
         );
     }
@@ -497,6 +496,7 @@ fn a_workspace_is_named_where_the_provider_takes_one() {
             Some("proj_1"),
             "an OpenAI key has its own project",
         ),
+        ("vertex", Some("wrkspc_1"), "its base_url names the project"),
     ] {
         let err = parse_upstreams(&entry(provider, workspace))
             .map(|_| ())
@@ -565,17 +565,71 @@ fn a_prefix_goes_in_front_of_the_names_that_need_it() {
     }
 }
 
+/// Each has its own rules for the address, and for where a key goes.
 #[test]
-fn bedrock_takes_an_api_key() {
-    let config = parse_upstreams(
-        "[[upstreams]]\nid = \"bedrock\"\nprovider = \"bedrock\"\n\
-         base_url = \"https://bedrock-mantle.us-east-1.api.aws/anthropic\"\nprovider_key = { env = \"K\" }\n",
-    )
-    .unwrap();
-    let upstream = &anthropic(&config).upstreams()[0];
-    assert_eq!(upstream.provider, Provider::Bedrock);
-    assert_eq!(upstream.path_prefix, "/anthropic/v1");
-    assert!(!upstream.provider.bearer_key());
+fn an_address_in_a_cloud_names_its_region_or_project() {
+    let entry = |provider: &str, url: &str| {
+        parse_upstreams(&format!(
+            "[[upstreams]]\nprovider = \"{provider}\"\nbase_url = \"{url}\"\n\
+             provider_key = {{ env = \"K\" }}\n"
+        ))
+    };
+    let bedrock = "https://bedrock-mantle.us-east-1.api.aws/anthropic";
+    let project = "https://aiplatform.googleapis.com/v1/projects/my-project/locations/global";
+    let workspace = "https://claude.googleapis.com/v1/projects/p/locations/global/\
+                     workspaces/wrkspc_1/invoke";
+    for (provider, url, prefix, only_bearer) in [
+        ("bedrock", bedrock, "/anthropic/v1", false),
+        (
+            "vertex",
+            project,
+            "/v1/projects/my-project/locations/global",
+            true,
+        ),
+        // Whose server it is doesn't matter there.
+        (
+            "vertex",
+            "http://127.0.0.1:9/projects/p/locations/eu/",
+            "/projects/p/locations/eu",
+            true,
+        ),
+        // Anthropic runs this one in Google's cloud.
+        (
+            "anthropic",
+            workspace,
+            "/v1/projects/p/locations/global/workspaces/wrkspc_1/invoke/v1",
+            true,
+        ),
+        ("anthropic", "https://googleapis.com.example", "/v1", false),
+        (
+            "anthropic",
+            "https://my-company.services.ai.azure.com/anthropic",
+            "/anthropic/v1",
+            false,
+        ),
+    ] {
+        let config = entry(provider, url).unwrap();
+        let upstream = &anthropic(&config).upstreams()[0];
+        assert_eq!(upstream.path_prefix, prefix, "{url}");
+        assert_eq!(upstream.takes_only_bearer(), only_bearer, "{url}");
+    }
+    for wrong in [
+        "https://aiplatform.googleapis.com",
+        "https://aiplatform.googleapis.com/v1/projects/my-project",
+        "https://aiplatform.googleapis.com/v1/projects/my-project/locations/",
+        "https://aiplatform.googleapis.com/v1/projects//locations/global",
+        "https://aiplatform.googleapis.com/v1/projects/p/locations/global/publishers/anthropic",
+    ] {
+        let error = entry("vertex", wrong).unwrap_err().to_string();
+        assert_eq!(
+            error,
+            format!(
+                "upstreams \"vertex\": set base_url: a Vertex AI URL ends in its project and \
+                 location, such as {project}"
+            ),
+            "{wrong}"
+        );
+    }
 }
 
 #[test]

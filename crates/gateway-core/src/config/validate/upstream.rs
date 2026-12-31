@@ -94,14 +94,15 @@ pub(super) fn validate_routes(
             let error = match entry.provider.as_deref().map(Provider::parse) {
                 Some(Some(provider)) => return Ok(provider),
                 Some(None) => {
-                    "provider must be \"anthropic\", \"claude-platform-aws\", \"bedrock\" or \
-                     \"openai\"; another service that speaks the API of Anthropic or OpenAI \
-                     is \"anthropic\" or \"openai\" with a base_url"
+                    "provider must be \"anthropic\", \"claude-platform-aws\", \"bedrock\", \
+                     \"vertex\" or \"openai\"; another service that speaks the API of Anthropic \
+                     or OpenAI is \"anthropic\" or \"openai\" with a base_url"
                 }
                 // The entries `wye init` of 0.2 wrote have none.
                 None => {
-                    "set provider to \"anthropic\", \"claude-platform-aws\", \"bedrock\" or \
-                     \"openai\" (an entry without one was \"anthropic\" until Wye 0.2)"
+                    "set provider to \"anthropic\", \"claude-platform-aws\", \"bedrock\", \
+                     \"vertex\" or \"openai\" (an entry without one was \"anthropic\" until Wye \
+                     0.2)"
                 }
             };
             // Named by its id, which without one is its provider's name, or
@@ -198,6 +199,22 @@ fn is_workspace_id(id: &str) -> bool {
     })
 }
 
+/// How often a command runs that prints one of Google's access tokens, if the
+/// config doesn't say. A token from its metadata server, which gives out the
+/// same one again and again, has at least five minutes left.
+const NEXT_GOOGLE_TOKEN: Duration = Duration::from_secs(4 * 60);
+
+/// Why an entry for Vertex AI needs another `base_url`, or one at all.
+const VERTEX_URL: &str = "set base_url: a Vertex AI URL ends in its project and location, such as \
+                          https://aiplatform.googleapis.com/v1/projects/my-project/locations/global";
+
+/// Whether `path` ends in a project and a location of Google's.
+fn names_location(path: &str) -> bool {
+    let mut end = path.rsplit('/');
+    let mut value_of = |name| end.next().is_some_and(|v| !v.is_empty()) && end.next() == Some(name);
+    value_of("locations") && value_of("projects")
+}
+
 /// Ids appear in telemetry attributes: short, printable, no separators.
 fn is_upstream_id(id: &str) -> bool {
     (1..=64).contains(&id.len())
@@ -223,6 +240,11 @@ fn validate_upstream(
         (Provider::OpenAi, Some(_)) => {
             return Err(ConfigError::Invalid(
                 "workspace_id is for Anthropic's API: an OpenAI key has its own project",
+            ));
+        }
+        (Provider::Vertex, Some(_)) => {
+            return Err(ConfigError::Invalid(
+                "workspace_id is not for Vertex AI: its base_url names the project",
             ));
         }
         (_, Some(ws)) if is_workspace_id(&ws) => Some(ws.into()),
@@ -279,6 +301,7 @@ fn validate_upstream(
                     "set base_url: a Bedrock URL names its region, such as \
                      https://bedrock-mantle.us-east-1.api.aws/anthropic"
                 }
+                Provider::Vertex => VERTEX_URL,
                 _ => {
                     "set base_url: a Claude Platform on AWS URL names its region, such as \
                      https://aws-external-anthropic.us-west-2.api.aws"
@@ -289,13 +312,23 @@ fn validate_upstream(
     let (scheme, authority, path) = parse_url("base_url", &base_url)?;
     // As each API's SDK reads it: Anthropic's adds the version to the address
     // it is given (one that has it already is fine), OpenAI's adds nothing.
-    let path_prefix = match provider.route() {
-        RouteId::Anthropic => format!("{}/v1", path.strip_suffix("/v1").unwrap_or(&path)),
-        RouteId::OpenAi => path,
+    let path_prefix = match provider {
+        Provider::Anthropic | Provider::ClaudePlatformAws | Provider::Bedrock => {
+            format!("{}/v1", path.strip_suffix("/v1").unwrap_or(&path))
+        }
+        Provider::Vertex if names_location(&path) => path,
+        Provider::Vertex => return Err(ConfigError::Invalid(VERTEX_URL)),
+        Provider::OpenAi => path,
     };
     let provider_key = match raw.provider_key {
         Some(RawProviderKey::Secret(secret)) => {
-            ProviderKey::Secret(validate_secret(secret, "provider_key")?)
+            let mut secret = validate_secret(secret, "provider_key")?;
+            if let Secret::Command { every, .. } = &mut secret
+                && provider.takes_googles_token(authority.host())
+            {
+                every.get_or_insert(NEXT_GOOGLE_TOKEN);
+            }
+            ProviderKey::Secret(secret)
         }
         Some(RawProviderKey::Caller) if authenticated => {
             return Err(ConfigError::Invalid(

@@ -6,7 +6,7 @@ use std::time::Duration;
 use tokio::sync::oneshot::error::TryRecvError;
 
 use gateway_core::{
-    admission::Refusal,
+    admission,
     api::{Api, Kind},
     route::{FAILOVER_MAX_BODY_BYTES, FailoverReason, Ranking, affinity_key, sampled},
 };
@@ -53,14 +53,16 @@ impl Gateway {
         // client leaves meanwhile, hyper drops this future and `pending`
         // records the request.
         let mut pending = Unanswered::new(info, log);
+        let Some(route) = self.routes.get(api) else {
+            unreachable!("own_answer refuses endpoints without a route")
+        };
         let (parts, body) = req.into_parts();
-        let admitted = self.admit_body(body, pending.info(), &parts.headers).await;
+        let admitted = self
+            .admit_body(body, pending.info(), &parts.headers, &route.route)
+            .await;
         let (body, model) = match admitted {
             Ok(admitted) => admitted,
             Err(refusal) => return log.refused(pending.answered(), *refusal),
-        };
-        let Some(route) = self.routes.get(api) else {
-            unreachable!("own_answer refuses endpoints without a route")
         };
         let info = pending.info();
         // Cache affinity: prompt caches are per provider account.
@@ -69,17 +71,14 @@ impl Gateway {
             info.identity.as_ref().map(|i| &*i.subject),
         )
         .unwrap_or_default();
-        let name = model.as_ref().map(|model| &*model.name);
-        let ranking = match info.endpoint.kind {
-            Kind::Other => Some(route.route.fixed()),
-            _ => route.route.rank(key, name),
-        };
-        let Some(ranking) = ranking else {
-            // The alias it was sent as, if any: what that maps to is config's
-            // business.
-            let sent = info.requested_model.as_deref().or(name);
-            let refusal = Refusal::Unserved(sent.unwrap_or_default().into());
-            return log.refused(pending.answered(), refuse(api, &refusal));
+        let name = model.as_ref().map(|model| &*model.wanted.model);
+        // The alias it was sent as, if any: what that maps to is config's
+        // business.
+        let sent = info.requested_model.as_deref().or(name);
+        let kind = info.endpoint.kind;
+        let ranking = match admission::choose(&route.route, kind, key, name, sent) {
+            Ok(ranking) => ranking,
+            Err(refusal) => return log.refused(pending.answered(), refuse(api, &refusal)),
         };
         self.sample(info);
         let result = self
@@ -157,6 +156,7 @@ impl Gateway {
             let result = upstream
                 .forward(
                     Request::from_parts(attempt, body),
+                    model.as_ref().and_then(|model| model.path.as_deref()),
                     info.upgrade.clone().filter(|slot| slot.get().is_none()),
                 )
                 .await;

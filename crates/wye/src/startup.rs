@@ -301,10 +301,10 @@ pub(crate) fn upstream_auth(
 ) -> Result<Renewable<UpstreamAuth>, StartupError> {
     match &upstream.provider_key {
         ProviderKey::Secret(secret) => {
-            let auth = if upstream.provider.bearer_key() {
+            let auth = if upstream.takes_only_bearer() {
                 UpstreamAuth::bearer
             } else {
-                UpstreamAuth::api_key
+                UpstreamAuth::key_or_token
             };
             secret::renewable(secret, config_dir, "provider_key", auth)
         }
@@ -429,14 +429,16 @@ fn file_error(what: &'static str, path: &Path) -> impl Fn(String) -> StartupErro
     }
 }
 
+/// What every JSON Web Token begins with: `{"` in base64.
+const JWT: &str = "eyJ";
+
 /// Credential Wye presents upstream.
 #[derive(Clone)]
 pub enum UpstreamAuth {
-    /// Replace the caller's credential headers with this `x-api-key` value
-    /// (Anthropic, Bedrock).
+    /// Replace the caller's credential headers with this `x-api-key` value.
     ApiKey(HeaderValue),
     /// Replace the caller's credential headers with this `Authorization`
-    /// value, `Bearer` and the key (OpenAI, Claude Platform on AWS).
+    /// value, `Bearer` and the key.
     Bearer(HeaderValue),
     /// Forward the caller's credential headers unchanged.
     ForwardCaller,
@@ -453,6 +455,19 @@ impl UpstreamAuth {
     /// `key` sent as `Authorization: Bearer`; `Err` if no header may carry it.
     pub fn bearer(key: &str) -> Result<Self, StartupError> {
         Ok(Self::Bearer(secret(&format!("Bearer {key}"))?))
+    }
+
+    /// `key` where most services with Anthropic's API look for it: an access
+    /// token in `Authorization`, and anything else in `x-api-key`. The tokens
+    /// are Anthropic's own, which last for an hour or so, and those of an
+    /// identity provider, such as Microsoft's for Foundry.
+    fn key_or_token(key: &str) -> Result<Self, StartupError> {
+        let is_token = key.starts_with("sk-ant-oat") || key.starts_with(JWT);
+        if is_token {
+            Self::bearer(key)
+        } else {
+            Self::api_key(key)
+        }
     }
 }
 
@@ -588,6 +603,59 @@ mod tests {
             )),
             "{missing}"
         );
+    }
+
+    /// Which header a provider reads depends on it, and on the kind of key.
+    #[test]
+    fn a_key_goes_in_the_header_that_its_provider_reads() {
+        let dir = wye_testkit::TempDir::new("key-headers");
+        let foundry = "provider = \"anthropic\"\n\
+                       base_url = \"https://r.services.ai.azure.com/anthropic\"";
+        let anthropics_in_googles = "provider = \"anthropic\"\n\
+             base_url = \"https://claude.googleapis.com/v1/projects/p/locations/global/\
+             workspaces/wrkspc_1/invoke\"";
+        for (entry, key, bearer) in [
+            ("provider = \"anthropic\"", "sk-ant-api03-x", false),
+            ("provider = \"anthropic\"", "sk-ant-oat01-x", true),
+            (foundry, "0123456789abcdef", false),
+            (foundry, "eyJ0eXAiOiJKV1QiLCJhbGciOi", true),
+            (anthropics_in_googles, "ya29.x", true),
+            (
+                "provider = \"bedrock\"\nbase_url = \"https://b.example\"",
+                "bedrock-api-key-x",
+                false,
+            ),
+            (
+                "provider = \"claude-platform-aws\"\nbase_url = \"https://c.example\"\n\
+                 workspace_id = \"wrkspc_1\"",
+                "aws-external-anthropic-api-key-x",
+                true,
+            ),
+            (
+                "provider = \"vertex\"\nbase_url = \"https://v.example/projects/p/locations/l\"",
+                "ya29.x",
+                true,
+            ),
+            ("provider = \"openai\"", "sk-proj-x", true),
+        ] {
+            std::fs::write(dir.join("key"), key).unwrap();
+            let config = Config::from_toml_str(&format!(
+                "[[upstreams]]\n{entry}\nprovider_key = {{ file = \"key\" }}\n"
+            ))
+            .unwrap();
+            let upstream = config.routes.upstreams().next().unwrap();
+            let sent = match upstream_auth(upstream, &dir).unwrap().get() {
+                UpstreamAuth::ApiKey(key) => (key, false),
+                UpstreamAuth::Bearer(key) => (key, true),
+                other => panic!("{other:?}"),
+            };
+            let value = if bearer {
+                format!("Bearer {key}")
+            } else {
+                key.to_owned()
+            };
+            assert_eq!(sent, (value.parse().unwrap(), bearer), "{entry}, {key}");
+        }
     }
 
     #[test]

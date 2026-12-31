@@ -158,6 +158,47 @@ fn model_is_known_right_after_its_value() {
     assert_eq!(scanner.model(), Some("claude-x"));
 }
 
+/// `stream` can stand anywhere at the top level. A value that is neither
+/// `true` nor `false` is for the provider to refuse.
+#[test]
+fn stream_is_read_at_the_top_level_alone() {
+    for (body, complete, streams) in [
+        (r#"{"model":"m","stream":true}"#, true, true),
+        (r#"{"stream" : true ,"model":"m"}"#, true, true),
+        (r#"{"model":"m","stream":false,"x":true}"#, true, false),
+        (r#"{"model":"m","stream":null,"x":true}"#, true, false),
+        (r#"{"stream":true}"#, false, true),
+        (r#"{"model":"m","metadata":{"stream":true}}"#, false, false),
+        (r#"{"model":"m","stream":"true","x":true}"#, false, false),
+        (r#"{"model":"m","stream":[true],"x":true}"#, false, false),
+        (
+            r#"{"model":"m","stream":{"a":true},"x":true}"#,
+            false,
+            false,
+        ),
+        (
+            r#"{"model":"m","Stream":true,"streams":true}"#,
+            false,
+            false,
+        ),
+        (r#"{"model":"m","x":"stream","y":true}"#, false, false),
+        (r#"{"model":"m"}"#, false, false),
+    ] {
+        for size in 1..=body.len() {
+            let mut scanner = PolicyScanner::for_api(Api::Messages).with_stream();
+            crate::test_support::feed_sized(body.as_bytes(), &[size], |chunk| scanner.feed(chunk));
+            let read = (scanner.is_complete(), scanner.streams());
+            assert_eq!(read, (complete, streams), "{body}, {size}");
+            assert_eq!(scanner.error(), None, "{body}");
+        }
+        // Where nobody wants it, the model is enough.
+        let mut scanner = PolicyScanner::for_api(Api::Messages);
+        scanner.feed(body.as_bytes());
+        assert_eq!(scanner.is_complete(), scanner.model().is_some(), "{body}");
+        assert!(!scanner.streams(), "{body}");
+    }
+}
+
 /// A top-level member for the property test.
 #[derive(Debug, Clone)]
 enum Member {

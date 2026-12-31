@@ -16,8 +16,8 @@
 use std::{path::Path, sync::Arc, time::Instant};
 
 use gateway_core::{
-    config::{Certificate, Config, KeySource, ProviderKey, Secret, Upstream},
-    route::RouteId,
+    config::{Certificate, Config, KeySource, Provider, ProviderKey, Secret, Upstream},
+    naming,
 };
 use http::{Method, Request, StatusCode, Uri};
 
@@ -33,8 +33,8 @@ use crate::{
     fetch::{self, Fetcher},
     proxy::Proxy,
     startup::{
-        Validity, https, issuer_keys, open_to_others, otlp_headers, upstream_auth, upstream_roots,
-        validity,
+        UpstreamAuth, Validity, https, issuer_keys, open_to_others, otlp_headers, upstream_auth,
+        upstream_roots, validity,
     },
     tls, utc,
 };
@@ -192,8 +192,11 @@ async fn services(config: &Config, config_dir: &Path, proxy: Option<&Arc<Proxy>>
 /// The provider key is present, without printing it, and its file, if
 /// any, closed to other users.
 fn provider_key(name: &str, upstream: &Upstream, config_dir: &Path) -> Check {
-    let header = upstream.provider.key_header();
-    upstream_auth(upstream, config_dir).map_err(|e| format!("{name}: {e}"))?;
+    let auth = upstream_auth(upstream, config_dir).map_err(|e| format!("{name}: {e}"))?;
+    let header = match auth.get() {
+        UpstreamAuth::Bearer(_) => "Authorization: Bearer",
+        _ => "x-api-key",
+    };
     match &upstream.provider_key {
         ProviderKey::Secret(secret) => found(secret, config_dir)
             .map(|found| format!("{name}: provider key {found} (sent as {header})"))
@@ -230,10 +233,11 @@ async fn reachable(
     let named = |e: String| format!("{name}: {e}");
     let roots = upstream_roots(upstream, config_dir).map_err(|e| named(e.to_string()))?;
     let fetcher = Fetcher::new(&roots, proxy.cloned()).map_err(named)?;
-    // Some services have only one of the OpenAI API's endpoints.
-    let paths: &[&str] = match upstream.provider.route() {
-        RouteId::Anthropic => &["/messages"],
-        RouteId::OpenAi => &["/chat/completions", "/responses"],
+    let paths: &[&str] = match upstream.provider {
+        Provider::Anthropic | Provider::ClaudePlatformAws | Provider::Bedrock => &["/messages"],
+        Provider::Vertex => &[naming::VERTEX_COUNT],
+        // Some services have only one of the two.
+        Provider::OpenAi => &["/chat/completions", "/responses"],
     };
     let mut url = String::new();
     for path in paths {
