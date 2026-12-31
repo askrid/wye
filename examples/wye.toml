@@ -56,7 +56,7 @@ base_url = "https://api.anthropic.com"
 # `{ file = "anthropic.key" }`. [A command that prints
 # it](https://askrid.github.io/wye/docs/providers/#a-key-from-a-command) is
 # `{ command = "..." }`, and with `every = "1h"` it runs again each hour, for a
-# key that ends. For `vertex`, it runs every four minutes unless you set another
+# key that ends. For `vertex`, it runs every three minutes unless you set another
 # `every`. If you leave this out, Anthropic and OpenAI get what the caller
 # sends, such as your Claude login. With `[auth]`, callers send a token instead,
 # and Wye takes the key from `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`. A provider

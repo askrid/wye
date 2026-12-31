@@ -285,9 +285,9 @@ fn is_workspace_id(id: &str) -> bool {
 }
 
 /// How often a command runs that prints one of Google's access tokens, if the
-/// config doesn't say. A token from its metadata server, which gives out the
-/// same one again and again, has at least five minutes left.
-const NEXT_GOOGLE_TOKEN: Duration = Duration::from_secs(4 * 60);
+/// config doesn't say. Google's metadata servers give out the same one again
+/// and again, and those on GKE do so until four minutes before its end.
+const NEXT_GOOGLE_TOKEN: Duration = Duration::from_secs(3 * 60);
 
 /// Why an entry for Vertex AI needs another `base_url`, or one at all.
 const VERTEX_URL: &str = "set base_url: a Vertex AI URL ends in its project and location, such as \

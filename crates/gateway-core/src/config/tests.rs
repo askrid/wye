@@ -635,13 +635,13 @@ fn a_command_runs_again_only_with_every() {
     let minutes = |n: u64| Some(Duration::from_secs(n * 60));
     let project = "aiplatform.googleapis.com/v1/projects/p/locations/global";
     for (provider, address, written, every) in [
-        ("vertex", project, "", minutes(4)),
+        ("vertex", project, "", minutes(3)),
         ("vertex", project, ", every = \"30m\"", minutes(30)),
         (
             "anthropic",
             "claude.googleapis.com/v1/projects/p",
             "",
-            minutes(4),
+            minutes(3),
         ),
         ("anthropic", "llm.example", "", None),
         (

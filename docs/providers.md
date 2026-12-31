@@ -174,7 +174,7 @@ base_url = "https://aiplatform.googleapis.com/v1/projects/app/locations/global"
 provider_key = { command = "gcloud auth print-access-token" }
 ```
 
-This command prints an access token for the account you use with `gcloud`, so run `gcloud auth login` first if you never have. Such a token ends after an hour, and `gcloud` prints the same one again until five minutes before that. So Wye runs the command every four minutes, unless `every` says otherwise.
+This command prints an access token for the account you use with `gcloud`, so run `gcloud auth login` first if you never have. Such a token ends after an hour, and `gcloud` prints the same one again until a few minutes before that. So Wye runs the command every three minutes, unless `every` says otherwise.
 
 To keep requests in the US, use `https://aiplatform.us.rep.googleapis.com/v1/projects/app/locations/us`, and for the EU the same with `eu` in both places. Either [costs 10% more](https://platform.claude.com/docs/en/about-claude/pricing#cloud-platform-pricing) than `global`.
 
