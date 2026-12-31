@@ -2,7 +2,7 @@
 
 [![ci](https://img.shields.io/github/actions/workflow/status/askrid/wye/ci.yml?branch=main&label=ci)](https://github.com/askrid/wye/actions/workflows/ci.yml) [![release](https://img.shields.io/github/v/release/askrid/wye)](https://github.com/askrid/wye/releases) [![license](https://img.shields.io/github/license/askrid/wye)](LICENSE)
 
-**LLM gateway without bloat.**
+**An LLM gateway that counts tokens and leaves requests alone.**
 
 Wye sits between your coding agents or your apps and the model provider. Requests for Anthropic's Messages API and OpenAI's Responses and Chat Completions APIs go through as they were sent, and Wye writes down how many tokens each one took. That adds about a third of a millisecond. Wye is one Rust program with one config file, and it has no database and no dashboard.
 

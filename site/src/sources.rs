@@ -181,7 +181,7 @@ pub mod tests {
             documents: [
                 (
                     "README.md",
-                    "# Wye\n\n**LLM gateway without bloat.**\n\n\
+                    "# Wye\n\n**A small gateway.**\n\n\
                      Small and [fast](#performance): one\n`binary`.\n\n\
                      ```toml\n[server]\nurl = \"a\"\n```\n\n\
                      ## Performance\n\n\

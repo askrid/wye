@@ -168,7 +168,7 @@ mod tests {
     fn prints_the_readme_from_its_tagline_on() {
         assert_eq!(
             page("{{readme tagline}}|{{readme description}}"),
-            "LLM gateway without bloat.|Small and fast: one binary."
+            "A small gateway.|Small and fast: one binary."
         );
         let body = page("{{readme body}}");
         assert!(
@@ -179,7 +179,7 @@ mod tests {
             ),
             "{body}"
         );
-        assert!(!body.contains("without bloat"), "{body}");
+        assert!(!body.contains("A small gateway"), "{body}");
     }
 
     #[test]

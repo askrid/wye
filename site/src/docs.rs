@@ -291,7 +291,7 @@ mod tests {
         assert_eq!(
             file("llms.txt"),
             format!(
-                "# Wye\n\n> LLM gateway without bloat.\n\nSmall and fast: one binary.\n\n\
+                "# Wye\n\n> A small gateway.\n\nSmall and fast: one binary.\n\n\
                  ## Docs\n\n- [Start]({docs}/start.md): Four commands.\n\n\
                  ## Guides\n\n- [Teams & tokens]({docs}/teams.md): One gateway. How, start.\n"
             )

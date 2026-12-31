@@ -21,8 +21,8 @@ pub fn escape(text: &str) -> String {
     out
 }
 
-/// README.md below its title and badges: its bold tagline
-/// (`**LLM gateway without bloat.**`), and all that follows.
+/// README.md below its title and badges: its tagline, which is a line in bold,
+/// and all that follows.
 pub fn opening(doc: &str) -> Option<(&str, &str)> {
     let (_, rest) = doc.split_once("\n\n**")?;
     let (tagline, body) = rest.split_once("**\n\n")?;
