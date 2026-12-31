@@ -55,7 +55,8 @@
 <p id="said" role="status"></p>
 {{check docs/start.md|Run the gateway on `127.0.0.1:8080` in the background}}
 {{check docs/coding-agents.md|The address is `http://127.0.0.1:8080`}}
-<p>Then your agent needs the address <code>http://127.0.0.1:8080</code>. The docs have <a href="docs/coding-agents/">the lines to copy</a> for Codex, OpenCode, Copilot CLI, Crush, Goose, Pi and others. For Claude Code, <code>wye claude</code> is enough. <a href="docs/apps/">Your own code</a> can use it too.</p>
+{{check README.md|`aider`, `codex`, `goose`, `kilo`, `opencode` and `qwen` work in place of `claude`. (Wye 0.2 needs `wye init --openai` for OpenAI's models, and has only `wye claude` and `wye codex`.)}}
+<p>Now <code>wye run claude</code> starts Claude Code through Wye, and <code>aider</code>, <code>codex</code>, <code>goose</code>, <code>kilo</code>, <code>opencode</code> and <code>qwen</code> work in place of <code>claude</code>. The installer still gives you Wye 0.2, which has only <code>wye claude</code> and <code>wye codex</code> and needs <code>wye init --openai</code> for OpenAI’s models. For any other agent you set the address <code>http://127.0.0.1:8080</code>, and the docs have <a href="docs/coding-agents/">the lines to copy</a> for Copilot CLI, Crush, Pi and others. <a href="docs/apps/">Your own code</a> can use it too.</p>
 {{check docs/start.md|The API key or Claude login your agent uses goes on to the provider, and Wye keeps neither}}
 {{check README.md|I've used Claude Code through Wye on a claude.ai subscription since October 30, 2026}}
 {{check docs/coding-agents.md|Codex needs an OpenAI API key here, since a ChatGPT login can't go through a gateway}}
