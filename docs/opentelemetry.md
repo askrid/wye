@@ -50,10 +50,10 @@ Each record of the [usage log](records.md) becomes a log entry. Where OpenTeleme
 | `session_id` | `session.id` |
 | `requested_model` | `gen_ai.request.model` |
 | `model` | `gen_ai.response.model` |
-| `input_tokens` | `gen_ai.usage.input_tokens` |
+| `input_tokens` and the two for the cache, added up | `gen_ai.usage.input_tokens` |
 | `output_tokens` | `gen_ai.usage.output_tokens` |
 | `cache_read_input_tokens` | `gen_ai.usage.cache_read.input_tokens` |
-| `cache_creation_input_tokens` | `gen_ai.usage.cache_creation.input_tokens` |
+| `cache_creation_input_tokens` | `gen_ai.usage.cache_write.input_tokens` |
 | `agent_id`, `agent_type` | `gen_ai.agent.id`, `gen_ai.agent.name` |
 | the others, such as `upstream` | `wye.` and the name, such as `wye.upstream` |
 | `tool_durations` | only the [spans](#traces) of the tools |
@@ -61,4 +61,4 @@ Each record of the [usage log](records.md) becomes a log entry. Where OpenTeleme
 
 Lists and tables, such as `failovers` and `tool_calls`, arrive as one text in JSON. Each entry also has `gen_ai.provider.name`.
 
-`gen_ai.usage.input_tokens` leaves out tokens read from the cache or written to it, as the log does. OpenTelemetry's own definition includes them, so a dashboard made for another tool can show too little here.
+OpenTelemetry counts the whole prompt as `gen_ai.usage.input_tokens`, also what came from the cache or went into it, so a dashboard made for another tool shows the right number here. Wye 0.2 left the cache out, and it called the tokens written to the cache `gen_ai.usage.cache_creation.input_tokens`.

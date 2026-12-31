@@ -86,7 +86,8 @@ async fn usage_records_are_exported_as_otlp_logs() {
     };
     assert_eq!(
         attribute("gen_ai.usage.input_tokens").unwrap()["intValue"],
-        "10"
+        "100",
+        "10 fresh and 90 from the cache"
     );
     assert_eq!(
         attribute("gen_ai.usage.output_tokens").unwrap()["intValue"],

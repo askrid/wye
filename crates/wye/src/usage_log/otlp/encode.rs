@@ -79,6 +79,16 @@ pub(super) fn write_record_attributes(buf: &mut Vec<u8>, line: &Line<'_>) {
     }
     // A string keeps the exact decimal.
     let cost = line.cost.map(|cost| Usd(cost).to_string());
+    // The convention's count includes what the cache held, the record's
+    // doesn't.
+    let cached = [
+        line.cache_read_input_tokens,
+        line.cache_creation_input_tokens,
+    ];
+    let input_tokens = line.input_tokens.map(|rest| {
+        let cached = cached.into_iter().flatten();
+        cached.fold(rest, u64::saturating_add)
+    });
     let tool_calls = line.tool_calls.as_ref().map(json);
     let upgrade_issues = line.upgrade_issues.as_ref().map(json);
     let failovers = (!line.failovers.is_empty()).then(|| json(&line.failovers));
@@ -115,16 +125,13 @@ pub(super) fn write_record_attributes(buf: &mut Vec<u8>, line: &Line<'_>) {
             ("gen_ai.request.model", line.requested_model.map(Value::Str)),
             (attr::MODEL, line.model.map(Value::Str)),
             ("wye.usage_status", Some(Value::Str(line.usage_status))),
-            (
-                "gen_ai.usage.input_tokens",
-                line.input_tokens.map(Value::Int),
-            ),
+            ("gen_ai.usage.input_tokens", input_tokens.map(Value::Int)),
             (
                 "gen_ai.usage.output_tokens",
                 line.output_tokens.map(Value::Int),
             ),
             (
-                "gen_ai.usage.cache_creation.input_tokens",
+                "gen_ai.usage.cache_write.input_tokens",
                 line.cache_creation_input_tokens.map(Value::Int),
             ),
             (
