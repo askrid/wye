@@ -7,8 +7,8 @@ fn prices(input: &str, output: &str) -> Prices {
         input: parse_price(input).unwrap(),
         output: parse_price(output).unwrap(),
         cache_read: Some(parse_price("0.20").unwrap()),
-        cache_write_5m: Some(parse_price("5.00").unwrap()),
-        cache_write_1h: Some(parse_price("8.00").unwrap()),
+        cache_write: Some(parse_price("5.00").unwrap()),
+        cache_write_long: Some(parse_price("8.00").unwrap()),
     }
 }
 
@@ -69,8 +69,8 @@ fn prices_tokens_cache_reads_and_writes_by_ttl() {
     let u = Usage {
         cache_read_input_tokens: Some(1_000_000),
         cache_creation_input_tokens: Some(3_000_000),
-        cache_creation_5m_tokens: Some(1_000_000),
-        cache_creation_1h_tokens: Some(2_000_000),
+        cache_creation_short_tokens: Some(1_000_000),
+        cache_creation_long_tokens: Some(2_000_000),
         ..usage(1_000_000, 1_000_000)
     };
     // 4 + 20 + 0.20 + 5 + 2 x 8 USD.
@@ -94,8 +94,8 @@ fn an_unknown_ttl_split_prices_writes_high_and_is_partial() {
     // unknown TTL too. 1M at 5 USD, 2M at 8 USD.
     let stale = Usage {
         cache_creation_input_tokens: Some(3_000_000),
-        cache_creation_5m_tokens: Some(1_000_000),
-        cache_creation_1h_tokens: Some(0),
+        cache_creation_short_tokens: Some(1_000_000),
+        cache_creation_long_tokens: Some(0),
         ..usage(0, 0)
     };
     let cost = t.cost("claude-opus-5-5", None, &stale, true);
@@ -147,8 +147,8 @@ fn the_highest_tier_reached_prices_the_whole_request() {
         input: Some(parse_price(input).unwrap()),
         output: None,
         cache_read: None,
-        cache_write_5m: None,
-        cache_write_1h: None,
+        cache_write: None,
+        cache_write_long: None,
     };
     let t = table(
         prices("1.00", "2.00"),
@@ -198,8 +198,8 @@ proptest! {
             input: price_in,
             output: price_out,
             cache_read: Some(price_in / 10),
-            cache_write_5m: Some(price_in + price_in / 4),
-            cache_write_1h: Some(price_in * 2),
+            cache_write: Some(price_in + price_in / 4),
+            cache_write_long: Some(price_in * 2),
         };
         let t = table(p, vec![]);
         let u = Usage {
@@ -207,16 +207,16 @@ proptest! {
             output_tokens: Some(output),
             cache_read_input_tokens: Some(read),
             cache_creation_input_tokens: Some(five + one),
-            cache_creation_5m_tokens: Some(five),
-            cache_creation_1h_tokens: Some(one),
+            cache_creation_short_tokens: Some(five),
+            cache_creation_long_tokens: Some(one),
             unpriced: false,
         };
         let want = [
             (input, p.input),
             (output, p.output),
             (read, p.cache_read.unwrap()),
-            (five, p.cache_write_5m.unwrap()),
-            (one, p.cache_write_1h.unwrap()),
+            (five, p.cache_write.unwrap()),
+            (one, p.cache_write_long.unwrap()),
         ]
         .iter()
         .map(|&(n, price)| u128::from(n) * u128::from(price))

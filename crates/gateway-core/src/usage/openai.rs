@@ -13,9 +13,18 @@ pub(super) struct OpenAiUsage {
     input_tokens_details: Option<InputDetails>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct InputDetails {
     cached_tokens: Option<u64>,
+    cache_write_tokens: Option<u64>,
+    cache_write_tokens_details: Option<CacheWrites>,
+}
+
+/// `cache_write_tokens` by lifetime, which only Responses reports.
+#[derive(Deserialize)]
+struct CacheWrites {
+    ttl_30m_tokens: Option<u64>,
+    ttl_12h_tokens: Option<u64>,
 }
 
 impl OpenAiUsage {
@@ -29,17 +38,25 @@ impl OpenAiUsage {
     }
 }
 
-/// Into Wye's meaning: OpenAI's input count includes cached tokens, ours
-/// does not, so the cached share becomes `cache_read_input_tokens`.
+/// Into Wye's meaning: OpenAI's input count includes the tokens read from
+/// the cache and written to it, ours neither.
 fn merge_openai(
     usage: &mut Usage,
     input: Option<u64>,
     output: Option<u64>,
     details: Option<InputDetails>,
 ) {
-    let cached = details.and_then(|d| d.cached_tokens).unwrap_or(0);
+    let details = details.unwrap_or_default();
+    let read = details.cached_tokens.unwrap_or(0);
+    let written = details.cache_write_tokens;
+    let cached = read.saturating_add(written.unwrap_or(0));
     usage.input_tokens = input.map(|i| i.saturating_sub(cached));
-    usage.cache_read_input_tokens = input.map(|_| cached);
+    usage.cache_read_input_tokens = input.map(|_| read);
+    usage.cache_creation_input_tokens = written;
+    if let Some(split) = details.cache_write_tokens_details {
+        usage.cache_creation_short_tokens = split.ttl_30m_tokens;
+        usage.cache_creation_long_tokens = split.ttl_12h_tokens;
+    }
     usage.output_tokens = output;
 }
 
@@ -60,6 +77,8 @@ impl ChatUsage {
             self.completion_tokens,
             self.prompt_tokens_details,
         );
+        // Chat Completions writes for 30 minutes only, and reports no split.
+        usage.cache_creation_short_tokens = usage.cache_creation_input_tokens;
     }
 }
 

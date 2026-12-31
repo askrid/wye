@@ -152,11 +152,11 @@ impl RawUsage<'_> {
         );
         if let Some(split) = self.cache_creation {
             take(
-                &mut usage.cache_creation_5m_tokens,
+                &mut usage.cache_creation_short_tokens,
                 split.ephemeral_5m_input_tokens,
             );
             take(
-                &mut usage.cache_creation_1h_tokens,
+                &mut usage.cache_creation_long_tokens,
                 split.ephemeral_1h_input_tokens,
             );
         }

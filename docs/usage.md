@@ -63,32 +63,32 @@ models = ["claude-opus-5-6", "claude-opus-5-5"]
 input = "4.00"
 output = "20.00"
 cache_read = "0.20"
-cache_write_5m = "5.00"
-cache_write_1h = "8.00"
+cache_write = "5.00"
+cache_write_long = "8.00"
 
 [[pricing.prices]]
 models = ["claude-sonnet-5-6", "claude-sonnet-5-5"]
 input = "2.00"
 output = "10.00"
 cache_read = "0.10"
-cache_write_5m = "2.50"
-cache_write_1h = "4.00"
+cache_write = "2.50"
+cache_write_long = "4.00"
 
 [[pricing.prices]]
 models = ["claude-fable-5-2"]
 input = "8.00"
 output = "40.00"
 cache_read = "0.20"
-cache_write_5m = "10.00"
-cache_write_1h = "16.00"
+cache_write = "10.00"
+cache_write_long = "16.00"
 
 [[pricing.prices]]
 models = ["claude-haiku-5-5"]
 input = "0.10"
 output = "0.50"
 cache_read = "0.01"
-cache_write_5m = "0.125"
-cache_write_1h = "0.20"
+cache_write = "0.125"
+cache_write_long = "0.20"
 
 # Haiku 5.5 costs more when the prompt is longer than this.
 [[pricing.prices.tiers]]
@@ -96,11 +96,13 @@ above_prompt_tokens = 100000
 input = "0.50"
 output = "2.50"
 cache_read = "0.05"
-cache_write_5m = "0.625"
-cache_write_1h = "1.00"
+cache_write = "0.625"
+cache_write_long = "1.00"
 ```
 
 Then run `wye doctor` and `wye service restart`. Requests get a cost from then on, and earlier lines stay without one. [OpenAI's prices](https://developers.openai.com/api/docs/pricing) go in the same way.
+
+`cache_write` is the price of writing to the cache for the usual time, which is five minutes at Anthropic and 30 at OpenAI. `cache_write_long` is for the longer one, an hour and 12 hours. In Wye 0.2, they are called `cache_write_5m` and `cache_write_1h`.
 
 On a Claude plan, the cost is what the API would have charged for the same tokens, not something you pay.
 
@@ -120,11 +122,11 @@ A cost covers tokens at the list prices you entered. When Wye can't price all of
 - web search and other tools the provider bills per use
 - fast mode, and any service tier but the standard one
 
-Wye doesn't notice four others, so a cost that looks complete can be too low:
+Wye doesn't notice some others, so a cost that looks complete can be too low:
 
 - US-only inference at Anthropic, which costs 1.1 times as much
 - tokens that Anthropic only reports per iteration, which are those of compaction on its side and of the advisor tool
-- OpenAI's charge for writing to the cache, which starts with GPT-5.6
+- in Wye 0.2, what OpenAI charges for writing to the cache, from GPT-5.6 on
 - OpenAI's regional processing, which [adds 10%](https://developers.openai.com/api/docs/pricing) for models released since March 5, 2026
 
 ## The log file

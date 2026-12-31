@@ -607,8 +607,8 @@ fn prices(entry: &PriceEntry) -> String {
     );
     for (name, price) in [
         ("cache read", p.cache_read),
-        ("cache write 5m", p.cache_write_5m),
-        ("cache write 1h", p.cache_write_1h),
+        ("cache write", p.cache_write),
+        ("long cache write", p.cache_write_long),
     ] {
         if let Some(price) = price {
             text.push_str(&format!(", {name} ${}", per_mtok(price)));

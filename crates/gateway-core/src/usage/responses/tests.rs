@@ -51,6 +51,19 @@ fn reads_usage_model_and_tool_calls() {
 }
 
 #[test]
+fn cache_writes_are_not_ordinary_input() {
+    // The example of OpenAI's prompt caching guide.
+    let usage = r#"{"input_tokens":12000,"input_tokens_details":{"cached_tokens":4000,"cache_write_tokens":7000,"cache_write_tokens_details":{"ttl_30m_tokens":3000,"ttl_12h_tokens":4000}},"output_tokens":200}"#;
+    let s = scan(stream("done", "response.completed", usage, "default").as_bytes());
+    let usage = s.usage();
+    assert_eq!(usage.input_tokens, Some(1000));
+    assert_eq!(usage.cache_read_input_tokens, Some(4000));
+    assert_eq!(usage.cache_creation_input_tokens, Some(7000));
+    assert_eq!(usage.cache_creation_short_tokens, Some(3000));
+    assert_eq!(usage.cache_creation_long_tokens, Some(4000));
+}
+
+#[test]
 fn a_service_tier_other_than_default_is_unpriced() {
     let no_search = |tier: &str| {
         stream("x", "response.completed", USAGE, tier)

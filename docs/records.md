@@ -80,7 +80,7 @@ A field that has nothing to say is left out. No record has a prompt, an answer o
 | `cost_status` | `complete`, `partial` if Wye [couldn't price all of it](usage.md#what-a-cost-leaves-out), or `unknown` |
 | `pricing_version` | The price list it was counted with |
 
-OpenAI counts cached tokens as part of the input. Wye subtracts them, so the fields mean the same for both.
+OpenAI counts both as part of the input. Wye subtracts them, so the fields mean the same for both providers. Wye 0.2 doesn't know OpenAI's cache writes and leaves them in `input_tokens`.
 
 ## Tools, cache and checks
 

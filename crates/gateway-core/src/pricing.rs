@@ -27,10 +27,12 @@ pub struct Prices {
     /// Per input token read from the prompt cache; `None` leaves cache
     /// reads unpriced, and the cost partial.
     pub cache_read: Option<Pico>,
-    /// Per token written to the cache for 5 minutes; `None` as for reads.
-    pub cache_write_5m: Option<Pico>,
-    /// Per token written to the cache for an hour; `None` as for reads.
-    pub cache_write_1h: Option<Pico>,
+    /// Per token written to the cache for the provider's shorter lifetime, 5
+    /// minutes at Anthropic and 30 at OpenAI; `None` as for reads.
+    pub cache_write: Option<Pico>,
+    /// Per token written for the longer one, an hour at Anthropic and 12 at
+    /// OpenAI; `None` as for reads.
+    pub cache_write_long: Option<Pico>,
 }
 
 /// Prices that change above a prompt length; unset fields inherit.
@@ -44,10 +46,10 @@ pub struct Tier {
     pub output: Option<Pico>,
     /// [`Prices::cache_read`] above the threshold.
     pub cache_read: Option<Pico>,
-    /// [`Prices::cache_write_5m`] above the threshold.
-    pub cache_write_5m: Option<Pico>,
-    /// [`Prices::cache_write_1h`] above the threshold.
-    pub cache_write_1h: Option<Pico>,
+    /// [`Prices::cache_write`] above the threshold.
+    pub cache_write: Option<Pico>,
+    /// [`Prices::cache_write_long`] above the threshold.
+    pub cache_write_long: Option<Pico>,
 }
 
 /// One `[[pricing.prices]]` entry.
@@ -78,7 +80,7 @@ pub struct Pricing {
 pub enum CostStatus {
     /// Every billed token was priced.
     Complete,
-    /// A lower bound: tokens without a price, unreported cache TTLs, per-use
+    /// Not exact: tokens without a price, unreported cache lifetimes, per-use
     /// tools or service tiers outside the table, or usage that ended early.
     Partial,
     /// No price for the model, no usage, or an overflow.
@@ -153,12 +155,12 @@ impl Pricing {
         let prompt = input.saturating_add(read).saturating_add(written);
         let prices = entry.prices_for(prompt);
 
-        let five = usage.cache_creation_5m_tokens.unwrap_or(0);
-        let one = usage.cache_creation_1h_tokens.unwrap_or(0);
-        // Cache writes of unknown TTL (no 5m/1h split, or a total the split
-        // does not cover): priced at the higher TTL below, so the cost does
-        // not undercount, and not exact.
-        let unsplit = written.saturating_sub(five.saturating_add(one));
+        let short = usage.cache_creation_short_tokens.unwrap_or(0);
+        let long = usage.cache_creation_long_tokens.unwrap_or(0);
+        // Cache writes of unknown lifetime (no split, or a total the split
+        // does not cover): priced at the longer one's rate below, so the cost
+        // does not undercount, and not exact.
+        let unsplit = written.saturating_sub(short.saturating_add(long));
         let mut complete = usage_complete && !usage.unpriced && unsplit == 0;
         let mut total: Option<Pico> = Some(0);
         let mut add = |tokens: u64, price: Option<Pico>| {
@@ -176,9 +178,9 @@ impl Pricing {
         add(input, Some(prices.input));
         add(output, Some(prices.output));
         add(read, prices.cache_read);
-        add(five, prices.cache_write_5m);
-        add(one, prices.cache_write_1h);
-        add(unsplit, prices.cache_write_1h.or(prices.cache_write_5m));
+        add(short, prices.cache_write);
+        add(long, prices.cache_write_long);
+        add(unsplit, prices.cache_write_long.or(prices.cache_write));
         match total {
             None => Cost::UNKNOWN,
             Some(pico) => Cost {
@@ -206,8 +208,8 @@ impl PriceEntry {
             p.input = tier.input.unwrap_or(p.input);
             p.output = tier.output.unwrap_or(p.output);
             p.cache_read = tier.cache_read.or(p.cache_read);
-            p.cache_write_5m = tier.cache_write_5m.or(p.cache_write_5m);
-            p.cache_write_1h = tier.cache_write_1h.or(p.cache_write_1h);
+            p.cache_write = tier.cache_write.or(p.cache_write);
+            p.cache_write_long = tier.cache_write_long.or(p.cache_write_long);
         }
         p
     }
@@ -246,8 +248,8 @@ pub(crate) fn content_version(entries: &[PriceEntry]) -> String {
             Some(p.input),
             Some(p.output),
             p.cache_read,
-            p.cache_write_5m,
-            p.cache_write_1h,
+            p.cache_write,
+            p.cache_write_long,
         ] {
             price(&mut bytes, value);
         }
@@ -258,8 +260,8 @@ pub(crate) fn content_version(entries: &[PriceEntry]) -> String {
                 t.input,
                 t.output,
                 t.cache_read,
-                t.cache_write_5m,
-                t.cache_write_1h,
+                t.cache_write,
+                t.cache_write_long,
             ] {
                 price(&mut bytes, value);
             }

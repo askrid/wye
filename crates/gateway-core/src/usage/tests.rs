@@ -29,8 +29,8 @@ const EXPECTED: Usage = Usage {
     output_tokens: Some(57),
     cache_creation_input_tokens: Some(300),
     cache_read_input_tokens: Some(4000),
-    cache_creation_5m_tokens: None,
-    cache_creation_1h_tokens: None,
+    cache_creation_short_tokens: None,
+    cache_creation_long_tokens: None,
     unpriced: false,
 };
 
@@ -202,8 +202,8 @@ fn reads_cache_write_ttls_and_flags_unpriced_extras() {
                  \"cache_creation\":{\"ephemeral_5m_input_tokens\":10,\"ephemeral_1h_input_tokens\":20},\
                  \"service_tier\":\"standard\"}}}\n\n";
     let usage = scan(&[start.as_bytes()]).usage();
-    assert_eq!(usage.cache_creation_5m_tokens, Some(10));
-    assert_eq!(usage.cache_creation_1h_tokens, Some(20));
+    assert_eq!(usage.cache_creation_short_tokens, Some(10));
+    assert_eq!(usage.cache_creation_long_tokens, Some(20));
     assert!(!usage.unpriced);
 
     for extra in [

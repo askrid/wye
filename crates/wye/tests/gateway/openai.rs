@@ -169,14 +169,16 @@ event: response.output_item.added\n\
 data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"function_call\",\"name\":\"shell\",\"arguments\":\"\"}}\n\n\
 event: response.completed\n\
 data: {\"type\":\"response.completed\",\"response\":{\"model\":\"gpt-5.5-codex\",\"output\":[],\"service_tier\":\"default\",\
-\"usage\":{\"input_tokens\":1000,\"input_tokens_details\":{\"cached_tokens\":900},\"output_tokens\":50}}}\n\n";
+\"usage\":{\"input_tokens\":12000,\"input_tokens_details\":{\"cached_tokens\":4000,\"cache_write_tokens\":7000,\
+\"cache_write_tokens_details\":{\"ttl_30m_tokens\":3000,\"ttl_12h_tokens\":4000}},\"output_tokens\":50}}}\n\n";
 
 #[tokio::test]
 async fn responses_usage_and_cost_are_recorded() {
     let h = gateway(
         answering(|| sse(full(StatusCode::OK, COMPLETED))),
         "[pricing]\nversion = \"openai-test\"\n[[pricing.prices]]\nmodels = [\"gpt-5.5-*\"]\n\
-         input = \"1.25\"\noutput = \"10.00\"\ncache_read = \"0.125\"\n",
+         input = \"1.00\"\noutput = \"10.00\"\ncache_read = \"0.10\"\n\
+         cache_write = \"1.25\"\ncache_write_long = \"2.50\"\n",
     )
     .await;
     let res = h.send(responses(), BODY).await;
@@ -184,13 +186,15 @@ async fn responses_usage_and_cost_are_recorded() {
     let record = h.usage_record().await;
     assert_eq!(record["model"], "gpt-5.5-codex");
     assert_eq!(record["usage_status"], "complete");
-    // Cached tokens are split out of OpenAI's input count.
-    assert_eq!(record["input_tokens"], 100);
-    assert_eq!(record["cache_read_input_tokens"], 900);
+    // OpenAI's input count includes what the cache gave and what it got.
+    assert_eq!(record["input_tokens"], 1000);
+    assert_eq!(record["cache_read_input_tokens"], 4000);
+    assert_eq!(record["cache_creation_input_tokens"], 7000);
     assert_eq!(record["output_tokens"], 50);
     assert_eq!(record["tool_calls"]["shell"], 1);
-    // 100 x 1.25 + 900 x 0.125 + 50 x 10.00 per million tokens.
-    assert_eq!(record["cost_usd"], "0.0007375");
+    // Per million tokens: 1000 x 1 + 4000 x 0.10 + 3000 x 1.25 + 4000 x 2.50,
+    // $0.01515 as OpenAI's prompt caching guide has it, and 50 x 10.
+    assert_eq!(record["cost_usd"], "0.01565");
     assert_eq!(record["cost_status"], "complete");
 }
 

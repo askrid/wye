@@ -34,8 +34,8 @@ struct RawPriceEntry {
     input: String,
     output: String,
     cache_read: Option<String>,
-    cache_write_5m: Option<String>,
-    cache_write_1h: Option<String>,
+    cache_write: Option<String>,
+    cache_write_long: Option<String>,
     #[serde(default)]
     tiers: Vec<RawTier>,
 }
@@ -47,8 +47,8 @@ struct RawTier {
     input: Option<String>,
     output: Option<String>,
     cache_read: Option<String>,
-    cache_write_5m: Option<String>,
-    cache_write_1h: Option<String>,
+    cache_write: Option<String>,
+    cache_write_long: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -120,8 +120,8 @@ pub(super) fn validate_pricing(raw: RawPricing) -> Result<Pricing, ConfigError> 
                     input: optional(t.input)?,
                     output: optional(t.output)?,
                     cache_read: optional(t.cache_read)?,
-                    cache_write_5m: optional(t.cache_write_5m)?,
-                    cache_write_1h: optional(t.cache_write_1h)?,
+                    cache_write: optional(t.cache_write)?,
+                    cache_write_long: optional(t.cache_write_long)?,
                 })
             })
             .collect::<Result<Vec<_>, ConfigError>>()?;
@@ -141,8 +141,8 @@ pub(super) fn validate_pricing(raw: RawPricing) -> Result<Pricing, ConfigError> 
                 input: price(&entry.input)?,
                 output: price(&entry.output)?,
                 cache_read: optional(entry.cache_read)?,
-                cache_write_5m: optional(entry.cache_write_5m)?,
-                cache_write_1h: optional(entry.cache_write_1h)?,
+                cache_write: optional(entry.cache_write)?,
+                cache_write_long: optional(entry.cache_write_long)?,
             },
             tiers: tiers.into(),
         });

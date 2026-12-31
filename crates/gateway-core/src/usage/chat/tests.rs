@@ -43,6 +43,16 @@ fn reads_the_usage_chunk_and_tool_calls() {
 }
 
 #[test]
+fn cache_writes_are_for_the_shorter_lifetime() {
+    let details = "\"cached_tokens\":60";
+    let written = format!("{details},\"cache_write_tokens\":30");
+    let usage = scan(stream(true).replace(details, &written).as_bytes()).usage();
+    assert_eq!(usage.input_tokens, Some(10));
+    assert_eq!(usage.cache_creation_input_tokens, Some(30));
+    assert_eq!(usage.cache_creation_short_tokens, Some(30));
+}
+
+#[test]
 fn without_include_usage_the_usage_is_unknown() {
     let s = scan(stream(false).as_bytes());
     assert_eq!(s.status(), UsageStatus::Unknown);

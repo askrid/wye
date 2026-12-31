@@ -55,9 +55,9 @@ provider_key = { env = "ANTHROPIC_API_KEY" }
 # lists](https://askrid.github.io/wye/docs/providers/#models-from-several-providers).
 #models = ["claude-*"]
 # What goes in front of a model's name for this provider, unless the name begins
-# with it already. OpenRouter takes `openai/` for OpenAI's models. For `bedrock`,
-# the default is `anthropic.`, and only names that begin with `claude-` get a
-# prefix.
+# with it already. OpenRouter takes `openai/` for OpenAI's models. The default
+# for `bedrock` is `anthropic.`, and only names that begin with `claude-` get a
+# prefix there.
 #model_prefix = "us.anthropic."
 # How many sessions it gets compared with the others, from 1 to 1000.
 weight = 1
@@ -144,11 +144,13 @@ http_version = "auto"
 # For what is sent and what is written. Both are needed, in quotes.
 #input = "0.10"
 #output = "0.50"
-# For the prompt cache. These can be left out, but then the cost of a request
-# that used the cache is too low, and its record says `partial`.
+# For the prompt cache. What is written to it stays five minutes at Anthropic
+# and 30 at OpenAI, or with `cache_write_long` an hour and 12 hours. These can
+# be left out, but then the cost of a request that used the cache is too low,
+# and its record says `partial`.
 #cache_read = "0.01"
-#cache_write_5m = "0.125"
-#cache_write_1h = "0.20"
+#cache_write = "0.125"
+#cache_write_long = "0.20"
 
 # Other prices for long prompts, up to 8 of them.
 #[[pricing.prices.tiers]]
@@ -160,8 +162,8 @@ http_version = "auto"
 #input = "0.50"
 #output = "2.50"
 #cache_read = "0.05"
-#cache_write_5m = "0.625"
-#cache_write_1h = "1.00"
+#cache_write = "0.625"
+#cache_write_long = "1.00"
 
 # Sends the records to a backend too
 # ([OpenTelemetry](https://askrid.github.io/wye/docs/opentelemetry/)).

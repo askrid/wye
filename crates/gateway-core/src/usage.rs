@@ -65,11 +65,12 @@ pub struct Usage {
     pub cache_creation_input_tokens: Option<u64>,
     /// Input tokens read from the prompt cache.
     pub cache_read_input_tokens: Option<u64>,
-    /// Cache writes with the 5-minute TTL (`usage.cache_creation`), when
-    /// reported.
-    pub cache_creation_5m_tokens: Option<u64>,
-    /// Cache writes with the 1-hour TTL, when reported.
-    pub cache_creation_1h_tokens: Option<u64>,
+    /// Cache writes for the provider's shorter lifetime, 5 minutes at
+    /// Anthropic and 30 at OpenAI, when reported.
+    pub cache_creation_short_tokens: Option<u64>,
+    /// Cache writes for the longer one, an hour at Anthropic and 12 at
+    /// OpenAI, when reported.
+    pub cache_creation_long_tokens: Option<u64>,
     /// The response used something billed outside token prices: per-use
     /// server tools (`server_tool_use`) or OpenAI's hosted tools, or a
     /// service tier or speed other than standard.
