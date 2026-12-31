@@ -155,19 +155,20 @@ There is no budget per person. Wye keeps no running totals, since its replicas w
 
 ## Who used what
 
-The container prints a line per request, with the name from the token if Wye accepted it. This is Alice's report:
+The container prints a line per request, with the name from the token if Wye accepted it. [The report](usage.md) has a table by caller, with the tokens of each and what they cost:
+
+```bash
+docker logs wye 2>/dev/null | wye report -
+```
+
+This is the report on Alice alone:
 
 ```bash
 docker logs wye 2>/dev/null |
   jq -c 'select(.subject == "alice")' | wye report -
 ```
 
-This adds up what each person cost, if the config has [prices](usage.md#adding-prices):
-
-```bash
-docker logs wye 2>/dev/null | jq -s 'group_by(.subject)[]
-  | {who: .[0].subject, usd: (map(.cost_usd // 0 | tonumber) | add)}'
-```
+Wye 0.2 has no such table, and needs [prices in its config](usage.md#prices) to count costs.
 
 A container's output is a poor place to keep these lines. Send them to [OpenTelemetry](opentelemetry.md), or write them to a mounted folder. For that, end the `docker run` command with `serve --usage-log /logs/usage.jsonl`, and let the container's user, 65532, write to the folder.
 
@@ -193,4 +194,4 @@ Someone should still read every change to this file. A line that begins with `ch
 
 Once the new file is on the server, the gateway [uses it by itself](config.md), unless [a container](server.md#docker) keeps it from seeing the file.
 
-[examples/team/wye.toml](../examples/team/wye.toml) is a complete config with company sign-in, GitHub Actions and prices, and its tests are next to it.
+[examples/team/wye.toml](../examples/team/wye.toml) is a complete config with company sign-in and GitHub Actions, and its tests are next to it.

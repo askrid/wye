@@ -154,7 +154,7 @@ pub(crate) struct Sinks {
     pub(crate) otlp: Option<Arc<OtlpTarget>>,
     /// Requests in flight, reported as `wye.requests.active`.
     pub(crate) active: Gauge,
-    /// Prices each record's usage, when `[pricing]` is configured.
+    /// `[pricing]`, which prices a record before the list built in does.
     pub(crate) pricing: Option<Arc<Pricing>>,
     /// Upgrade-check targets, when `[upgrade_check]` is configured.
     pub(crate) upgrade_targets: Option<Arc<[Target]>>,

@@ -2,6 +2,13 @@ use proptest::prelude::*;
 
 use super::*;
 
+impl Pricing {
+    fn cost(&self, model: &str, upstream: Option<&str>, usage: &Usage, complete: bool) -> Cost {
+        self.entry(model, upstream)
+            .map_or(Cost::UNKNOWN, |entry| entry.cost(usage, complete))
+    }
+}
+
 fn prices(input: &str, output: &str) -> Prices {
     Prices {
         input: parse_price(input).unwrap(),
@@ -31,6 +38,103 @@ fn usage(input: u64, output: u64) -> Usage {
         output_tokens: Some(output),
         ..Usage::default()
     }
+}
+
+/// A slip in the list, such as two prices in each other's place, breaks what
+/// holds at both providers.
+#[test]
+fn the_list_makes_sense() {
+    let list = LIST.as_ref().unwrap();
+    let day = list.version.strip_prefix("list-").unwrap();
+    assert_eq!(undated(&format!("model-{day}")), "model");
+    let page = include_str!("../../../../docs/usage.md");
+    assert!(
+        page.contains(&format!("`{}`", list.version)),
+        "docs/usage.md names an older list"
+    );
+
+    let mut names = std::collections::HashSet::new();
+    for entry in &list.entries {
+        let name = entry.models[0].to_string();
+        // An unknown model has no price rather than a wrong one.
+        assert!(!name.contains('*'), "{name}");
+        assert!(names.insert(name.clone()), "{name} is there twice");
+        let mut below = 0;
+        for prompt in [0, u64::MAX] {
+            let p = entry.prices_for(prompt);
+            assert!(p.input >= below && p.input < p.output, "{name}: {p:?}");
+            assert!(p.cache_read.is_none_or(|read| read < p.input), "{name}");
+            let written = [p.cache_write.unwrap(), p.cache_write_long.unwrap()];
+            assert!(p.input <= written[0] && written[0] <= written[1], "{name}");
+            below = p.input + 1;
+            if entry.tiers.is_empty() {
+                break;
+            }
+        }
+    }
+    assert!(names.len() > 40, "{names:?}");
+}
+
+#[test]
+fn own_prices_come_before_the_list() {
+    let own = Pricing {
+        version: "own".into(),
+        entries: vec![PriceEntry {
+            models: vec![ModelPattern::parse("claude-opus-*").unwrap()].into(),
+            upstreams: vec!["contract".into()].into(),
+            prices: prices("1.00", "2.00"),
+            tiers: Box::new([]),
+        }]
+        .into(),
+    };
+    let price = |own, provider, upstream, model| {
+        find(own, provider, Some(upstream), model)
+            .map(|(entry, version)| (entry.prices.input, version.split('-').next().unwrap()))
+    };
+    let (opus, anthropic) = ("claude-opus-5-5", Provider::Anthropic);
+    let own = Some(&own);
+    assert_eq!(
+        price(own, anthropic, "contract", opus),
+        Some((1_000_000, "own"))
+    );
+    assert_eq!(
+        price(own, anthropic, "other", opus),
+        Some((4_000_000, "list"))
+    );
+    assert_eq!(
+        price(None, anthropic, "contract", opus),
+        Some((4_000_000, "list"))
+    );
+    assert_eq!(price(None, Provider::OpenAi, "local", "qwen3"), None);
+    // AWS sets the prices at Bedrock, and its regions differ.
+    assert_eq!(
+        price(own, Provider::Bedrock, "contract", opus),
+        Some((1_000_000, "own"))
+    );
+    assert_eq!(price(own, Provider::Bedrock, "other", opus), None);
+}
+
+#[test]
+fn a_snapshot_has_the_price_of_its_model() {
+    for (snapshot, model) in [
+        ("claude-haiku-4-5-20251001", "claude-haiku-4-5"),
+        ("gpt-5.5-2026-04-23", "gpt-5.5"),
+        ("claude-haiku-4-5", "claude-haiku-4-5"),
+        ("gpt-5.5-1", "gpt-5.5-1"),
+        ("gpt-5.5-2026-04-2x", "gpt-5.5-2026-04-2x"),
+        ("m\u{fc}-0000000", "m\u{fc}-0000000"),
+        ("", ""),
+    ] {
+        assert_eq!(undated(snapshot), model);
+    }
+    let input = |model| {
+        let (entry, _) = find(None, Provider::Anthropic, None, model).unwrap();
+        entry.prices.input
+    };
+    assert_eq!(
+        input("claude-haiku-4-5-20251001"),
+        input("claude-haiku-4-5")
+    );
 }
 
 #[test]

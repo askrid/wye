@@ -160,11 +160,12 @@ Leave the scope out when a change spans the repository.
 
 ### Releases
 
-1. Raise `version` in `crates/wye/Cargo.toml`, and write it in `CHANGELOG.md` where it says `Unreleased`.
-2. Run `cargo test`. It fails until the commands in `docs/` name the new version too.
-3. Remove the notes on what the last version does differently: `grep -rn 'Wye 0\.' README.md docs examples`.
-4. Commit, push to `main`, and wait for `ci` to pass.
-5. `git tag -a v0.3.0 -m "wye 0.3.0" && git push origin v0.3.0`.
+1. Compare [the list of prices](crates/gateway-core/src/pricing/list.txt) with the two pages it names, and give it the day's date.
+2. Raise `version` in `crates/wye/Cargo.toml`, and write it in `CHANGELOG.md` where it says `Unreleased`.
+3. Run `cargo test`. It fails until the commands in `docs/` name the new version, and [Usage and cost](docs/usage.md) the new list.
+4. Remove the notes on what the last version does differently: `grep -rn 'Wye 0\.' README.md docs examples`.
+5. Commit, push to `main`, and wait for `ci` to pass.
+6. `git tag -a v0.3.0 -m "wye 0.3.0" && git push origin v0.3.0`.
 
 When a release workflow has changed since the last release, I try it with a release candidate first. The steps are the same with the version `0.3.0-rc.1`, except that `CHANGELOG.md` and the documentation stay as they are. The installer and the image's `latest` pass over a release candidate.
 

@@ -28,7 +28,7 @@ Wye writes one line of JSON for each request, when the answer has ended. This on
   "cache_read_input_tokens": 48210,
   "cost_usd": "0.02669",
   "cost_status": "complete",
-  "pricing_version": "anthropic-2026-12-30",
+  "pricing_version": "list-2026-12-31",
   "tool_calls": { "Bash": 1 },
   "failovers": [{ "upstream": "anthropic", "reason": "429" }]
 }
@@ -77,8 +77,8 @@ A field that has nothing to say is left out. No record has a prompt, an answer o
 | `output_tokens` | What the model wrote, its thinking included |
 | `usage_status` | `complete`, `partial` if the stream broke off first, `unknown` if Wye found no numbers, or `none` for an answer without any, such as an error |
 | `cost_usd` | The cost, as an exact decimal |
-| `cost_status` | `complete`, `partial` if Wye [couldn't price all of it](usage.md#what-a-cost-leaves-out), or `unknown` |
-| `pricing_version` | The price list it was counted with |
+| `cost_status` | `complete`, `partial` if Wye [couldn't price all of it](usage.md#what-a-cost-leaves-out), or `unknown`, such as for a model without a price. An answer without any numbers has none |
+| `pricing_version` | The [list of prices](usage.md#prices) it was counted with |
 
 OpenAI counts both as part of the input. Wye subtracts them, so the fields mean the same for both providers. Wye 0.2 doesn't know OpenAI's cache writes and leaves them in `input_tokens`.
 

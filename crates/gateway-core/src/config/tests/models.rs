@@ -56,28 +56,29 @@ fn aliases_parse_and_reject_duplicates() {
     );
 }
 
-/// The price list to copy from the site has the prices it means.
 #[test]
-fn documented_pricing_example_parses() {
-    let page = include_str!("../../../../../docs/usage.md");
-    let start = page.find("\n[pricing]\n").unwrap();
-    let example = &page[start..start + page[start..].find("```").unwrap()];
-    let pricing = parse(&format!("{FORWARDING}{example}"))
-        .unwrap()
-        .pricing
-        .unwrap();
-    assert_eq!(&*pricing.version, "anthropic-2026-12-30");
-    assert_eq!(pricing.entries.len(), 4);
-    assert_eq!(pricing.entries[0].prices.input, 4_000_000);
-    // Opus 5.5 reads its cache at 0.05 times input, not the usual 0.1.
-    assert_eq!(pricing.entries[0].prices.cache_read, Some(200_000));
-    assert_eq!(pricing.entries[3].tiers[0].above_prompt_tokens, 100_000);
-
+fn prices_are_read_exactly_and_checked() {
     let one = |extra: &str| {
         parse(&format!(
             "{FORWARDING}[pricing]\nversion = \"v\"\n[[pricing.prices]]\nmodels = [\"m\"]\ninput = \"1\"\noutput = \"2\"\n{extra}"
         ))
     };
+    let pricing = one("cache_read = \"0.05\"\n\
+         [[pricing.prices.tiers]]\nabove_prompt_tokens = 100000\ninput = \"1.5\"\n")
+    .unwrap()
+    .pricing
+    .unwrap();
+    assert_eq!(&*pricing.version, "v");
+    let entry = &pricing.entries[0];
+    assert_eq!(
+        (entry.prices.input, entry.prices.output),
+        (1_000_000, 2_000_000)
+    );
+    assert_eq!(entry.prices.cache_read, Some(50_000));
+    assert_eq!(entry.prices.cache_write, None);
+    assert_eq!(entry.tiers[0].above_prompt_tokens, 100_000);
+    assert_eq!(entry.tiers[0].input, Some(1_500_000));
+
     assert!(one("").is_ok());
     assert!(one("cache_read = \"0.1234567\"").is_err());
     assert!(one("cache_read = \"-1\"").is_err());

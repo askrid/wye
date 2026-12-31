@@ -1,6 +1,6 @@
 # Wye for the services of a product. Each has a token of its own and asks for a
-# model by what it's for. Which model that is, and what it costs, is in this
-# file. The providers' keys are in the gateway's environment.
+# model by what it's for, and this file decides which model that is. The
+# providers' keys are in the gateway's environment.
 # https://askrid.github.io/wye/docs/apps/ explains the parts.
 #
 # A service gets to the gateway through its environment:
@@ -72,43 +72,6 @@ model = "claude-haiku-5-5"
 # `wye report` then says what Sonnet 5.5 would refuse, and from which service.
 [upgrade_check]
 targets = ["claude-sonnet-5-5"]
-
-# Anthropic's prices on December 30, 2026, in dollars per million tokens. A
-# request to a model that isn't here, such as gpt-5.5, has no cost in the log.
-[pricing]
-version = "anthropic-2026-12-30"
-
-[[pricing.prices]]
-models = ["claude-sonnet-5-5"]
-input = "2.00"
-output = "10.00"
-cache_read = "0.10"
-cache_write = "2.50"
-cache_write_long = "4.00"
-
-[[pricing.prices]]
-models = ["claude-sonnet-5"]
-input = "2.00"
-output = "10.00"
-cache_read = "0.20"
-cache_write = "2.50"
-cache_write_long = "4.00"
-
-[[pricing.prices]]
-models = ["claude-haiku-5-5"]
-input = "0.10"
-output = "0.50"
-cache_read = "0.01"
-cache_write = "0.125"
-cache_write_long = "0.20"
-
-[[pricing.prices.tiers]]
-above_prompt_tokens = 100000
-input = "0.50"
-output = "2.50"
-cache_read = "0.05"
-cache_write = "0.625"
-cache_write_long = "1.00"
 
 # An OpenTelemetry collector on the same machine.
 [telemetry]

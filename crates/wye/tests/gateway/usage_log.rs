@@ -49,6 +49,10 @@ async fn completed_stream_logs_usage_without_changing_bytes() {
     assert_eq!(record["cache_read_input_tokens"], 90);
     assert_eq!(record["output_tokens"], 7);
     assert!(record.get("cache_creation_input_tokens").is_none());
+    // Nobody has a price for this model.
+    assert_eq!(record["cost_status"], "unknown");
+    assert!(record.get("cost_usd").is_none(), "{record}");
+    assert!(record.get("pricing_version").is_none(), "{record}");
 
     // A session id that is not a bounded token never reaches telemetry.
     let res = h
@@ -293,13 +297,14 @@ async fn priced_records_carry_cost_status_and_version() {
     assert_eq!(record["cost_status"], "complete");
     assert_eq!(record["pricing_version"], "test-1");
 
-    // No usage observed (a refused request): unknown, never $0. The body
-    // is over the harness's 1 KiB limit.
+    // A refused request has nothing to price. The body is over the
+    // harness's 1 KiB limit.
     read_body(h.send(messages(), "x".repeat(2048)).await).await;
     let refused = h.usage_record().await;
     assert_eq!(refused["status"], 413);
-    assert!(refused.get("cost_usd").is_none());
-    assert_eq!(refused["cost_status"], "unknown");
+    for field in ["cost_usd", "cost_status", "pricing_version"] {
+        assert!(refused.get(field).is_none(), "{field}: {refused}");
+    }
 }
 
 #[tokio::test]

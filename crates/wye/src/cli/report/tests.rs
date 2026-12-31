@@ -52,6 +52,7 @@ fn every_field_of_a_record_comes_from_the_usage_log() {
         cache_read_input_tokens,
         cost_usd,
         cost_status,
+        pricing_version,
         upgrade_issues,
         tool_durations,
         tool_calls,
@@ -83,6 +84,7 @@ fn every_field_of_a_record_comes_from_the_usage_log() {
         ("usage_status", usage_status),
         ("cost_usd", cost_usd),
         ("cost_status", cost_status),
+        ("pricing_version", pricing_version),
     ] {
         assert!(field.is_some(), "{name}");
     }
@@ -362,11 +364,12 @@ fn a_request_without_tokens_has_no_hit_rate() {
 
 #[test]
 fn sums_costs_exactly_and_marks_lower_bounds() {
-    let log = r#"{"event":"request","outcome":"completed","request_class":"main","cost_usd":"0.1","cost_status":"complete"}
-{"event":"request","outcome":"completed","request_class":"main","cost_usd":"0.2","cost_status":"complete"}
-{"event":"request","outcome":"completed","request_class":"subagent","cost_usd":"0.05","cost_status":"partial"}
-{"event":"request","outcome":"refused","request_class":"subagent","usage_status":"none","cost_status":"unknown"}
-{"event":"request","outcome":"completed","status":429,"request_class":"main","usage_status":"none","cost_status":"unknown"}
+    // The last line is from Wye 0.2, which names a price list on an error too.
+    let log = r#"{"event":"request","outcome":"completed","request_class":"main","cost_usd":"0.1","cost_status":"complete","pricing_version":"list-2026-12-31"}
+{"event":"request","outcome":"completed","request_class":"main","cost_usd":"0.2","cost_status":"complete","pricing_version":"contract"}
+{"event":"request","outcome":"completed","request_class":"subagent","cost_usd":"0.05","cost_status":"partial","pricing_version":"list-2026-12-31"}
+{"event":"request","outcome":"refused","request_class":"subagent","usage_status":"none"}
+{"event":"request","outcome":"completed","status":429,"request_class":"main","usage_status":"none","cost_status":"unknown","pricing_version":"old"}
 "#;
     let out = report(log.as_bytes(), Paint::OFF).unwrap();
     let cost = |name: &str| {
@@ -383,17 +386,78 @@ fn sums_costs_exactly_and_marks_lower_bounds() {
     assert_eq!(cost("main"), "$0.3000");
     assert_eq!(cost("subagent"), "$0.0500+");
     assert_eq!(cost("all"), "$0.3500+");
-    let unpriced = report(LOG.as_bytes(), Paint::OFF).unwrap();
-    assert!(!unpriced.contains('$'), "{unpriced}");
+    assert!(
+        out.contains("\nprices: contract, list-2026-12-31\n"),
+        "{out}"
+    );
 
-    // Records written before `[pricing]` was added are missing from the sum.
+    // Where nothing has a price, neither do the tables.
+    for unpriced in [
+        LOG,
+        r#"{"event":"request","model":"my-own-model","output_tokens":5,"cost_status":"unknown"}"#,
+    ] {
+        let out = report(unpriced.as_bytes(), Paint::OFF).unwrap();
+        assert!(!out.contains('$') && !out.contains("cost"), "{out}");
+        assert!(!out.contains("prices"), "{out}");
+    }
+
+    // A model without a price is missing from the sum.
     let mixed = format!(
         "{}{}",
-        r#"{"event":"request","request_class":"main","cost_usd":"0.1","cost_status":"complete"}"#,
+        r#"{"event":"request","request_class":"main","cost_usd":"0.1","cost_status":"complete","pricing_version":"v"}"#,
         "\n{\"event\":\"request\",\"request_class\":\"main\",\"output_tokens\":5}\n"
     );
     let out = report(mixed.as_bytes(), Paint::OFF).unwrap();
     assert!(out.contains("$0.1000+"), "{out}");
+    assert!(
+        out.contains("\nprices: v; 1 request without a cost\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn models_and_callers_have_room_for_their_names() {
+    let line = |subject: &str, model: &str, input: u64| {
+        format!(
+            "{{\"event\":\"request\",\"subject\":\"{subject}\",\"model\":\"{model}\",\
+             \"input_tokens\":{input}}}\n"
+        )
+    };
+    let alice = line("alice", "claude-haiku-4-5-20251001", 30);
+    let log = [
+        alice.clone(),
+        line("alice", "claude-opus-5-6", 20),
+        line("an-app-with-a-long-name@example.com", "claude-opus-5-6", 9),
+        // Refused for its token: no caller and no model.
+        "{\"event\":\"request\",\"status\":401,\"usage_status\":\"none\"}\n".to_owned(),
+    ]
+    .concat();
+    let out = report(log.as_bytes(), Paint::OFF).unwrap();
+    for table in [
+        "
+By model
+                                                  cache  cache
+  model                       reqs  input output   read  write    hit
+  claude-haiku-4-5-20251001      1     30      0      0      0   0.0%
+  claude-opus-5-6                2     29      0      0      0   0.0%
+",
+        "
+By caller
+                                                  cache  cache
+  caller                      reqs  input output   read  write    hit
+  alice                          2     50      0      0      0   0.0%
+  an-app-with-a-long-name@example.com
+                                 1      9      0      0      0   0.0%
+",
+    ] {
+        assert!(out.contains(table), "{out}");
+    }
+    // A single one would repeat the total.
+    let out = report(alice.as_bytes(), Paint::OFF).unwrap();
+    assert!(
+        !out.contains("By model") && !out.contains("By caller"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -457,8 +521,10 @@ fn splits_cost_by_upstream_when_records_name_one() {
 #[test]
 fn every_line_fits_80_columns() {
     let report = |tokens: u64, ms: u64, cost: &str| {
+        let model = "m".repeat(100);
         let log = format!(
-            r#"{{"event":"request","outcome":"completed","session_id":"s","request_class":"main","duration_ms":{ms},"input_tokens":{tokens},"output_tokens":{tokens},"cache_creation_input_tokens":{tokens},"cache_read_input_tokens":{tokens},"cache_miss":"unexplained","cost_usd":"{cost}","cost_status":"partial","tool_durations":[{{"name":"Bash","ms":{ms}}}],"failovers":[{{"upstream":"a","reason":"refused_stream"}}]}}"#
+            r#"{{"event":"request","outcome":"completed","session_id":"s","request_class":"main","model":"{model}","duration_ms":{ms},"input_tokens":{tokens},"output_tokens":{tokens},"cache_creation_input_tokens":{tokens},"cache_read_input_tokens":{tokens},"cache_miss":"unexplained","cost_usd":"{cost}","cost_status":"partial","tool_durations":[{{"name":"Bash","ms":{ms}}}],"failovers":[{{"upstream":"a","reason":"refused_stream"}}]}}
+{{"event":"request","outcome":"completed","model":"n"}}"#
         );
         let mut summary = Summary::default();
         summary.read(log.as_bytes()).unwrap();

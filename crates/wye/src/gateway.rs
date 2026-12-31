@@ -80,7 +80,8 @@ pub struct Gateway {
     failover_bounds: Bounds,
     /// OTLP export of usage records, when `[telemetry]` is configured.
     otlp: Option<Arc<OtlpTarget>>,
-    /// Prices usage records in the writer task, when `[pricing]` is configured.
+    /// `[pricing]`, which prices usage records in the writer task before the
+    /// list built in does.
     pricing: Option<Arc<Pricing>>,
     /// `[upgrade_check]`: target models and the share of sessions checked.
     upgrade_check: Option<UpgradeCheck>,

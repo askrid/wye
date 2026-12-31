@@ -152,9 +152,9 @@ Wye listens only on the local machine then, and whoever reaches the port may use
 
 ## Costs
 
-Prices are kept as whole pico-dollars per token, so $0.10 for a million tokens is 100,000, and no floating point is involved. The price is that of the model the provider says it ran, not of the one requested.
+Prices are whole pico-dollars per token, so $0.10 for a million tokens is 100,000, and no floating point is involved. Prices in the config come before the ones built in. The price is that of the model the provider says it ran, not of the one requested.
 
-If a request used something the table can't price, such as a tool billed by use, its cost is `partial`. Without a price or a count it's `unknown`, and the record has no cost.
+If a request used something without a price, such as a tool billed by use, its cost is `partial`. Without any price or count it's `unknown`.
 
 ## What the clients expect
 

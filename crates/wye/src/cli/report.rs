@@ -3,14 +3,14 @@
 //! optionally from a time on.
 //!
 //! It answers what the gateway cannot per request: totals per session and
-//! prompt, spend by request class and by client, and why the prompt cache
-//! missed. A request only knows that it read nothing. The log has the
-//! conversation's earlier requests too: whether there were any, to which
-//! model, and how long before.
+//! prompt, spend by request class, model, caller and client, and why the
+//! prompt cache missed. A request only knows that it read nothing. The log
+//! has the conversation's earlier requests too: whether there were any, to
+//! which model, and how long before.
 
 use std::{
     borrow::Cow,
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     io::BufRead,
     path::{Path, PathBuf},
 };
@@ -99,6 +99,8 @@ struct Record<'a> {
     cost_usd: Option<Text<'a>>,
     #[serde(borrow)]
     cost_status: Option<Text<'a>>,
+    #[serde(borrow)]
+    pricing_version: Option<Text<'a>>,
     /// Target model to the rules it would break.
     #[serde(borrow, default)]
     upgrade_issues: HashMap<Text<'a>, Vec<Text<'a>>>,
@@ -204,11 +206,12 @@ impl Tokens {
 #[derive(Default, Clone, Copy)]
 struct Cost {
     pico: u64,
-    /// Records with a cost status.
+    /// Records with a cost.
     priced: u64,
-    /// Some record was partial, unknown, or not priced at all while others
-    /// were: the sum is a lower bound.
-    lower_bound: bool,
+    /// Records that should have one and don't.
+    unpriced: u64,
+    /// Some record has only part of its cost.
+    partial: bool,
 }
 
 impl Cost {
@@ -217,22 +220,18 @@ impl Cost {
         if r.usage_status.as_deref() == Some(NO_USAGE) {
             return;
         }
-        let mut tokens = Tokens::default();
-        tokens.add(r);
-        let Some(status) = r.cost_status.as_deref() else {
-            // Written without `[pricing]` (before it was added, or by a
-            // replica without it): its tokens are not in the sum.
-            self.lower_bound |= tokens.total() > 0;
+        // Without a price for its model, or from Wye 0.2 without `[pricing]`.
+        let Some(pico) = r.cost_usd.as_deref().and_then(parse_usd) else {
+            self.unpriced += 1;
             return;
         };
+        self.pico = self.pico.saturating_add(pico);
         self.priced += 1;
-        let pico = r.cost_usd.as_deref().and_then(parse_usd);
-        self.lower_bound |= status != CostStatus::Complete.as_str() || pico.is_none();
-        self.pico = self.pico.saturating_add(pico.unwrap_or(0));
+        self.partial |= r.cost_status.as_deref() != Some(CostStatus::Complete.as_str());
     }
 
     /// Dollars in at most nine characters (display only): `$0.0553`,
-    /// `$354.12`, `$12354`. A `+` marks a lower bound.
+    /// `$354.12`, `$12354`. A `+` says that something is missing from them.
     fn show(self) -> String {
         if self.priced == 0 {
             return "-".into();
@@ -243,7 +242,11 @@ impl Cost {
             ..9999.99 => 2,
             _ => 0,
         };
-        let more = if self.lower_bound { "+" } else { "" };
+        let more = if self.partial || self.unpriced > 0 {
+            "+"
+        } else {
+            ""
+        };
         format!("${usd:.decimals$}{more}")
     }
 }
@@ -376,7 +379,13 @@ struct Summary {
     errors: HashMap<u16, u64>,
     /// `upstream_error` and `truncated` outcomes by why.
     upstream_errors: HashMap<String, u64>,
+    /// The versions of the price lists the costs were counted with.
+    price_lists: BTreeSet<String>,
     classes: HashMap<String, Group>,
+    /// Models that ran, as the providers name them.
+    models: HashMap<String, Group>,
+    /// Callers with a gateway token, by its subject.
+    callers: HashMap<String, Group>,
     /// Programs, by their names without a version.
     clients: HashMap<String, Group>,
     /// Route upstreams, by the id records name them by.
@@ -416,8 +425,20 @@ impl Summary {
         let client = r.client.as_deref().unwrap_or(UNNAMED);
         let name = client.split('/').next().unwrap_or(client);
         at(&mut self.clients, name, |group| group.add(r));
-        if let Some(upstream) = r.upstream.as_deref() {
-            at(&mut self.upstreams, upstream, |group| group.add(r));
+        for (groups, name) in [
+            (&mut self.models, &r.model),
+            (&mut self.callers, &r.subject),
+            (&mut self.upstreams, &r.upstream),
+        ] {
+            if let Some(name) = name {
+                at(groups, name, |group| group.add(r));
+            }
+        }
+        if let Some(version) = r.pricing_version.as_deref()
+            && r.cost_usd.is_some()
+            && !self.price_lists.contains(version)
+        {
+            self.price_lists.insert(version.to_owned());
         }
         // Rare: a failover, an upgrade issue.
         for failover in &r.failovers {

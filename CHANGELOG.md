@@ -23,6 +23,8 @@
 - Breaking, CLI: `wye serve` keeps the usage log in `~/.wye/usage.jsonl`, where `wye report` looks for it. `--usage-log -` prints the lines, which used to be the default. The container image still prints them.
 - Breaking, CLI: `wye start`, `wye stop` and `wye status` take the place of `wye service` and `wye probe`. `wye start` runs the gateway in the background with the config in `~/.wye`, and restarts it after an update. It asks nothing, and `wye stop` undoes it. For a container's health check, use `wye status`.
 - A change to the config, or to a file that it names, applies within two seconds and without a restart, while answers in progress go on. If the new config has a mistake, the gateway keeps the old one and says why. Only a new `listen` needs a restart.
+- Costs need no prices in the config. Wye knows what Anthropic and OpenAI charged for their models on December 31, 2026, and uses the prices in `[pricing]` before these. Bedrock's prices still have to be in the config, since AWS sets them. An entry covers a model's dated versions too, such as `claude-haiku-4-5-20251001`. A request whose answer has no token counts, such as an error, no longer has a `cost_status`.
+- `wye report` has a table by model and one by caller, and names the list of prices it used.
 - `wye run` offers to start the gateway when none runs.
 - Breaking, CLI: `--url` and `--token-file` are gone. The variables `WYE_URL` and `WYE_TOKEN` hold the address of another gateway and the token for it.
 - Breaking, CLI: `wye check` takes the place of `wye doctor`, `wye policy-test` and `wye policy-diff`. It checks the config, its keys and providers, and runs the policy tests in the folder next to it. `--offline` leaves out the keys and the providers, for CI, and `--against <old config>` lists what a change allows or forbids.
@@ -70,7 +72,7 @@
 - `wye report` counts the time of a tool once. It used to count it again each time a request was sent again after an error, which made the time up to several times too long.
 - `wye report` gives the reason of each cache miss, with how often it came up and how many tokens were written. A pause, a change of model and a request without a session id used to count as unexplained.
 - `wye report` goes on after a damaged line, says how many records the gateway couldn't write, and leaves copies such as `usage-backup.jsonl` out. A broken character used to stop it, and copies were counted twice.
-- A `+` behind a cost in `wye report` means that the true cost is higher. An error or a token count costs nothing and no longer sets it. Long times and large numbers no longer push the columns out of line.
+- A `+` behind a cost in `wye report` means that a request had no cost, or only part of it. An error or a token count costs nothing and no longer sets it. Long times and large numbers no longer push the columns out of line.
 - On the OpenAI APIs, a chunked request of exactly `max_request_body_bytes` got around the output limit if it didn't say its own maximum. Now it's refused like any other.
 - An error in the config gives the number of the line and the setting, and no longer the line itself. A key pasted in the wrong place used to end up in the message log that way.
 - A cost is `partial` when it leaves out US-only inference at Anthropic, or the tokens of compaction, the advisor tool or a model that refused before another answered. It used to look complete. After such a refusal, the log has the model that answered.

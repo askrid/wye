@@ -1,13 +1,13 @@
 //! Request cost from the token usage a provider reports and the prices in
-//! `[pricing]`.
+//! `[pricing]`, or else in the list built in.
 //!
 //! Money is never floating point: a price is parsed once into integer
 //! pico-USD per token (a price per million tokens with at most six decimals
 //! is an exact integer), and a cost is a checked `u64` sum that fails closed.
 
-use std::fmt;
+use std::{fmt, sync::LazyLock};
 
-use crate::{policy::ModelPattern, usage::Usage};
+use crate::{config::Provider, policy::ModelPattern, usage::Usage};
 
 /// Pico-USD (10^-12 USD) per token, or a cost in pico-USD.
 pub type Pico = u64;
@@ -66,13 +66,33 @@ pub struct PriceEntry {
     pub tiers: Box<[Tier]>,
 }
 
-/// `[pricing]`: a versioned price table.
+/// `[pricing]`, or the list built in: a versioned price table.
 #[derive(Debug, Clone)]
 pub struct Pricing {
     /// `pricing.version`, else a hash of the entries (`content_version`).
     pub version: Box<str>,
-    /// In config order; [`Pricing::entry`] picks one.
+    /// In config order; [`find`] picks one.
     pub entries: Box<[PriceEntry]>,
+}
+
+/// The list built in: what Anthropic and OpenAI charge.
+static LIST: LazyLock<Option<Pricing>> =
+    LazyLock::new(|| read_list(include_str!("pricing/list.txt")));
+
+/// The prices of `model` at `upstream` (an upstream's id) and the version of
+/// their table: the config's `own` table comes before the list built in. The
+/// list has no say at Bedrock, where AWS sets the prices.
+pub fn find<'a>(
+    own: Option<&'a Pricing>,
+    provider: Provider,
+    upstream: Option<&str>,
+    model: &str,
+) -> Option<(&'a PriceEntry, &'a str)> {
+    let list = LIST.as_ref().filter(|_| provider != Provider::Bedrock);
+    [own, list].into_iter().flatten().find_map(|table| {
+        let entry = table.entry(model, upstream)?;
+        Some((entry, &*table.version))
+    })
 }
 
 /// How much of a request's cost the table covers.
@@ -108,23 +128,24 @@ pub struct Cost {
 }
 
 impl Cost {
-    const UNKNOWN: Self = Self {
+    /// Nothing is known about it.
+    pub const UNKNOWN: Self = Self {
         pico: None,
         status: CostStatus::Unknown,
     };
 }
 
 impl Pricing {
-    /// The entry that prices `model` served by `upstream` (an
-    /// upstream's id): one scoped to the upstream before any unscoped one;
-    /// within each, the first match.
-    pub fn entry(&self, model: &str, upstream: Option<&str>) -> Option<&PriceEntry> {
+    /// The entry that prices `model` served by `upstream`: one scoped to the
+    /// upstream before any unscoped one; within each, the first match. A
+    /// model's name stands for its dated snapshots too.
+    fn entry(&self, model: &str, upstream: Option<&str>) -> Option<&PriceEntry> {
+        let undated = undated(model);
         let mut unscoped = None;
-        for e in self
-            .entries
-            .iter()
-            .filter(|e| e.models.iter().any(|p| p.matches(model)))
-        {
+        for e in self.entries.iter().filter(|e| {
+            let prices = |p: &ModelPattern| p.matches(model) || p.matches(undated);
+            e.models.iter().any(prices)
+        }) {
             if e.upstreams.is_empty() {
                 unscoped = unscoped.or(Some(e));
             } else if upstream.is_some_and(|u| e.upstreams.iter().any(|id| &**id == u)) {
@@ -133,27 +154,32 @@ impl Pricing {
         }
         unscoped
     }
+}
 
-    /// The cost of a response from `model`, served by `upstream`, that
-    /// reported `usage`, priced by [`Self::entry`]; `usage_complete` is false
-    /// when the stream ended before its final usage.
-    pub fn cost(
-        &self,
-        model: &str,
-        upstream: Option<&str>,
-        usage: &Usage,
-        usage_complete: bool,
-    ) -> Cost {
-        let Some(entry) = self.entry(model, upstream) else {
-            return Cost::UNKNOWN;
-        };
+/// `model` without the date that ends a snapshot's name:
+/// `claude-haiku-4-5-20251001`, `gpt-5.5-2026-04-23`.
+fn undated(model: &str) -> &str {
+    let without = |shape: &str| {
+        let (name, date) = model.split_at_checked(model.len().checked_sub(shape.len())?)?;
+        let fits = |(a, b): (u8, u8)| a == b || (b == b'0' && a.is_ascii_digit());
+        date.bytes().zip(shape.bytes()).all(fits).then_some(name)
+    };
+    without("-00000000")
+        .or_else(|| without("-0000-00-00"))
+        .unwrap_or(model)
+}
+
+impl PriceEntry {
+    /// The cost of a response that reported `usage`; `usage_complete` is
+    /// false when the stream ended before its final usage.
+    pub fn cost(&self, usage: &Usage, usage_complete: bool) -> Cost {
         let (Some(input), Some(output)) = (usage.input_tokens, usage.output_tokens) else {
             return Cost::UNKNOWN;
         };
         let read = usage.cache_read_input_tokens.unwrap_or(0);
         let written = usage.cache_creation_input_tokens.unwrap_or(0);
         let prompt = input.saturating_add(read).saturating_add(written);
-        let prices = entry.prices_for(prompt);
+        let prices = self.prices_for(prompt);
 
         let short = usage.cache_creation_short_tokens.unwrap_or(0);
         let long = usage.cache_creation_long_tokens.unwrap_or(0);
@@ -193,9 +219,7 @@ impl Pricing {
             },
         }
     }
-}
 
-impl PriceEntry {
     /// The base prices with the highest tier the prompt reaches applied.
     fn prices_for(&self, prompt: u64) -> Prices {
         let mut p = self.prices;
@@ -213,6 +237,61 @@ impl PriceEntry {
         }
         p
     }
+}
+
+/// Reads `pricing/list.txt`, whose head explains it; `None` if a line isn't
+/// as it says.
+fn read_list(text: &str) -> Option<Pricing> {
+    let mut lines = text
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'));
+    let version = lines.next()?.into();
+    let mut entries: Vec<PriceEntry> = Vec::new();
+    for line in lines {
+        let mut words = line.split_whitespace();
+        let name = words.next()?;
+        let above = match name {
+            ">" => Some(words.next()?.parse().ok()?),
+            _ => None,
+        };
+        let mut price = || match words.next()? {
+            "-" => Some(None),
+            text => parse_price(text).map(Some),
+        };
+        let input = price()?;
+        let output = price()?;
+        let cache_read = price()?;
+        let cache_write = price()?;
+        let cache_write_long = price()?;
+        match above {
+            Some(above_prompt_tokens) => {
+                entries.last_mut()?.tiers = Box::new([Tier {
+                    above_prompt_tokens,
+                    input,
+                    output,
+                    cache_read,
+                    cache_write,
+                    cache_write_long,
+                }]);
+            }
+            None => entries.push(PriceEntry {
+                models: Box::new([ModelPattern::parse(name)?]),
+                upstreams: Box::new([]),
+                prices: Prices {
+                    input: input?,
+                    output: output?,
+                    cache_read,
+                    cache_write,
+                    cache_write_long,
+                },
+                tiers: Box::new([]),
+            }),
+        }
+    }
+    Some(Pricing {
+        version,
+        entries: entries.into(),
+    })
 }
 
 /// The version of a price table that names none: 16 hex digits of a hash

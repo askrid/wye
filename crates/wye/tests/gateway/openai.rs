@@ -237,6 +237,11 @@ data: [DONE]\n\n";
     assert_eq!(record["input_tokens"], 20);
     assert_eq!(record["cache_read_input_tokens"], 10);
     assert_eq!(record["output_tokens"], 3);
+    // The config has no prices, so it's the list built in that has them.
+    assert!(record["cost_usd"].is_string(), "{record}");
+    assert_eq!(record["cost_status"], "complete");
+    let version = record["pricing_version"].as_str().unwrap();
+    assert!(version.starts_with("list-"), "{version}");
 }
 
 #[tokio::test]

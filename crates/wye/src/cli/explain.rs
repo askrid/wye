@@ -15,7 +15,7 @@ use gateway_core::{
     api::{self, Api, Endpoint},
     config::{Config, ProviderKey, Upstream},
     policy,
-    pricing::{Pico, PriceEntry, Usd},
+    pricing::{self, Pico, PriceEntry, Usd},
     route::{self, FAILOVER_MAX_BODY_BYTES, FailoverReason, Route},
     token::{Identity, Verifier},
     upgrade::{Rule, Target, UpgradeScanner},
@@ -470,16 +470,20 @@ impl Explanation {
                 "model_prefix: the body names {prefix}{model} upstream"
             ));
         }
-        if let (Some(pricing), Some(model)) = (&config.pricing, &model) {
-            let at = format!(" at {}", upstream.id);
-            self.step(match pricing.entry(model, Some(&upstream.id)) {
-                Some(entry) => format!(
-                    "price: {model}{at}: {} (pricing version {})",
-                    prices(entry),
-                    pricing.version
-                ),
-                None => format!("price: none for {model}{at}; its cost is recorded as unknown"),
-            });
+        if let Some(model) = &model {
+            let id = &upstream.id;
+            let own = config.pricing.as_ref();
+            self.step(
+                match pricing::find(own, upstream.provider, Some(id), model) {
+                    Some((entry, version)) => format!(
+                        "price: {model} at {id}: {} (pricing version {version})",
+                        prices(entry)
+                    ),
+                    None => {
+                        format!("price: none for {model} at {id}; its cost is recorded as unknown")
+                    }
+                },
+            );
         }
     }
 

@@ -1,8 +1,8 @@
-//! The report as text: totals, tables by request class, client, and upstream,
-//! cache misses, upgrade issues, failovers, tools, and the top sessions and
-//! prompts.
+//! The report as text: totals, tables by request class, model, caller,
+//! client, and upstream, cache misses, upgrade issues, failovers, tools, and
+//! the top sessions and prompts.
 //! Every line fits 80 columns: counts of tokens are compact (`635M`), times
-//! read as `4h01m`, and long names are cut.
+//! read as `4h01m`, and a long name has a line of its own or is cut.
 
 use std::{cmp::Reverse, collections::HashMap, fmt::Write as _};
 
@@ -14,6 +14,8 @@ use crate::cli::{
 
 /// Width of a table's first column.
 const NAME: usize = 14;
+/// Width of the two times at the end of a table.
+const TIMES: usize = 12;
 /// Width of a tool name.
 const TOOL: usize = 36;
 
@@ -38,9 +40,10 @@ pub(super) fn render(s: &Summary, paint: Paint) -> String {
         out.push_str(&lost);
         return out;
     }
-    // Without `[pricing]` nothing carries a cost; the column would read "-".
     let columns = Columns {
+        // Where no model has a price, the column would read "-".
         cost: s.total.cost.priced > 0,
+        times: true,
         paint,
     };
     out.push_str(&wrap(
@@ -68,6 +71,15 @@ pub(super) fn render(s: &Summary, paint: Paint) -> String {
         out.push_str(&wrap(&format!("upstream errors: {errors}"), 0));
     }
     out.push_str(&lost);
+    if !s.price_lists.is_empty() {
+        let lists: Vec<_> = s.price_lists.iter().map(String::as_str).collect();
+        let without = match s.total.cost.unpriced {
+            0 => String::new(),
+            n => format!("; {} without a cost", plural(n, "request", "requests")),
+        };
+        let prices = format!("prices: {}{without}", lists.join(", "));
+        out.push_str(&wrap(&prices, 0));
+    }
 
     let classified = s.classes.keys().any(|class| class != UNCLASSIFIED);
     let (title, first) = if classified {
@@ -82,16 +94,30 @@ pub(super) fn render(s: &Summary, paint: Paint) -> String {
         columns.rows(&mut out, &s.classes);
     }
 
-    // One client or one upstream would repeat the "all" row.
-    if s.clients.keys().filter(|name| *name != UNNAMED).count() > 1 {
-        columns.title(&mut out, "By client");
-        columns.header(&mut out, "client");
-        columns.rows(&mut out, &s.clients);
-    }
-    if s.upstreams.len() > 1 {
-        columns.title(&mut out, "By upstream");
-        columns.header(&mut out, "upstream");
-        columns.rows(&mut out, &s.upstreams);
+    // Models and callers have long names, which take the room of the times.
+    let wide = Columns {
+        times: false,
+        ..columns
+    };
+    let clients = s.clients.keys().filter(|name| *name != UNNAMED).count();
+    for (columns, title, first, groups, count) in [
+        (wide, "By model", "model", &s.models, s.models.len()),
+        (wide, "By caller", "caller", &s.callers, s.callers.len()),
+        (columns, "By client", "client", &s.clients, clients),
+        (
+            columns,
+            "By upstream",
+            "upstream",
+            &s.upstreams,
+            s.upstreams.len(),
+        ),
+    ] {
+        // A single one would repeat the "all" row.
+        if count > 1 {
+            columns.title(&mut out, title);
+            columns.header(&mut out, first);
+            columns.rows(&mut out, groups);
+        }
     }
     if !s.failovers.is_empty() {
         columns.title(
@@ -211,13 +237,21 @@ pub(super) fn render(s: &Summary, paint: Paint) -> String {
     out
 }
 
-/// The columns of the token tables: 79 columns with a cost, 69 without.
+/// The columns of a token table: 79 columns with a cost, 69 without.
+#[derive(Clone, Copy)]
 struct Columns {
     cost: bool,
+    times: bool,
     paint: Paint,
 }
 
 impl Columns {
+    /// Width of the first column, which has the room of the times too where
+    /// there are none.
+    fn name(self) -> usize {
+        if self.times { NAME } else { NAME + TIMES }
+    }
+
     /// A section title, after a blank line.
     fn title(&self, out: &mut String, title: &str) {
         let _ = writeln!(out, "\n{}", self.paint.bold(title));
@@ -226,24 +260,29 @@ impl Columns {
     /// Two header lines: "cache" over the prompt-cache columns and "time"
     /// over the time columns, then the column names.
     fn header(&self, out: &mut String, first: &str) {
+        let name = self.name();
         let _ = write!(
             out,
-            "  {:NAME$} {:5} {:6} {:6} {:>6} {:>6} {:6}",
-            "", "", "", "", "cache", "cache", ""
+            "  {:name$} {:5} {:6} {:6} {:>6} {:>6}",
+            "", "", "", "", "cache", "cache"
         );
-        if self.cost {
-            let _ = write!(out, " {:9}", "");
+        if self.times {
+            // Above "hit" and "cost".
+            let gap = if self.cost { 17 } else { 7 };
+            let _ = write!(out, "{:gap$} {:>5} {:>5}", "", "time", "time");
         }
-        let _ = writeln!(out, " {:>5} {:>5}", "time", "time");
         let _ = write!(
             out,
-            "  {first:<NAME$} {:>5} {:>6} {:>6} {:>6} {:>6} {:>6}",
+            "\n  {first:<name$} {:>5} {:>6} {:>6} {:>6} {:>6} {:>6}",
             "reqs", "input", "output", "read", "write", "hit"
         );
         if self.cost {
             let _ = write!(out, " {:>9}", "cost");
         }
-        let _ = writeln!(out, " {:>5} {:>5}", "model", "tools");
+        if self.times {
+            let _ = write!(out, " {:>5} {:>5}", "model", "tools");
+        }
+        out.push('\n');
     }
 
     /// A row for each group, the one with the most tokens first.
@@ -256,6 +295,13 @@ impl Columns {
     }
 
     fn row(&self, out: &mut String, name: &str, g: &Group) {
+        let width = self.name();
+        let mut name = cut(name, 78);
+        // Two names may differ only at their ends.
+        if name.chars().count() > width {
+            let _ = writeln!(out, "  {name}");
+            name.clear();
+        }
         let t = g.tokens;
         let requests = match g.requests {
             n @ ..100_000 => n.to_string(),
@@ -263,8 +309,7 @@ impl Columns {
         };
         let _ = write!(
             out,
-            "  {:<NAME$} {requests:>5} {:>6} {:>6} {:>6} {:>6} {:>6}",
-            cut(name, NAME),
+            "  {name:<width$} {requests:>5} {:>6} {:>6} {:>6} {:>6} {:>6}",
             compact(t.input),
             compact(t.output),
             compact(t.cache_read),
@@ -274,12 +319,12 @@ impl Columns {
         if self.cost {
             let _ = write!(out, " {:>9}", g.cost.show());
         }
-        let _ = writeln!(
-            out,
-            " {:>5} {:>5}",
-            duration(g.model_ms),
-            duration(g.tool_ms as f64)
-        );
+        if self.times {
+            let model = duration(g.model_ms);
+            let tools = duration(g.tool_ms as f64);
+            let _ = write!(out, " {model:>5} {tools:>5}");
+        }
+        out.push('\n');
     }
 }
 

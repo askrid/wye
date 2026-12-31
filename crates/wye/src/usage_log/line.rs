@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gateway_core::{
     agent::{self, CacheMiss, RequestClass},
-    pricing::{CostStatus, Pico, Pricing, Usd},
+    pricing::{self, Cost, Pico, Pricing, Usd},
     upgrade::Target,
     usage::{Scanned, ToolCalls, UsageStatus},
 };
@@ -29,6 +29,7 @@ pub(super) const RECORD_VERSION: u8 = 3;
 
 /// What the writer adds to every record: prices, upgrade targets.
 pub(super) struct Context<'a> {
+    /// `[pricing]`, which comes before the prices built in.
     pub(super) pricing: Option<&'a Pricing>,
     pub(super) upgrade_targets: Option<&'a [Target]>,
 }
@@ -111,18 +112,18 @@ pub(super) struct Line<'a> {
     pub(super) cache_creation_input_tokens: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) cache_read_input_tokens: Option<u64>,
-    /// The request's cost in USD, an exact decimal string, when `[pricing]`
-    /// priced it.
+    /// The request's cost in USD, an exact decimal string, when its model
+    /// has a price.
     #[serde(
         rename = "cost_usd",
         skip_serializing_if = "Option::is_none",
         serialize_with = "usd"
     )]
     pub(super) cost: Option<Pico>,
-    /// How complete `cost_usd` is, when `[pricing]` is configured.
+    /// How complete `cost_usd` is, on a response that carries usage.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) cost_status: Option<&'static str>,
-    /// The price table's version, when `[pricing]` is configured.
+    /// The version of the price table that `cost_usd` was counted with.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) pricing_version: Option<&'a str>,
     /// Tool calls the response requested, by tool name.
@@ -220,6 +221,7 @@ pub(crate) fn full() -> Vec<u8> {
             cache_read_input_tokens: Some(4),
             cost: Some(5),
             cost_status: Some("exact"),
+            pricing_version: Some("v"),
             tool_calls: Some(ToolCallsField(&calls)),
             cache_miss: Some(CacheMiss::Compaction),
             upgrade_issues: Some(UpgradeIssues {
@@ -252,31 +254,34 @@ fn usd<S: Serializer>(cost: &Option<Pico>, serializer: S) -> Result<S::Ok, S::Er
     serializer.collect_str(&Usd(cost.unwrap_or(0)))
 }
 
-/// The record as borrowed fields, written as a JSON line and as OTLP. With
-/// `pricing`, every record carries a cost status: a record without usage
-/// (an error, `count_tokens`, a response neither SSE nor JSON) is `unknown`,
-/// never $0.
+/// What the response cost, and the version of the price table that says so.
+/// Without usage or a price for the model it is unknown, never $0.
+fn cost<'a>(s: &Scanned, r: &Record, own: Option<&'a Pricing>) -> (Cost, Option<&'a str>) {
+    let priced = s
+        .model
+        .as_deref()
+        .filter(|_| s.status != UsageStatus::Unknown)
+        .and_then(|model| pricing::find(own, r.info.provider, r.info.upstream.as_deref(), model));
+    let Some((prices, version)) = priced else {
+        return (Cost::UNKNOWN, None);
+    };
+    let cost = prices.cost(&s.usage, s.status == UsageStatus::Complete);
+    (cost, cost.pico.map(|_| version))
+}
+
+/// The record as borrowed fields, written as a JSON line and as OTLP. One
+/// whose response carries no usage (an error, `count_tokens`, a response
+/// neither SSE nor JSON) has nothing to price, and no cost status.
 pub(super) fn line<'a>(r: &'a Record, context: &Context<'a>) -> Line<'a> {
-    let pricing = context.pricing;
     let scanned = r.seen.as_ref().and_then(|seen| seen.scanned.as_ref());
     let usage = scanned.map(|s| s.usage).unwrap_or_default();
-    let cost = pricing.map(|pricing| match scanned {
-        Some(Scanned {
-            model: Some(model),
-            usage,
-            status,
-            ..
-        }) if *status != UsageStatus::Unknown => pricing.cost(
-            model,
-            r.info.upstream.as_deref(),
-            usage,
-            *status == UsageStatus::Complete,
-        ),
-        _ => gateway_core::pricing::Cost {
-            pico: None,
-            status: CostStatus::Unknown,
-        },
-    });
+    let (cost, pricing_version) = match scanned {
+        Some(s) => {
+            let (cost, version) = cost(s, r, context.pricing);
+            (Some(cost), version)
+        }
+        None => (None, None),
+    };
     let headers = &r.info.agent;
     Line {
         event: "request",
@@ -321,7 +326,7 @@ pub(super) fn line<'a>(r: &'a Record, context: &Context<'a>) -> Line<'a> {
         cache_read_input_tokens: usage.cache_read_input_tokens,
         cost: cost.and_then(|c| c.pico),
         cost_status: cost.map(|c| c.status.as_str()),
-        pricing_version: pricing.map(|p| &*p.version),
+        pricing_version,
         tool_calls: scanned
             .and_then(|s| s.tool_calls.as_deref())
             .map(ToolCallsField),

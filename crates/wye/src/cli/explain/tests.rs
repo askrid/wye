@@ -504,9 +504,16 @@ fn shows_the_price_that_applies_at_the_upstream() {
         ),
         "{priced}"
     );
-    let unpriced = report(br#"{"model":"claude-haiku-5-5"}"#);
+    // A model that `[pricing]` leaves out has the price built in.
+    let listed = report(br#"{"model":"claude-haiku-5-5"}"#);
     assert!(
-        unpriced.contains("price: none for claude-haiku-5-5 at aws"),
+        listed.contains("price: claude-haiku-5-5 at aws: input $0.10, output $0.50, "),
+        "{listed}"
+    );
+    assert!(listed.contains("(pricing version list-20"), "{listed}");
+    let unpriced = report(br#"{"model":"my-own-model"}"#);
+    assert!(
+        unpriced.contains("price: none for my-own-model at aws"),
         "{unpriced}"
     );
 }

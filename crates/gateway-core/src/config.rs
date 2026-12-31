@@ -81,7 +81,8 @@ pub struct Config {
     pub discovery: Option<Discovery>,
     /// `[[aliases]]`: names clients send, resolved to the model that runs.
     pub aliases: Option<Aliases>,
-    /// `[pricing]`: the cost of each request in its usage record.
+    /// `[pricing]`: prices that come before the ones built in
+    /// ([`crate::pricing::find`]).
     pub pricing: Option<Pricing>,
     /// `[upgrade_check]`: which requests each target model would reject.
     pub upgrade_check: Option<UpgradeCheck>,

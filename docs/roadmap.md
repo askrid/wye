@@ -17,7 +17,6 @@ I would like to build these in this order:
 ## Smaller things
 
 - In each record: the time to the first token, the provider's request id, a version of the config, and cache writes split by lifetime.
-- `wye report` by person and by model, with prices applied to older logs too.
 - Fuzzing for the parsers, which have property tests. It needs a nightly toolchain.
 - Another place to build the Linux programs of a release. GitHub's Ubuntu 22.04 does it now and goes away on April 17, 2027. Programs built on the next one need a newer glibc and may not start on Ubuntu 22.04 or Debian 12.
 - `stream_options.include_usage` for Chat Completions. Without it OpenAI sends no token counts in a stream, and I don't know yet which SDKs stumble over the extra message.

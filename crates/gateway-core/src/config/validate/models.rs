@@ -81,9 +81,7 @@ pub(super) fn validate_pricing(raw: RawPricing) -> Result<Pricing, ConfigError> 
         ));
     }
     if raw.prices.is_empty() || raw.prices.len() > MAX_PRICE_ENTRIES {
-        return Err(ConfigError::Invalid(
-            "pricing.prices: 1-256 entries; omit [pricing] to record no cost",
-        ));
+        return Err(ConfigError::Invalid("pricing.prices: 1-256 entries"));
     }
     let price = |text: &str| {
         parse_price(text).ok_or(ConfigError::Invalid(
