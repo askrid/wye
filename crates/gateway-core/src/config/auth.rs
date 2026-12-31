@@ -1,7 +1,7 @@
 //! `[auth]`: the tokens and the identity providers a gateway accepts.
 
 use super::*;
-use crate::token::Identity;
+use crate::token::{Identity, TokenHash};
 
 /// Who may use the gateway (see [`crate::token`]): those with a token of the
 /// config, those with one of an identity provider, or both.
@@ -26,8 +26,8 @@ pub struct Token {
     /// Whose it is, in usage records and aliases. Several may share a name,
     /// such as an old and a new one while they are exchanged.
     pub name: String,
-    /// The token's [`hash`](crate::token::hash).
-    pub sha256: String,
+    /// What the config has in place of the token itself.
+    pub sha256: TokenHash,
     /// Models it may use; `None` leaves [`Auth::models`] in charge.
     pub models: Option<Vec<ModelPattern>>,
     /// Largest output-token maximum it may ask for.

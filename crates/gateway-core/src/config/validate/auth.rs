@@ -1,6 +1,7 @@
 //! `[auth]`: tokens and identity providers.
 
 use super::*;
+use crate::token::{self, TokenHash};
 
 /// Issuers that everyone with an account there shares, and where the caller
 /// picks the audience (their docs, read on 2026-12-31): GitHub Actions,
@@ -104,11 +105,10 @@ fn validate_token(raw: RawToken, index: usize) -> Result<Token, ConfigError> {
     }
     let err = |msg: String| ConfigError::Auth(format!("token {:?}: {msg}", raw.name));
     // The value stays out of the message: it could be the token itself.
-    if raw.sha256.len() != 64 || !raw.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+    let Some(sha256) = TokenHash::parse(&raw.sha256) else {
         return Err(err("sha256 must be 64 hexadecimal digits".into()));
-    }
-    let sha256 = raw.sha256.to_ascii_lowercase();
-    if sha256 == crate::token::hash("") {
+    };
+    if sha256 == token::hash("") {
         return Err(err("sha256 is the hash of nothing, not of a token".into()));
     }
     Ok(Token {

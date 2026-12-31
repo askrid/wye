@@ -25,7 +25,6 @@ use tokio::{
 
 use crate::{
     Gateway,
-    auth::ConnectionAuth,
     usage_log::{UsageLog, UsageOut},
 };
 
@@ -135,13 +134,10 @@ pub async fn serve(
         ));
         let gateway = Arc::clone(&gateway);
         let log = log.clone();
-        // One per connection, dropped with it; see `auth`.
-        let auth = Arc::new(ConnectionAuth::default());
         let service = service_fn(move |req| {
             let gateway = Arc::clone(&gateway);
             let log = log.clone();
-            let auth = Arc::clone(&auth);
-            async move { Ok::<_, Infallible>(gateway.handle(req, &log, &auth).await) }
+            async move { Ok::<_, Infallible>(gateway.handle(req, &log).await) }
         });
         // Watched by `graceful` so shutdown can ask it to finish its current request.
         let connection = graceful.watch(http.serve_connection(io, service));

@@ -212,8 +212,8 @@ fn grants_give_the_union_of_matching_models() {
         v.verify(&key.token("idp-1", &claims(extra)), NOW)
             .unwrap()
             .models
-            .unwrap()
             .iter()
+            .flatten()
             .map(ToString::to_string)
             .collect::<Vec<_>>()
     };

@@ -143,7 +143,7 @@ The tokens of identity providers are JWTs, and one strict parser reads them. The
 
 - The `kid` has to name a known key, and a key belongs to one issuer.
 - Claims are read after the signature has been verified.
-- Verifying takes 23 µs with RS256 and 53 µs with ES256 or EdDSA on my laptop, and Claude Code sends the same token with every request. Each connection therefore remembers its last valid token and only checks the time again.
+- Verifying takes 23 µs with RS256 and 53 µs with ES256 or EdDSA on my laptop. Wye does it for every request, so nothing has to remember who was let in.
 - An identity provider's keys come from a file. Fetching them would add a request, a cache and one more thing that can be down.
 
 ### Without tokens

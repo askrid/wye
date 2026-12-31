@@ -27,7 +27,7 @@ fn auth(tokens: Vec<Token>, identity_providers: Vec<IdentityProvider>) -> Auth {
 #[test]
 fn a_token_is_known_by_its_sha_256() {
     assert_eq!(
-        hash("wye_a"),
+        hash("wye_a").to_string(),
         "af51bdb2629cd43623d80da34ac57d5c64d37821a7d3158b3d29404e23a54e03"
     );
 }
@@ -49,15 +49,15 @@ fn a_token_of_the_config_is_its_owners_and_has_its_limits() {
             (alice.models.as_deref(), alice.max_output_tokens),
             (None, None)
         );
-        assert!(!alice.expired(u64::MAX), "it ends with its entry only");
+        assert_eq!(alice.expires_at, None, "it ends with its entry only");
     }
     let bot = v.verify("wye_b", NOW).unwrap();
     assert_eq!(&*bot.subject, "support-bot");
-    assert!(bot.models.unwrap()[0].matches("claude-haiku-4-5"));
+    assert!(bot.models.as_ref().unwrap()[0].matches("claude-haiku-4-5"));
     assert_eq!(bot.max_output_tokens, Some(4000));
 
     // What the config says of a token doesn't let anybody in.
-    let stolen = hash("wye_a");
+    let stolen = hash("wye_a").to_string();
     for token in [
         "", "wye_", "wye_c", "WYE_A", "wye_a ", "alice", "a.b.c", &stolen,
     ] {

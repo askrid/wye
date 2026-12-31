@@ -6,7 +6,7 @@
 //! make no network calls. Upstream selection is a pure function of request,
 //! gateway token, and config, so the answer is what every replica would do.
 
-use std::{borrow::Cow, net::SocketAddr, path::Path};
+use std::{borrow::Cow, net::SocketAddr, path::Path, sync::Arc};
 
 use http::{HeaderMap, HeaderName, HeaderValue, header::HOST};
 
@@ -246,7 +246,7 @@ impl Explanation {
                         Some(exp) => format!("from an identity provider, until {}", readable(exp)),
                     };
                     self.step(format!("gateway token: {}, {kind}", identity.subject));
-                    Ok(Some(identity))
+                    Ok(Some(Arc::unwrap_or_clone(identity)))
                 }
                 Err(e) => Err(self.refuse_as(&Refusal::Unauthenticated, e.to_string())),
             },

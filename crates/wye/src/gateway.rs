@@ -26,7 +26,7 @@ use hyper::body::Incoming;
 
 use crate::{
     Resources, StartupError,
-    auth::{ConnectionAuth, authenticate},
+    auth::authenticate,
     discovery::ModelCatalog,
     failover::Bounds,
     gauge::Gauge,
@@ -203,13 +203,9 @@ impl Gateway {
     /// The caller's identity when gateway tokens are configured, `None`
     /// when they are not; `Err` for a missing or invalid token, or, without
     /// tokens, for a request a web page may have sent.
-    fn identify(
-        &self,
-        headers: &http::HeaderMap,
-        connection: &ConnectionAuth,
-    ) -> Result<Option<Arc<Identity>>, Refusal> {
+    fn identify(&self, headers: &http::HeaderMap) -> Result<Option<Arc<Identity>>, Refusal> {
         match &self.verifier {
-            Some(verifier) => authenticate(verifier, headers, connection)
+            Some(verifier) => authenticate(verifier, headers)
                 .map(Some)
                 .map_err(|_| Refusal::Unauthenticated),
             None => admission::check_local_client(headers).map(|()| None),
@@ -259,17 +255,12 @@ impl Gateway {
         self.draining.store(true, Ordering::Relaxed);
     }
 
-    pub(crate) async fn handle(
-        &self,
-        req: Request<Incoming>,
-        log: &UsageLog,
-        connection: &ConnectionAuth,
-    ) -> Response<ResBody> {
+    pub(crate) async fn handle(&self, req: Request<Incoming>, log: &UsageLog) -> Response<ResBody> {
         let endpoint = match (req.method(), req.uri().path(), &self.catalog) {
             (&Method::GET, path, Some(catalog))
                 if api::unversioned(path) == "/models" && !is_codex_catalog(req.uri().query()) =>
             {
-                return self.list_models(catalog, &req, connection);
+                return self.list_models(catalog, &req);
             }
             (&Method::POST, path, _) => match api::endpoint(path) {
                 Some(endpoint) if self.routes.get(endpoint.api).is_some() => endpoint,
@@ -294,7 +285,7 @@ impl Gateway {
             failovers: Vec::new(),
             started: Instant::now(),
         };
-        match self.identify(req.headers(), connection) {
+        match self.identify(req.headers()) {
             Ok(identity) => info.identity = identity,
             Err(refusal) => return log.refused(info, responses::refuse(api, &refusal)),
         }
@@ -304,13 +295,8 @@ impl Gateway {
     /// The catalog this caller's credential may use. Admitted like a
     /// proxied request, since the answer reveals the credential's
     /// permissions. Not a usage record: nothing reaches the provider.
-    fn list_models(
-        &self,
-        catalog: &ModelCatalog,
-        req: &Request<Incoming>,
-        connection: &ConnectionAuth,
-    ) -> Response<ResBody> {
-        let identity = match self.identify(req.headers(), connection) {
+    fn list_models(&self, catalog: &ModelCatalog, req: &Request<Incoming>) -> Response<ResBody> {
+        let identity = match self.identify(req.headers()) {
             Ok(identity) => identity,
             Err(refusal) => return responses::refuse(Api::Messages, &refusal),
         };

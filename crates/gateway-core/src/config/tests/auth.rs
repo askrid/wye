@@ -48,7 +48,7 @@ fn a_token_has_a_name_a_hash_and_maybe_limits() {
         entry("support-bot", &"0f".repeat(32), limits)
     ))
     .unwrap();
-    assert_eq!(auth.tokens[1].sha256, "ab".repeat(32));
+    assert_eq!(auth.tokens[1].sha256.to_string(), "ab".repeat(32));
     let bot = &auth.tokens[2];
     assert_eq!(bot.name, "support-bot");
     assert!(bot.models.as_ref().unwrap()[0].matches("claude-haiku-4-5"));
@@ -57,7 +57,15 @@ fn a_token_has_a_name_a_hash_and_maybe_limits() {
     let error = |entries: &str| with_auth(entries).unwrap_err().to_string();
     let hash = "0f".repeat(32);
     // The token itself, by mistake: the message doesn't show it.
-    for not_a_hash in ["wye_SECRET", "", &hash[1..], &hash.replace('f', "g"), "é"] {
+    let too_long = format!("{hash}0");
+    for not_a_hash in [
+        "wye_SECRET",
+        "",
+        &hash[1..],
+        &too_long,
+        &hash.replace('f', "g"),
+        "é",
+    ] {
         assert_eq!(
             error(&entry("alice", not_a_hash, "")),
             "auth: token \"alice\": sha256 must be 64 hexadecimal digits"
