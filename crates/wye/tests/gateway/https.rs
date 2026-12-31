@@ -10,7 +10,7 @@ use tokio_rustls::{TlsConnector, client::TlsStream};
 use wye_testkit::TempDir;
 
 use super::{
-    cli::{Running, listens_on, wye},
+    cli::{Running, Setup, err, listens_on, out, wye},
     harness::*,
 };
 
@@ -197,6 +197,39 @@ async fn a_refused_upload_ends_properly_over_https() {
     let end = client.read_to_string(&mut answer);
     tokio::time::timeout(WAIT, end).await.unwrap().unwrap();
     assert!(answer.starts_with("HTTP/1.1 413 "), "{answer}");
+}
+
+/// `wye run` and `wye status` find a company's own CA where the programs do,
+/// also among certificates that nobody can read.
+#[tokio::test]
+async fn a_gateway_may_have_a_certificate_of_the_companys_ca() {
+    let certificate = Certificate::new();
+    let h = certificate.gateway(ok(), |gateway| gateway).await;
+    let dir = certificate.dir.display().to_string();
+    let (all, ca) = (format!("{dir}/all.pem"), certificate.ca.ca_pem());
+    let broken = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+    std::fs::write(&all, format!("{broken}{ca}")).unwrap();
+    let unknown = "its certificate comes from a CA that isn't known here. If that's your \
+                   company's, name its file in $NODE_EXTRA_CA_CERTS and $SSL_CERT_FILE, where \
+                   other programs look too";
+    for (args, name, file, code, says) in [
+        (&["status"][..], "NODE_EXTRA_CA_CERTS", &all, 0, "answers."),
+        (&["status"], "SSL_CERT_FILE", &all, 0, "answers."),
+        (&["status"], "SSL_CERT_FILE", &dir, 3, unknown),
+        (&["run", "echo", "ran"], "SSL_CERT_FILE", &all, 0, "ran"),
+        (&["run", "echo", "ran"], "UNUSED", &all, 1, unknown),
+    ] {
+        let setup = Setup::new();
+        let mut command = setup.wye(args);
+        command.env("WYE_URL", format!("https://{}", h.gateway));
+        command.env(name, file);
+        // Off the runtime, which also serves the gateway.
+        let output = tokio::task::spawn_blocking(move || command.output().unwrap());
+        let output = output.await.unwrap();
+        let said = format!("{}{}", out(&output), err(&output));
+        assert_eq!(output.status.code(), Some(code), "{name}: {said}");
+        assert!(said.contains(says), "{name}: {said}");
+    }
 }
 
 /// Neither ends a connection that is open, and what a change says holds for

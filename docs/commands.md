@@ -116,6 +116,7 @@ A `wye.toml` in the folder you are in counts only if you name it with `-c`. A co
 | `WYE_URL` | The gateway for `wye run` and `wye status`, if it isn't the one on this machine |
 | `WYE_TOKEN` | The gateway token for `wye run` and `wye explain` |
 | `HTTPS_PROXY`, `NO_PROXY` | [The proxy](providers.md#behind-a-company-proxy) that leads to other machines, and the hosts that need none |
+| `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE` | A file with [your company's CA](server.md#a-certificate-of-your-own), which `wye run` and `wye status` then trust. The gateway reads neither |
 | `NO_COLOR` | Any value turns colors off |
 
 ## Exit statuses

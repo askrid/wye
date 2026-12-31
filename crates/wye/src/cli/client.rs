@@ -5,6 +5,10 @@ use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use bytes::Bytes;
 use gateway_core::config::{DEFAULT_LISTEN, is_loopback_host};
 use http::{Request, Response, StatusCode, Uri, header::AUTHORIZATION, request};
+use rustls::{
+    RootCertStore,
+    pki_types::{CertificateDer, pem::PemObject},
+};
 use serde::Deserialize;
 
 use super::{Env, files};
@@ -12,6 +16,10 @@ use crate::{
     fetch::{self, Fetcher},
     proxy::Proxy,
 };
+
+/// Where the programs that `wye run` starts look for the file of a CA that
+/// isn't public.
+const CA_FILES: [&str; 2] = ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"];
 
 /// The gateway to use: the one that `$WYE_URL` names, else this machine's.
 pub fn gateway_url(env: &impl Env) -> String {
@@ -98,7 +106,30 @@ fn ask(
     } else {
         Proxy::from_env(env)?
     };
-    fetch::block_on(async { Fetcher::new(&[], proxy)?.fetch(request).await })?
+    let roots = own_cas(env);
+    let answer = fetch::block_on(async { Fetcher::new(&roots, proxy)?.fetch(request).await })?;
+    answer.map_err(|why| {
+        if !why.ends_with("UnknownIssuer") {
+            return why;
+        }
+        let [node, others] = CA_FILES;
+        format!(
+            "its certificate comes from a CA that isn't known here. If that's your company's, \
+             name its file in ${node} and ${others}, where other programs look too"
+        )
+    })
+}
+
+/// The certificates in the files that [`CA_FILES`] name. What can't be read is
+/// left out, as those programs do.
+fn own_cas(env: &impl Env) -> Vec<CertificateDer<'static>> {
+    let paths = CA_FILES.iter().filter_map(|name| env.var(name));
+    paths
+        .filter_map(|path| CertificateDer::pem_file_iter(path).ok())
+        .flatten()
+        .flatten()
+        .filter(|ca| RootCertStore::empty().add(ca.clone()).is_ok())
+        .collect()
 }
 
 #[cfg(test)]

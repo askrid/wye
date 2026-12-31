@@ -63,7 +63,7 @@ The gateway's address now begins with `https://`. With Docker, `-p 443:8080` ope
 
 When you renew the certificate, put the new files in place of the old ones. The gateway uses them for new connections within two seconds, and answers in progress go on. [`wye check`](commands.md#wye-check) says until when a certificate is valid, and whether the file lacks one between it and a public CA.
 
-If the certificate comes from a CA of your own, each program has to trust that CA. Of 17 coding agents I tried, 15 do once `NODE_EXTRA_CA_CERTS` and `SSL_CERT_FILE` both name the CA's file, and so do the SDKs of Anthropic and OpenAI. Some programs then trust only what is in the second file, so put the public CAs into it as well. Goose reads `GOOSE_CA_CERT_PATH` instead, and for Copilot CLI I found no way.
+If the certificate comes from a CA of your own, each program has to trust that CA. Of 17 coding agents I tried, 15 do once `NODE_EXTRA_CA_CERTS` and `SSL_CERT_FILE` both name the CA's file, and so do the SDKs of Anthropic and OpenAI, `wye run` and `wye status`. Some programs then trust only what is in the second file, so put the public CAs into it as well. Goose reads `GOOSE_CA_CERT_PATH` instead, and for Copilot CLI I found no way.
 
 ## Without a container
 
