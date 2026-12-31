@@ -297,7 +297,8 @@ fn sums_costs_exactly_and_marks_lower_bounds() {
     let log = r#"{"event":"request","outcome":"completed","request_class":"main","cost_usd":"0.1","cost_status":"complete"}
 {"event":"request","outcome":"completed","request_class":"main","cost_usd":"0.2","cost_status":"complete"}
 {"event":"request","outcome":"completed","request_class":"subagent","cost_usd":"0.05","cost_status":"partial"}
-{"event":"request","outcome":"refused","request_class":"subagent","cost_status":"unknown"}
+{"event":"request","outcome":"refused","request_class":"subagent","usage_status":"none","cost_status":"unknown"}
+{"event":"request","outcome":"completed","status":429,"request_class":"main","usage_status":"none","cost_status":"unknown"}
 "#;
     let out = report(log.as_bytes(), Paint::OFF).unwrap();
     let cost = |name: &str| {
@@ -309,7 +310,8 @@ fn sums_costs_exactly_and_marks_lower_bounds() {
             .unwrap()
             .to_owned()
     };
-    // 0.1 + 0.2 is exact: no floating-point 0.30000000000000004.
+    // 0.1 + 0.2 is exact: no floating-point 0.30000000000000004. An error
+    // costs nothing, so it doesn't make the sum a lower bound.
     assert_eq!(cost("main"), "$0.3000");
     assert_eq!(cost("subagent"), "$0.0500+");
     assert_eq!(cost("all"), "$0.3500+");
@@ -380,6 +382,72 @@ fn splits_cost_by_upstream_when_records_name_one() {
     let one = log.replace("team-b", "team-a");
     let out = report(one.as_bytes(), Paint::OFF).unwrap();
     assert!(!out.contains("By upstream"), "{out}");
+    // Nor a ranking of sessions, where no record has one.
+    assert!(!out.contains("Top sessions"), "{out}");
+}
+
+#[test]
+fn every_line_fits_80_columns() {
+    let report = |tokens: u64, ms: u64, cost: &str| {
+        let log = format!(
+            r#"{{"event":"request","outcome":"completed","session_id":"s","request_class":"main","duration_ms":{ms},"input_tokens":{tokens},"output_tokens":{tokens},"cache_creation_input_tokens":{tokens},"cache_read_input_tokens":{tokens},"cache_miss":"unexplained","cost_usd":"{cost}","cost_status":"partial","tool_durations":[{{"name":"Bash","ms":{ms}}}],"failovers":[{{"upstream":"a","reason":"refused_stream"}}]}}"#
+        );
+        let mut summary = Summary::default();
+        summary.read(log.as_bytes()).unwrap();
+        summary.total.requests = tokens;
+        for error in ["connect_dns", "connect_refused", "connect_timeout"] {
+            summary.upstream_errors.insert(error.to_owned(), tokens);
+        }
+        render(&summary, Paint::OFF)
+    };
+    let cases = [
+        (1, 0, "0", "1 1 1 1 1 33.3% $0.0000+ - -"),
+        (
+            999,
+            49,
+            "0.05",
+            "999 999 999 999 999 33.3% $0.0500+ <0.1s <0.1s",
+        ),
+        (
+            9_949,
+            9_949,
+            "99.99",
+            "9949 9.9K 9.9K 9.9K 9.9K 33.3% $99.9900+ 9.9s 9.9s",
+        ),
+        (
+            99_999,
+            599_000,
+            "100",
+            "99999 100K 100K 100K 100K 33.3% $100.00+ 9m59s 9m59s",
+        ),
+        (
+            999_499,
+            35_999_000,
+            "9999.98",
+            "999K 999K 999K 999K 999K 33.3% $9999.98+ 9h59m 9h59m",
+        ),
+        (
+            999_500,
+            36_000_000,
+            "10000.4",
+            "1.0M 1.0M 1.0M 1.0M 1.0M 33.3% $10000+ 10h 10h",
+        ),
+        (
+            999_500_000,
+            215_999_000,
+            "1234567",
+            "1.0G 1.0G 1.0G 1.0G 1.0G 33.3% $1234567+ 60h 60h",
+        ),
+    ];
+    for (tokens, ms, cost, expected) in cases {
+        let out = report(tokens, ms, cost);
+        for line in out.lines() {
+            assert!(line.chars().count() <= 80, "{line}");
+        }
+        assert!(flat(&out).contains(&format!(" all {expected} ")), "{out}");
+    }
+    // The sums of a corrupt line are wrong, but it doesn't stop the report.
+    report(u64::MAX, u64::MAX, "1");
 }
 
 /// The rows under `title`: each one's name and its number of requests.

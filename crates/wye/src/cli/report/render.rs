@@ -62,10 +62,11 @@ pub(super) fn render(s: &Summary, paint: Paint) -> String {
     // like any other, so its outcome reads completed; Wye's own read refused,
     // upstream_error, or gateway_error.
     if !s.errors.is_empty() {
-        let _ = writeln!(out, "error statuses: {}", pairs(&s.errors));
+        out.push_str(&wrap(&format!("error statuses: {}", pairs(&s.errors)), 0));
     }
     if !s.upstream_errors.is_empty() {
-        let _ = writeln!(out, "upstream errors: {}", pairs(&s.upstream_errors));
+        let errors = pairs(&s.upstream_errors);
+        out.push_str(&wrap(&format!("upstream errors: {errors}"), 0));
     }
     out.push_str(&lost);
 
@@ -100,13 +101,13 @@ pub(super) fn render(s: &Summary, paint: Paint) -> String {
         );
         let _ = writeln!(
             out,
-            "  {:24} {:>8} {:>10}",
+            "  {:24} {:>14} {:>8}",
             "upstream", "reason", "requests"
         );
         let mut failovers: Vec<_> = s.failovers.iter().collect();
         failovers.sort();
         for ((upstream, reason), count) in failovers {
-            let _ = writeln!(out, "  {:24} {reason:>8} {count:>10}", cut(upstream, 24));
+            let _ = writeln!(out, "  {:24} {reason:>14} {count:>8}", cut(upstream, 24));
         }
     }
 
@@ -144,7 +145,7 @@ pub(super) fn render(s: &Summary, paint: Paint) -> String {
     if !s.tools.is_empty() {
         columns.title(
             &mut out,
-            "Tools: calls the model requested; calls the client timed, and their time",
+            "Top tools: calls the model requested; calls the client timed, and their time",
         );
         let mut tools: Vec<_> = s.tools.iter().collect();
         tools.sort_by_key(|&(n, t)| (Reverse((t.1, t.2)), n));
@@ -170,8 +171,6 @@ pub(super) fn render(s: &Summary, paint: Paint) -> String {
         }
     }
 
-    columns.title(&mut out, "Top sessions by tokens");
-    columns.header(&mut out, "session");
     // A session without tokens (a refused probe, a count) has no place in a
     // ranking by tokens.
     let mut sessions: Vec<_> = s
@@ -184,6 +183,10 @@ pub(super) fn render(s: &Summary, paint: Paint) -> String {
         let tokens = session.group.tokens.total();
         (Reverse(tokens), id, &session.subject)
     });
+    if !sessions.is_empty() {
+        columns.title(&mut out, "Top sessions by tokens");
+        columns.header(&mut out, "session");
+    }
     for (id, session) in sessions.iter().take(TOP) {
         columns.row(&mut out, short(id, s.sessions.keys()), &session.group);
         // The subject and compactions on a line of their own: a subject
@@ -255,11 +258,14 @@ impl Columns {
 
     fn row(&self, out: &mut String, name: &str, g: &Group) {
         let t = g.tokens;
+        let requests = match g.requests {
+            n @ ..100_000 => n.to_string(),
+            n => compact(n),
+        };
         let _ = write!(
             out,
-            "  {:<NAME$} {:>5} {:>6} {:>6} {:>6} {:>6} {:>6}",
+            "  {:<NAME$} {requests:>5} {:>6} {:>6} {:>6} {:>6} {:>6}",
             cut(name, NAME),
-            g.requests,
             compact(t.input),
             compact(t.output),
             compact(t.cache_read),
@@ -321,7 +327,8 @@ fn pairs(counts: &HashMap<impl std::fmt::Display + Ord, u64>) -> String {
 fn compact(n: u64) -> String {
     const UNITS: [(u64, &str); 3] = [(1_000_000_000, "G"), (1_000_000, "M"), (1_000, "K")];
     for (scale, unit) in UNITS {
-        if n >= scale {
+        // 999,500 would print as 1000K: five characters.
+        if n >= scale - scale / 2000 {
             let value = n as f64 / scale as f64;
             // 9.95 would print as 10.0: five characters.
             return if value < 9.95 {
@@ -334,12 +341,13 @@ fn compact(n: u64) -> String {
     n.to_string()
 }
 
-/// A duration in at most five characters: `0.7s`, `14s`, `4m40s`, `37m`,
-/// `4h01m`, `123h`; `-` for none.
+/// A duration in at most five characters: `<0.1s`, `0.7s`, `14s`, `4m40s`,
+/// `37m`, `4h01m`, `42h`; `-` for none.
 fn duration(ms: f64) -> String {
     let secs = ms / 1000.0;
     match secs {
-        s if s < 0.05 => "-".to_owned(),
+        s if s <= 0.0 => "-".to_owned(),
+        s if s < 0.05 => "<0.1s".to_owned(),
         s if s < 9.95 => format!("{s:.1}s"),
         s if s < 59.5 => format!("{s:.0}s"),
         _ => {
@@ -347,8 +355,8 @@ fn duration(ms: f64) -> String {
             match s {
                 s if s < 600 => format!("{}m{:02}s", s / 60, s % 60),
                 s if s < 3600 => format!("{}m", s / 60),
-                s if s < 360_000 => format!("{}h{:02}m", s / 3600, s % 3600 / 60),
-                s => format!("{}h", s / 3600),
+                s if s < 36_000 => format!("{}h{:02}m", s / 3600, s % 3600 / 60),
+                s => format!("{}h", (s + 1800) / 3600),
             }
         }
     }

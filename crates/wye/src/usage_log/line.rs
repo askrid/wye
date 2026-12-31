@@ -19,7 +19,7 @@ use super::{
 
 /// The `usage_status` of a response that carries no usage: an error,
 /// `count_tokens`, a content type that is neither SSE nor JSON.
-const NO_USAGE: &str = "none";
+pub(crate) const NO_USAGE: &str = "none";
 
 /// The record format's version, every line's `v`: raised by any change that
 /// renames a field or changes its meaning, so a reader can tell formats

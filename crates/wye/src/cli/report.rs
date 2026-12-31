@@ -28,7 +28,7 @@ use super::{
     files::{self, USAGE_LOG_FILE},
     paint::Paint,
 };
-use crate::log_files;
+use crate::{log_files, usage_log::NO_USAGE};
 
 mod render;
 
@@ -89,6 +89,8 @@ struct Record<'a> {
     compaction: Option<Text<'a>>,
     #[serde(borrow)]
     cache_miss: Option<Text<'a>>,
+    #[serde(borrow)]
+    usage_status: Option<Text<'a>>,
     input_tokens: Option<u64>,
     output_tokens: Option<u64>,
     cache_creation_input_tokens: Option<u64>,
@@ -189,7 +191,7 @@ impl Tokens {
 
     /// Share of prompt tokens read from the cache.
     fn hit_rate(self) -> String {
-        let prompt = self.input + self.cache_read + self.cache_write;
+        let prompt = self.total().saturating_sub(self.output);
         if prompt == 0 {
             "-".into()
         } else {
@@ -211,6 +213,10 @@ struct Cost {
 
 impl Cost {
     fn add(&mut self, r: &Record<'_>) {
+        // An error, a token count, a refusal: nothing to pay for.
+        if r.usage_status.as_deref() == Some(NO_USAGE) {
+            return;
+        }
         let mut tokens = Tokens::default();
         tokens.add(r);
         let Some(status) = r.cost_status.as_deref() else {
@@ -225,13 +231,20 @@ impl Cost {
         self.pico = self.pico.saturating_add(pico.unwrap_or(0));
     }
 
-    /// Dollars to four decimals (display only); `+` marks a lower bound.
+    /// Dollars in at most nine characters (display only): `$0.0553`,
+    /// `$354.12`, `$12354`. A `+` marks a lower bound.
     fn show(self) -> String {
         if self.priced == 0 {
             return "-".into();
         }
         let usd = self.pico as f64 / PICO_PER_USD as f64;
-        format!("${usd:.4}{}", if self.lower_bound { "+" } else { "" })
+        let decimals = match usd {
+            ..99.999 => 4,
+            ..9999.99 => 2,
+            _ => 0,
+        };
+        let more = if self.lower_bound { "+" } else { "" };
+        format!("${usd:.decimals$}{more}")
     }
 }
 

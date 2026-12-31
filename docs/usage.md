@@ -21,7 +21,7 @@ By request class
 - `class` is what the agent says a request was for. `main` is your conversation, `subagent` and `workflow` are agents it started, `compaction` is the summary that shortens a long conversation, and `auxiliary` is side work such as session titles. Claude Code and Codex say it for every request. Those of [other agents](coding-agents.md#what-the-log-says) and of SDKs are mostly `(unclassified)`. If no request has a class, the table is only the total.
 - `cache read` counts prompt tokens the provider still had in its cache, and `cache write` the ones it stored for the next request. `input` is the rest of the prompt.
 - `hit` is the share of the prompt that came from the cache.
-- `cost` appears once the config has [prices](#adding-prices). A `+` behind it means that something is missing, because at least one request in the row has no cost or [only part of it](#what-a-cost-leaves-out). A refused request has none, so a `+` is common.
+- `cost` appears once the config has [prices](#adding-prices). A `+` behind it means that the true cost is higher, because the row has a request without a cost, or with [only part of it](#what-a-cost-leaves-out).
 - `time model` adds up how long the requests took, and `time tools` how long Claude Code says its tools ran. Agents work in parallel, so either can be longer than you waited.
 
 Most parts below the table appear only when there is something in them.
@@ -30,7 +30,7 @@ Most parts below the table appear only when there is something in them.
 
 "Failovers" counts how often a provider [didn't take a request](providers.md), and "Upgrade issues" the requests that [the model you plan to move to](models.md) would reject.
 
-"Tools", "Top sessions" and "Top prompts" each list ten. The ids are the agent's own, cut short. A prompt's row includes the subagents it started, and only Claude Code sends prompt ids.
+"Top tools", "Top sessions" and "Top prompts" each list ten. The ids are the agent's own, cut short. A prompt's row includes the subagents it started, and only Claude Code sends prompt ids.
 
 ## Cache misses
 

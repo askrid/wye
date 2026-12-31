@@ -47,6 +47,7 @@ use crate::{
 pub(crate) use agent::{AgentHeaders, CLAUDE_CODE_SESSION_ID, session_id};
 pub use file::UsageFile;
 use line::Line;
+pub(crate) use line::NO_USAGE;
 pub(crate) use observed::Observed;
 pub(crate) use otlp::OtlpTarget;
 
