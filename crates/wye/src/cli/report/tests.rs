@@ -130,6 +130,22 @@ fn ids_are_cut_where_they_differ() {
     );
 }
 
+/// Claude Code sends the times of the same calls with every attempt.
+#[test]
+fn a_tool_counts_once_however_often_its_request_was_sent() {
+    let sent = |status: u16| {
+        format!(
+            "{{\"event\":\"request\",\"status\":{status},\"tool_durations\":\
+             [{{\"name\":\"Bash\",\"ms\":7200000}}]}}\n"
+        )
+    };
+    let log = [429, 529, 502, 200].map(sent).concat();
+    let out = report(log.as_bytes(), Paint::OFF).unwrap();
+    assert!(flat(&out).contains(" Bash 0 1 2h00m"), "{out}");
+    let all = out.lines().find(|l| l.starts_with("  all ")).unwrap();
+    assert!(all.ends_with(" 2h00m"), "{out}");
+}
+
 #[test]
 fn a_session_starts_at_its_first_cache_write() {
     // Claude Code counts tokens, and some requests are refused, before the

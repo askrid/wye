@@ -102,6 +102,17 @@ struct Record<'a> {
     failovers: Vec<FailoverRecord<'a>>,
 }
 
+impl<'a> Record<'a> {
+    /// The tools that ran before this request. An agent that has to send a
+    /// request again sends the same list with it, so a failed one counts none.
+    fn tools(&self) -> &[Tool<'a>] {
+        match self.status {
+            Some(400..) => &[],
+            _ => &self.tool_durations,
+        }
+    }
+}
+
 /// A string in a record, borrowed from the line unless it holds an escape,
 /// which serde unescapes into a string of its own. A `&str` would fail on
 /// such a string, and drop its record into the skipped lines.
@@ -222,7 +233,9 @@ impl Group {
         self.tokens.add(r);
         self.cost.add(r);
         self.model_ms += r.duration_ms;
-        self.tool_ms += r.tool_durations.iter().map(|t| t.ms).sum::<u64>();
+        for tool in r.tools() {
+            self.tool_ms = self.tool_ms.saturating_add(tool.ms);
+        }
     }
 }
 
@@ -408,14 +421,16 @@ impl Summary {
                 }
             }
         }
-        for tool in &r.tool_durations {
+        for tool in r.tools() {
             at(&mut self.tools, &tool.name, |entry| {
                 entry.0 += 1;
-                entry.1 += tool.ms;
+                entry.1 = entry.1.saturating_add(tool.ms);
             });
         }
         for (name, count) in &r.tool_calls {
-            at(&mut self.tools, name, |entry| entry.2 += count);
+            at(&mut self.tools, name, |entry| {
+                entry.2 = entry.2.saturating_add(*count);
+            });
         }
         if let Some(prompt) = r.prompt_id.as_deref() {
             at(&mut self.prompts, prompt, |group| group.add(r));

@@ -101,7 +101,7 @@ The agent sends these in headers. Claude Code sends the agent ids always and the
 | `agent_id`, `parent_agent_id`, `agent_type` | The subagent, what started it, and its kind |
 | `prompt_id` | The prompt you typed that led to this request |
 | `compaction`, `after_compaction` | On the request that shortens the conversation and the first one after it: `auto`, `manual`, `reactive` or `other` |
-| `tool_durations` | Tools that ran since the agent's last request, and for how long |
+| `tool_durations` | Tools that ran since the agent's last request, and for how long. A request that is sent again after an error has the same list, so `wye report` leaves out the failed ones |
 
 A caller can put anything in these headers. Use them to look at your own usage, and `subject` to tell people apart.
 

@@ -33,9 +33,9 @@ $ wye report
 By request class
                                       cache  cache         time  time
   class           reqs  input output   read  write    hit model tools
-  all            19934    13M    20M   6.2G   141M  97.6% 55h58m  304h
-  main            7520    18K   8.5M   3.6G    90M  97.6% 24h13m  235h
-  subagent        7101    14K   8.2M   1.8G    44M  97.6% 21h43m 69h38m
+  all            19934    13M    20M   6.2G   141M  97.6% 55h58m 96h08m
+  main            7520    18K   8.5M   3.6G    90M  97.6% 24h13m 55h49m
+  subagent        7101    14K   8.2M   1.8G    44M  97.6% 21h43m 40h18m
   auxiliary       5064    13M   1.7M   719M   4.7M  97.6% 6h05m     -
   compaction        82   592K   1.2M    35M   883K  95.9% 2h33m     -
   (unclassified)   167   143K   574K   229K   1.1M  15.9% 1h21m     -
