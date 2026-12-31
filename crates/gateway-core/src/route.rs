@@ -1,15 +1,15 @@
 //! Choosing the upstream for a request.
 //!
-//! The choice is a pure function of the request's affinity key and the
-//! config, so every replica and `wye explain` make the same one with no
-//! shared state. Prompt caches are per provider account, so a session stays
-//! on one upstream: weighted rendezvous hashing keyed by the session id (or
-//! the gateway token's subject) sends a key to the upstream with the highest
-//! score, and a key moves only when its upstream leaves the route. Standby
-//! upstreams take no keys. With several upstreams, the rest of the ranking
-//! is the order of failover's next attempts, the same on every replica too:
-//! the others that are not standby by falling score, then the standbys in
-//! config order.
+//! The choice is a pure function of the request's model, its affinity key,
+//! and the config, so every replica and `wye explain` make the same one with
+//! no shared state. The model decides which upstreams serve the request.
+//! Prompt caches are per provider account, so a session stays on one of
+//! them: weighted rendezvous hashing keyed by the session id (or the gateway
+//! token's subject) sends a key to the upstream with the highest score, and a
+//! key moves only when its upstream leaves the route. Standby upstreams take
+//! no keys. With several upstreams, the rest of the ranking is the order of
+//! failover's next attempts, the same on every replica too: the others that
+//! are not standby by falling score, then the standbys in config order.
 
 use xxhash_rust::xxh3::{xxh3_64, xxh3_64_with_seed};
 
@@ -76,15 +76,17 @@ impl FailoverReason {
     }
 }
 
-/// Upstream indexes in the order a request tries them: the pick first.
+/// The upstreams that serve one request, at least one, as indexes in the
+/// order it tries them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ranking {
     order: [u8; MAX_UPSTREAMS],
     len: usize,
+    sharing: usize,
 }
 
 impl Ranking {
-    /// The upstreams' indices, the pick first.
+    /// The upstreams' indexes, the pick first.
     pub fn iter(&self) -> impl Iterator<Item = usize> + '_ {
         self.order
             .get(..self.len)
@@ -96,6 +98,18 @@ impl Ranking {
     /// The pick's index.
     pub fn first(&self) -> usize {
         self.order.first().map_or(0, |&i| usize::from(i))
+    }
+
+    /// How many of them are not standby: the ones that share affinity keys.
+    pub fn sharing(&self) -> usize {
+        self.sharing
+    }
+
+    /// Whether a rejected request moves to the next upstream: with two or
+    /// more, on every [`FailoverReason`], for bodies up to
+    /// [`FAILOVER_MAX_BODY_BYTES`].
+    pub fn fails_over(&self) -> bool {
+        self.len > 1
     }
 }
 
@@ -154,36 +168,15 @@ pub struct Route {
     upstreams: Box<[Upstream]>,
     /// Per upstream, the hash seed derived from its id.
     seeds: Box<[u64]>,
-    /// Upstream indexes, those that are not standby first, then the
-    /// standbys, each in config order.
-    order: [u8; MAX_UPSTREAMS],
-    /// How many of `order` are not standby: the ones that share keys.
-    sharing: usize,
 }
 
 impl Route {
     /// `upstreams` is validated: non-empty, at most [`MAX_UPSTREAMS`], ids
     /// unique, at least one not standby.
     pub(crate) fn new(upstreams: Vec<Upstream>) -> Self {
-        let seeds = upstreams.iter().map(|u| xxh3_64(u.id.as_bytes())).collect();
-        let of = |standby: bool| {
-            upstreams
-                .iter()
-                .enumerate()
-                .filter(move |(_, u)| u.standby == standby)
-                .map(|(i, _)| i)
-        };
-        let mut order = [0u8; MAX_UPSTREAMS];
-        for (slot, i) in order.iter_mut().zip(of(false).chain(of(true))) {
-            // At most MAX_UPSTREAMS (16): fits a byte.
-            *slot = i as u8;
-        }
-        let sharing = of(false).count();
         Self {
+            seeds: upstreams.iter().map(|u| xxh3_64(u.id.as_bytes())).collect(),
             upstreams: upstreams.into(),
-            seeds,
-            order,
-            sharing,
         }
     }
 
@@ -192,41 +185,55 @@ impl Route {
         &self.upstreams
     }
 
-    /// Whether an upstream's provider has its own model ids (Bedrock's
-    /// `anthropic.` prefix), so the model's place in the body is needed.
-    pub fn prefixes_model_ids(&self) -> bool {
-        self.upstreams()
+    /// Whether requests need their model read: an upstream lists the models
+    /// it serves, or its provider has its own model ids (Bedrock's
+    /// `anthropic.` prefix).
+    pub fn reads_model(&self) -> bool {
+        self.upstreams
             .iter()
-            .any(|u| u.provider.model_prefix().is_some())
+            .any(|u| u.models.is_some() || u.provider.model_prefix().is_some())
     }
 
-    /// How many upstreams share the route's affinity keys: those that are
-    /// not standby.
-    pub fn sharing(&self) -> usize {
-        self.sharing
-    }
-
-    /// Whether a rejected request moves to the next upstream: with two or
-    /// more, on every [`FailoverReason`], for bodies up to
-    /// [`FAILOVER_MAX_BODY_BYTES`].
-    pub fn fails_over(&self) -> bool {
-        self.upstreams.len() > 1
-    }
-
-    /// Every upstream in the order a request with affinity `key` (the
-    /// session id, else the gateway token's subject, else empty) tries them:
-    /// those that are not standby by falling score, then the standbys in
-    /// config order.
+    /// The upstreams that serve `model`, in the order a request with affinity
+    /// `key` (the session id, else the gateway token's subject, else empty)
+    /// tries them: those that are not standby by falling score, then the
+    /// standbys in config order. `None` when no upstream serves it. `model` is
+    /// `None` when it was not read, which takes a route that does not read it
+    /// ([`Self::reads_model`]).
+    ///
+    /// An upstream serves the models it lists. One without a list serves
+    /// those that no upstream lists, a standby's list aside: it says what the
+    /// standby can stand in for, and takes nothing from the others.
     ///
     /// Each upstream that is not standby scores `weight / -ln(u)`, with `u`
     /// uniform in (0, 1) from a hash of the key seeded by the upstream's id,
     /// so a key's first upstream is each one with probability proportional to
     /// its weight. Floating point only ranks; an exact tie, which needs equal
     /// 53-bit hashes, goes to the earlier upstream.
-    pub fn rank(&self, key: &[u8]) -> Ranking {
-        let len = self.upstreams.len().min(MAX_UPSTREAMS);
-        let mut order = self.order;
-        if self.sharing > 1 {
+    pub fn rank(&self, key: &[u8], model: Option<&str>) -> Option<Ranking> {
+        let lists = |u: &Upstream| match (&u.models, model) {
+            (Some(models), Some(model)) => models.iter().any(|m| m.matches(model)),
+            _ => false,
+        };
+        let listed = self.upstreams.iter().any(|u| !u.standby && lists(u));
+        let serving = |standby: bool| {
+            self.upstreams.iter().enumerate().filter(move |(_, u)| {
+                u.standby == standby && (lists(u) || (u.models.is_none() && !listed))
+            })
+        };
+        let mut ranking = Ranking {
+            order: [0; MAX_UPSTREAMS],
+            len: 0,
+            sharing: 0,
+        };
+        let slots = ranking.order.iter_mut();
+        for (slot, (i, upstream)) in slots.zip(serving(false).chain(serving(true))) {
+            // At most MAX_UPSTREAMS (16): fits a byte.
+            *slot = i as u8;
+            ranking.len += 1;
+            ranking.sharing += usize::from(!upstream.standby);
+        }
+        if ranking.sharing > 1 {
             let mut scores = [0f64; MAX_UPSTREAMS];
             for (score, (upstream, seed)) in scores
                 .iter_mut()
@@ -235,20 +242,29 @@ impl Route {
             {
                 *score = f64::from(upstream.weight) / -unit(xxh3_64_with_seed(key, *seed)).ln();
             }
-            let used = order.get_mut(..self.sharing).unwrap_or_default();
+            let sharing = ranking.order.get_mut(..ranking.sharing).unwrap_or_default();
             // Highest score first; equal scores keep config order (stable).
-            used.sort_by(|&a, &b| {
+            sharing.sort_by(|&a, &b| {
                 let (a, b) = (usize::from(a), usize::from(b));
                 let score = |i: usize| scores.get(i).copied().unwrap_or_default();
                 score(b).total_cmp(&score(a))
             });
         }
-        Ranking { order, len }
+        (ranking.len > 0).then_some(ranking)
     }
+}
 
-    /// The index of [`Self::rank`]'s first upstream for affinity `key`.
-    pub fn pick(&self, key: &[u8]) -> usize {
-        self.rank(key).first()
+/// Whether [`Route::rank`] can give one request both `a` and `b`: they list
+/// the same model, or a model that one lists stays with the other, which has
+/// no list.
+pub(crate) fn share_a_model(a: &Upstream, b: &Upstream) -> bool {
+    match (&a.models, &b.models) {
+        (Some(a), Some(b)) => a
+            .iter()
+            .any(|a| b.iter().any(|b| a.covers(b) || b.covers(a))),
+        (Some(_), None) => a.standby,
+        (None, Some(_)) => b.standby,
+        (None, None) => true,
     }
 }
 

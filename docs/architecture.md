@@ -1,6 +1,6 @@
 # How Wye works
 
-What Wye does with a request, step by step, and why. It's for finding out before you trust Wye with yours, and for changing it.
+What Wye does with a request, step by step, and why.
 
 Most of the design follows from two decisions.
 
@@ -40,7 +40,7 @@ The code and the documentation use one name for each thing.
 3. `auth.rs` checks the token. Without `[auth]`, a request that a web page could have sent is refused instead.
 4. `gateway/forward.rs` takes one of the `max_concurrent_requests` places, which the request keeps until its answer ends. A body that is declared too long is refused.
 5. `gateway/admit.rs` holds the body if something needs its model, then applies aliases, model permissions and the output limit.
-6. `route.rs` in `gateway-core` ranks the route's upstreams for this session.
+6. `route.rs` in `gateway-core` ranks the upstreams that serve the model.
 7. `upstream.rs` sends the request, and `failover.rs` keeps it ready for the next upstream.
 8. `usage_log/observed.rs` wraps the answer. It passes on each piece as it arrives, reads the token counts on the way, and writes one record when it's dropped, however the request ended.
 
@@ -54,7 +54,7 @@ All held bodies together may take twice `max_request_body_bytes`, so that a sing
 
 A check is worth nothing if the provider then reads a different model from the same bytes. The scanner is strict for that reason:
 
-- JSON allows a key twice, and the last one often wins. So Wye reads on after the hold, and cancels the request at the provider when a second `model` turns up. It does this only under model permissions or an output limit. With just an alias, or for Bedrock, a second `model` gets around nothing.
+- JSON allows a key twice, and the last one often wins. So Wye reads on after the hold, and cancels the request at the provider when a second `model` turns up. It does this only under model permissions or an output limit. Without them, a second `model` gets around nothing.
 - `model` and the keys beside it can't be written with escapes. Upper and lower case count as the same, because some decoders treat them so.
 - Compressed bodies, and any character set but UTF-8, get a 415.
 - Bytes that can't occur in JSON are refused.
@@ -76,6 +76,8 @@ Everything else is passed on byte for byte. Adding to this list is a design deci
 Other headers go on to the provider, including what a proxy in front of Wye has added.
 
 ## Choosing an upstream
+
+An upstream that lists `models` serves those, and one without a list serves what no other lists. A standby's list only says what it can stand in for, and takes nothing from the others.
 
 A prompt cache belongs to one account, and with Claude, reading it costs a tenth of the normal price or less. So a session should stay where its cache is.
 
@@ -227,7 +229,7 @@ Over plain HTTP, nearly all of Wye's time goes to system calls. Over TLS, the la
 
 Two things helped besides what the sections above explain:
 
-- **Fixed buffers per client**, 32 KiB to read and 128 KiB to send. With 16 KiB, uploads took far more CPU. Left alone, the kernel gives 4 MiB to a client that doesn't read.
+- **Fixed buffers per client.** With 16 KiB to read, uploads took far more CPU. Left alone, the kernel gives 4 MiB to a client that doesn't read.
 - **`memchr` to find fields.** A loop over bytes put CPU per MB over [the gate's](../CONTRIBUTING.md#the-gate) limit.
 
 These didn't:

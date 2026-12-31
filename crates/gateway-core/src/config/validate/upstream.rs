@@ -5,7 +5,7 @@
 use serde::Deserialize;
 
 use super::*;
-use crate::route::{MAX_UPSTREAMS, MAX_WEIGHT};
+use crate::route::{MAX_UPSTREAMS, MAX_WEIGHT, share_a_model};
 
 /// One `[[upstreams]]` entry.
 #[derive(Deserialize)]
@@ -13,6 +13,7 @@ use crate::route::{MAX_UPSTREAMS, MAX_WEIGHT};
 pub(super) struct RawUpstream {
     id: Option<String>,
     provider: Option<String>,
+    models: Option<Vec<String>>,
     weight: Option<u32>,
     #[serde(default)]
     standby: bool,
@@ -81,14 +82,6 @@ pub(super) fn validate_routes(raw: Vec<RawUpstream>) -> Result<Routes, ConfigErr
     }
     let mut upstreams: Vec<Upstream> = Vec::with_capacity(raw.len());
     for (entry, provider) in raw.into_iter().zip(providers.iter().copied()) {
-        // The provider's name tells an upstream apart from the others unless
-        // they share its provider.
-        let shared = providers.iter().filter(|&&p| p == provider).count() > 1;
-        if entry.id.is_none() && shared {
-            return Err(ConfigError::Invalid(
-                "upstreams: entries that share a provider each need an id",
-            ));
-        }
         let id = entry
             .id
             .clone()
@@ -97,19 +90,6 @@ pub(super) fn validate_routes(raw: Vec<RawUpstream>) -> Result<Routes, ConfigErr
             id: id.clone(),
             error: Box::new(error),
         };
-        // Only a route's only upstream may forward the caller's credential:
-        // several use their own provider keys.
-        let alone = providers
-            .iter()
-            .filter(|p| p.route() == provider.route())
-            .count()
-            == 1;
-        if entry.forward_caller_credential && !alone {
-            return Err(in_entry(ConfigError::Invalid(
-                "forward_caller_credential needs its entry to be the only one for its API: \
-                 several need a provider_key each",
-            )));
-        }
         if !is_upstream_id(&id) {
             return Err(in_entry(ConfigError::Invalid(
                 "id must be 1-64 letters, digits, '.', '_', or '-'",
@@ -118,9 +98,34 @@ pub(super) fn validate_routes(raw: Vec<RawUpstream>) -> Result<Routes, ConfigErr
         // Ids name an upstream in usage records and price entries, across
         // routes.
         if upstreams.iter().any(|u| *u.id == *id) {
-            return Err(in_entry(ConfigError::Invalid("id is used twice")));
+            return Err(in_entry(ConfigError::Invalid(
+                "two entries have this id: give each its own (without one, an entry has its \
+                 provider's name)",
+            )));
         }
-        upstreams.push(validate_upstream(entry, provider, &id, alone).map_err(in_entry)?);
+        upstreams.push(validate_upstream(entry, provider, &id).map_err(in_entry)?);
+    }
+    // A caller has one credential for an API. It goes to one provider,
+    // whatever the model, and no request that has it moves to another.
+    let forwards = |u: &Upstream| u.provider_key == ProviderKey::ForwardCaller;
+    for upstream in upstreams.iter().filter(|u| forwards(u)) {
+        for other in &upstreams {
+            if other.id == upstream.id || other.provider.route() != upstream.provider.route() {
+                continue;
+            }
+            let problem = if forwards(other) {
+                "only one entry for an API can have forward_caller_credential"
+            } else if share_a_model(upstream, other) {
+                "an entry with forward_caller_credential can't share a model with the others \
+                 for its API: give them models of their own, or give each a provider_key"
+            } else {
+                continue;
+            };
+            return Err(ConfigError::Upstream {
+                id: upstream.id.to_string(),
+                error: Box::new(ConfigError::Invalid(problem)),
+            });
+        }
     }
     let (anthropic, openai): (Vec<_>, Vec<_>) = upstreams
         .into_iter()
@@ -148,14 +153,11 @@ fn is_upstream_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
-/// The upstream `id`, from one `[[upstreams]]` entry of `provider`;
-/// `can_forward` when forward_caller_credential is one of its choices of
-/// provider key.
+/// The upstream `id`, from one `[[upstreams]]` entry of `provider`.
 fn validate_upstream(
     raw: RawUpstream,
     provider: Provider,
     id: &str,
-    can_forward: bool,
 ) -> Result<Upstream, ConfigError> {
     let workspace_id = match (provider, raw.workspace_id) {
         (Provider::ClaudePlatformAws, Some(ws)) if is_workspace_id(&ws) => Some(ws.into()),
@@ -175,6 +177,22 @@ fn validate_upstream(
             ));
         }
         (_, None) => None,
+    };
+    let models = match raw.models {
+        None => None,
+        Some(list) if list.is_empty() => {
+            return Err(ConfigError::Invalid(
+                "models must not be empty; without it an entry serves the models no other lists",
+            ));
+        }
+        Some(list) => Some(
+            list.iter()
+                .map(|m| ModelPattern::parse(m))
+                .collect::<Option<_>>()
+                .ok_or(ConfigError::Invalid(
+                    "models: a model is a name or a prefix ending in *",
+                ))?,
+        ),
     };
     let weight = match (raw.weight, raw.standby) {
         (None, _) => 1,
@@ -217,12 +235,10 @@ fn validate_upstream(
         // Ollama and the like take requests without one.
         (None, false) if is_loopback_host(authority.host()) => ProviderKey::None,
         (None, false) => {
-            return Err(ConfigError::Invalid(if can_forward {
+            return Err(ConfigError::Invalid(
                 "set provider_key = { env = \"NAME\" } or { file = \"path\" }, or \
-                 forward_caller_credential = true"
-            } else {
-                "set provider_key = { env = \"NAME\" } or { file = \"path\" }"
-            }));
+                 forward_caller_credential = true",
+            ));
         }
         (Some(_), true) => {
             return Err(ConfigError::Invalid(
@@ -235,6 +251,7 @@ fn validate_upstream(
         weight,
         standby: raw.standby,
         provider,
+        models,
         workspace_id,
         scheme,
         authority,

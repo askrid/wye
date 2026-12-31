@@ -28,8 +28,8 @@ shutdown_grace = "30s"
 # several, [each session stays with one of
 # them](https://askrid.github.io/wye/docs/providers/).
 [[upstreams]]
-# Its name in the usage log and the price list. If you leave it out, that is
-# the provider's name. Two entries for one provider each need their own.
+# Its name in the usage log and the price list, which no two entries can share.
+# If you leave it out, that is the provider's name.
 #id = "anthropic"
 # `anthropic`, `claude-platform-aws`, `bedrock` or `openai`. [Any other
 # service](https://askrid.github.io/wye/docs/providers/#other-services) with the
@@ -45,10 +45,15 @@ base_url = "https://api.anthropic.com"
 provider_key = { env = "ANTHROPIC_API_KEY" }
 # Set this to `true` in place of `provider_key`, and Wye passes on what each
 # caller sends, such as your Claude login. The default is `false`. It works only
-# on your own machine, without `[auth]`, and with one entry for that API.
+# on your own machine and without `[auth]`. One entry for each API can have it,
+# if it shares no model with the others.
 #forward_caller_credential = true
 # Your workspace, which `claude-platform-aws` needs and the others don't take.
 #workspace_id = "wrkspc_01AbCdEf23GhIj"
+# The models it serves, by name or by how the name begins. An entry without this
+# gets [the models that no other
+# lists](https://askrid.github.io/wye/docs/providers/#models-from-several-providers).
+#models = ["claude-*"]
 # How many sessions it gets compared with the others, from 1 to 1000.
 weight = 1
 # Use it only when the others can't take a request. A standby has no weight.

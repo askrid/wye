@@ -257,7 +257,8 @@ impl Explanation {
     }
 
     /// Aliases, model permissions, and output-token ceilings, read from the
-    /// body as the server's hold reads it.
+    /// body as the server's hold reads it. The result is the model as the
+    /// body names it, `None` when the server would not read it.
     fn policy(
         &mut self,
         config: &Config,
@@ -265,7 +266,7 @@ impl Explanation {
         checks: &BodyChecks<'_>,
         identity: Option<&Identity>,
         body: &[u8],
-    ) -> Stage {
+    ) -> Stage<Option<String>> {
         let configured = config.auth.as_ref().and_then(|a| a.models.as_deref());
         let list = |patterns: Option<&[policy::ModelPattern]>| match patterns {
             None => "any".to_owned(),
@@ -278,7 +279,7 @@ impl Explanation {
                 "model aliases, permissions, and output-token ceiling: none apply; the body is not read"
                     .into(),
             );
-            return Ok(());
+            return Ok(None);
         }
         // The server holds the body until its model is read, decides on what
         // it knows then, and checks the rest as it streams; explain reads the
@@ -335,41 +336,52 @@ impl Explanation {
                 None => format!("{field}: absent (ceiling {limit}; the provider requires it)"),
             });
         }
-        Ok(())
+        Ok(Some(sent))
     }
 
     /// The upstream the route picks for this request (upstream selection),
-    /// and the order failover would follow.
+    /// and the order failover would follow. `sent`: the model as the body
+    /// names it.
     fn selection<'r>(
         &mut self,
         route: &'r Route,
+        sent: Option<String>,
         session: Option<&[u8]>,
         identity: Option<&Identity>,
-    ) -> &'r Upstream {
-        let ranking = route
-            .rank(route::affinity_key(session, identity.map(|i| &*i.subject)).unwrap_or_default());
+    ) -> Stage<&'r Upstream> {
+        let key = route::affinity_key(session, identity.map(|i| &*i.subject)).unwrap_or_default();
+        let Some(ranking) = route.rank(key, self.model.as_deref()) else {
+            let refusal = Refusal::Unserved(sent.unwrap_or_default().into());
+            return Err(self.refuse_policy(&refusal));
+        };
         let upstreams = route.upstreams();
         let Some(upstream) = upstreams.get(ranking.first()) else {
-            unreachable!("a route has at least one upstream")
+            unreachable!("a ranking has at least one of the route's upstreams")
         };
         let id = &upstream.id;
         self.upstream = Some(id.to_string());
-        let how = match (route.sharing(), session, identity) {
-            _ if upstreams.len() == 1 => "the route's only one",
-            (1, _, _) => "the only one not standby",
-            (_, Some(_), _) => "cache affinity by session id",
-            (_, None, Some(_)) => "cache affinity by token subject",
-            (_, None, None) => "cache affinity by nothing: no session id or token",
+        let model = self.model.as_deref().unwrap_or_default();
+        let picked = match ranking.iter().count() {
+            _ if upstreams.len() == 1 => format!("{id}, the route's only one"),
+            1 => format!("{id}, the only one that serves {model}"),
+            serving => {
+                let how = match (ranking.sharing(), session, identity) {
+                    (0, _, _) => "all standby, in config order",
+                    (1, _, _) => "the only one not standby",
+                    (_, Some(_), _) => "cache affinity by session id",
+                    (_, None, Some(_)) => "cache affinity by token subject",
+                    (_, None, None) => "cache affinity by nothing: no session id or token",
+                };
+                let of = if serving < upstreams.len() {
+                    format!("{serving} that serve {model}")
+                } else {
+                    serving.to_string()
+                };
+                format!("{id} of {of} ({how})")
+            }
         };
-        if upstreams.len() == 1 {
-            self.step(format!("selection: upstream {id}, {how}"));
-        } else {
-            self.step(format!(
-                "selection: upstream {id} of {} ({how})",
-                upstreams.len()
-            ));
-        }
-        if route.fails_over() {
+        self.step(format!("selection: upstream {picked}"));
+        if ranking.fails_over() {
             let next: Vec<String> = ranking
                 .iter()
                 .skip(1)
@@ -390,7 +402,7 @@ impl Explanation {
                 size(FAILOVER_MAX_BODY_BYTES)
             ));
         }
-        upstream
+        Ok(upstream)
     }
 
     /// Where the request goes and the credential it carries.
@@ -535,10 +547,10 @@ pub fn explain(
             config.aliases.as_ref(),
             identity.as_ref(),
             endpoint.generates,
-            route.prefixes_model_ids(),
+            route.reads_model(),
         );
-        out.policy(config, api, &checks, identity.as_ref(), body)?;
-        let upstream = out.selection(route, session, identity.as_ref());
+        let sent = out.policy(config, api, &checks, identity.as_ref(), body)?;
+        let upstream = out.selection(route, sent, session, identity.as_ref())?;
         out.upstream(upstream, endpoint.path);
         out.model_and_price(config, upstream, api, checks.output_ceiling, body);
         if api == Api::Messages {

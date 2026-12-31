@@ -12,7 +12,7 @@ use gateway_core::{
     config::{Auth, Config, IdentityProvider, OwnIssuer, ProviderKey, Upstream},
     duration::show,
     policy::ModelPattern,
-    route::RouteId,
+    route::{Route, RouteId},
 };
 
 use super::{
@@ -163,14 +163,17 @@ pub fn policy_diff(old: &Config, new: &Config) -> PolicyDiff {
         (None, None) => {}
     }
     for id in RouteId::ALL {
+        let requests = format!("requests of {}", id.label());
         match (old.routes.route(id), new.routes.route(id)) {
-            (None, Some(_)) => {
-                diff.widen(format!("requests of {} now reach a provider", id.label()))
-            }
-            (Some(_), None) => {
-                diff.narrow(format!("requests of {} are no longer served", id.label()))
-            }
-            _ => {}
+            (None, Some(_)) => diff.widen(format!("{requests} now reach a provider")),
+            (Some(_), None) => diff.narrow(format!("{requests} are no longer served")),
+            (Some(old), Some(new)) => models(
+                &mut diff,
+                &requests,
+                served(old).as_deref(),
+                served(new).as_deref(),
+            ),
+            (None, None) => {}
         }
     }
     upstreams(&mut diff, old, new);
@@ -338,10 +341,21 @@ fn models(
     }
 }
 
-/// Where requests go. An upstream for an API that had none widens (above),
-/// and so does an upstream that starts sending a provider key where callers
-/// brought their own; other changes are listed for review, since where
-/// requests go is not who may send them. Ids are unique across all
+/// The models that `route`'s upstreams serve; `None` for every model, which
+/// it takes one upstream without a list for.
+fn served(route: &Route) -> Option<Vec<ModelPattern>> {
+    let lists: Option<Vec<_>> = route
+        .upstreams()
+        .iter()
+        .map(|u| u.models.as_deref())
+        .collect();
+    Some(lists?.concat())
+}
+
+/// Where requests go. An API or a model that no upstream served widens
+/// (above), and so does an upstream that starts sending a provider key where
+/// callers brought their own; other changes are listed for review, since
+/// where requests go is not who may send them. Ids are unique across all
 /// upstreams, so an upstream keeps its id when its provider moves it to
 /// another route.
 fn upstreams(diff: &mut PolicyDiff, old: &Config, new: &Config) {
@@ -349,8 +363,10 @@ fn upstreams(diff: &mut PolicyDiff, old: &Config, new: &Config) {
     for u in new.routes.upstreams() {
         let at = format!("upstreams {:?}", u.id);
         let (url, credential) = (u.api_url(), &u.provider_key);
+        let list = |u: &Upstream| u.models.as_deref().map(model_list);
         let Some(was) = before.iter().find(|w| w.id == u.id) else {
-            diff.change(format!("{at} added ({url})"));
+            let models = list(u).map_or(String::new(), |list| format!(" for {list}"));
+            diff.change(format!("{at} added ({url}){models}"));
             continue;
         };
         if was.provider != u.provider {
@@ -368,6 +384,10 @@ fn upstreams(diff: &mut PolicyDiff, old: &Config, new: &Config) {
         }
         if was.api_url() != url {
             diff.change(format!("{at}: {} -> {url}", was.api_url()));
+        }
+        if was.models != u.models {
+            let list = |u| list(u).unwrap_or_else(|| "those no other lists".to_owned());
+            diff.change(format!("{at} models: {} -> {}", list(was), list(u)));
         }
         match (was.standby, u.standby) {
             (false, true) => diff.change(format!("{at}: now standby")),

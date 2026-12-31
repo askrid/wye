@@ -96,23 +96,23 @@ pub struct BodyChecks<'a> {
     pub output_ceiling: Option<u64>,
     /// `[[aliases]]`, applied before the model is checked.
     pub aliases: Option<&'a Aliases>,
-    /// An upstream of the route has its own model ids (Bedrock), so the
-    /// model's place in the body is needed.
-    pub prefixes_model_ids: bool,
+    /// The route reads the model, to choose the upstream or to give a
+    /// provider its own id for it
+    /// ([`Route::reads_model`](crate::route::Route::reads_model)).
+    pub route_reads_model: bool,
 }
 
 impl<'a> BodyChecks<'a> {
     /// The checks config's `[auth]` and `aliases`, and `identity`, set for
     /// one request. `generates`: the endpoint generates output (not
     /// `count_tokens`), so the output-token ceiling applies.
-    /// `prefixes_model_ids`: an upstream of the route has its own model ids.
     pub fn new(
         configured: Option<&'a [ModelPattern]>,
         configured_max_output_tokens: Option<u64>,
         aliases: Option<&'a Aliases>,
         identity: Option<&'a Identity>,
         generates: bool,
-        prefixes_model_ids: bool,
+        route_reads_model: bool,
     ) -> Self {
         let output_ceiling = generates
             .then(|| {
@@ -127,20 +127,20 @@ impl<'a> BodyChecks<'a> {
             granted: identity.and_then(|i| i.models.as_deref()),
             output_ceiling,
             aliases,
-            prefixes_model_ids,
+            route_reads_model,
         }
     }
 
     /// Whether the body is held until its `model` is read; otherwise it is
     /// forwarded unread.
     pub fn hold(&self) -> bool {
-        self.checks_rest() || self.aliases.is_some() || self.prefixes_model_ids
+        self.checks_rest() || self.aliases.is_some() || self.route_reads_model
     }
 
     /// Whether the rest of the body is checked as it streams (a repeated
     /// `model`, an output-token field after the hold): for permissions and
-    /// ceilings, not for an alias or a provider's model id alone, since
-    /// lexing the rest costs CPU per uploaded MB.
+    /// ceilings, not for an alias or the route alone, since lexing the rest
+    /// costs CPU per uploaded MB.
     pub fn checks_rest(&self) -> bool {
         self.configured.is_some() || self.granted.is_some() || self.output_ceiling.is_some()
     }
@@ -222,6 +222,8 @@ pub enum Refusal {
     OutputCeiling(OutputCeilingError),
     /// A known endpoint whose API no route serves.
     NoRoute(Endpoint),
+    /// A model that no upstream of the route serves, as the client named it.
+    Unserved(Box<str>),
     /// A path or method the gateway does not proxy.
     NotProxied,
     /// A missing or invalid gateway token.
@@ -240,7 +242,7 @@ impl Refusal {
             Self::Invalid(_) => 400,
             Self::Unauthenticated => 401,
             Self::Model(_) | Self::OutputCeiling(_) | Self::WebPage => 403,
-            Self::NoRoute(_) | Self::NotProxied => 404,
+            Self::NoRoute(_) | Self::Unserved(_) | Self::NotProxied => 404,
             Self::TooLarge => 413,
         }
     }
@@ -257,7 +259,11 @@ impl Refusal {
                 "a gateway without [auth] serves programs on this machine, not web pages: \
                  a request needs a loopback Host and no Origin header",
             ),
-            Self::Invalid(_) | Self::Model(_) | Self::OutputCeiling(_) | Self::NoRoute(_) => None,
+            Self::Invalid(_)
+            | Self::Model(_)
+            | Self::OutputCeiling(_)
+            | Self::NoRoute(_)
+            | Self::Unserved(_) => None,
         }
     }
 
@@ -267,7 +273,7 @@ impl Refusal {
             Self::Invalid(_) => "invalid_request_error",
             Self::Unauthenticated => "authentication_error",
             Self::Model(_) | Self::OutputCeiling(_) | Self::WebPage => "permission_error",
-            Self::NoRoute(_) | Self::NotProxied => "not_found_error",
+            Self::NoRoute(_) | Self::Unserved(_) | Self::NotProxied => "not_found_error",
             Self::TooLarge => "request_too_large",
         }
     }
@@ -283,6 +289,11 @@ impl fmt::Display for Refusal {
                 f,
                 "no upstream serves {path}: add an [[upstreams]] entry with provider = {:?}",
                 Provider::of_route(api.route()).as_str()
+            ),
+            Self::Unserved(model) => write!(
+                f,
+                "no upstream serves the model {model:?}: add it to the models of an \
+                 [[upstreams]] entry"
             ),
             Self::NotProxied | Self::Unauthenticated | Self::TooLarge | Self::WebPage => {
                 f.write_str(self.fixed_message().unwrap_or_default())

@@ -7,8 +7,9 @@ use tokio::sync::oneshot::error::TryRecvError;
 
 use bytes::Bytes;
 use gateway_core::{
+    admission::Refusal,
     api::Api,
-    route::{FAILOVER_MAX_BODY_BYTES, FailoverReason, affinity_key, sampled},
+    route::{FAILOVER_MAX_BODY_BYTES, FailoverReason, Ranking, affinity_key, sampled},
 };
 use http::{
     HeaderValue, Request, Response,
@@ -21,7 +22,7 @@ use super::{
     ApiRoute, Gateway, ResBody,
     admit::{ModelSpan, NotAdmitted},
     content_length,
-    responses::{forward_error, overloaded, too_large},
+    responses::{forward_error, overloaded, refuse, too_large},
 };
 use crate::{
     failover::{FailoverBody, Handback, Resend},
@@ -49,8 +50,8 @@ impl Gateway {
                 overloaded(api, "gateway is at its concurrent request limit"),
             );
         };
-        let declared_len = content_length(req.headers());
-        if declared_len.is_some_and(|len| len > self.max_request_body_bytes as u64) {
+        if content_length(req.headers()).is_some_and(|len| len > self.max_request_body_bytes as u64)
+        {
             return log.refused(info, too_large(api));
         }
         // The awaits below read the body and wait for the upstream; if the
@@ -70,12 +71,27 @@ impl Gateway {
                 };
             }
         };
-        self.sample(pending.info());
         let Some(route) = self.routes.get(api) else {
             unreachable!("handle only forwards endpoints with a route")
         };
+        let info = pending.info();
+        // Cache affinity: prompt caches are per provider account.
+        let key = affinity_key(
+            info.session_id.as_ref().map(HeaderValue::as_bytes),
+            info.identity.as_ref().map(|i| &*i.subject),
+        )
+        .unwrap_or_default();
+        let model = model_span.as_ref().map(|at| &*at.model);
+        let Some(ranking) = route.route.rank(key, model) else {
+            // The alias it was sent as, if any: what that maps to is config's
+            // business.
+            let sent = info.requested_model.as_deref().or(model);
+            let refusal = Refusal::Unserved(sent.unwrap_or_default().into());
+            return log.refused(pending.answered(), refuse(api, &refusal));
+        };
+        self.sample(info);
         let result = self
-            .attempts(route, parts, body, model_span, declared_len, pending.info())
+            .attempts(route, ranking, parts, body, model_span, info)
             .await;
         let info = pending.answered();
         match result {
@@ -96,31 +112,23 @@ impl Gateway {
         }
     }
 
-    /// Sends the request to the upstream its affinity key picks and, after a
-    /// rejection that proves it was not processed, to the next upstream in its
-    /// ranking, as long as failover can resend the body.
+    /// Sends the request to the first upstream of its `ranking` and, after a
+    /// rejection that proves it was not processed, to the next, as long as
+    /// failover can resend the body.
     async fn attempts(
         &self,
         route: &ApiRoute,
+        ranking: Ranking,
         parts: http::request::Parts,
         mut body: RequestBody<ClientBody>,
         model_span: Option<ModelSpan>,
-        declared_len: Option<u64>,
         info: &mut RequestInfo,
     ) -> Result<Response<UpstreamBody<Incoming>>, ForwardError> {
-        // Cache affinity: prompt caches are per provider account.
-        let ranking = route.route.rank(
-            affinity_key(
-                info.session_id.as_ref().map(HeaderValue::as_bytes),
-                info.identity.as_ref().map(|i| &*i.subject),
-            )
-            .unwrap_or_default(),
-        );
-        // Failover keeps the body for resending, unless it is declared too large.
-        let failover = route.route.fails_over()
-            && declared_len.is_none_or(|len| len <= FAILOVER_MAX_BODY_BYTES);
         // The declared length before any provider prefix is added to `model`.
         let base_len = content_length(&parts.headers);
+        // Failover keeps the body for resending, unless it is declared too large.
+        let failover =
+            ranking.fails_over() && base_len.is_none_or(|len| len <= FAILOVER_MAX_BODY_BYTES);
         // The provider prefix the body's model carries now; the first
         // attempt gets its upstream's model id.
         let mut prefix_sent = None;

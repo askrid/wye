@@ -273,8 +273,8 @@ mod tests {
         )
         .unwrap();
         let route = config.routes.anthropic.as_ref().unwrap();
-        let id = |session: &str| route.upstreams()[route.pick(session.as_bytes())].id.clone();
-        let (right, wrong) = if &*id("s-1") == "team-a" {
+        let picked = route.rank(b"s-1", None).unwrap().first();
+        let (right, wrong) = if &*route.upstreams()[picked].id == "team-a" {
             ("team-a", "team-b")
         } else {
             ("team-b", "team-a")

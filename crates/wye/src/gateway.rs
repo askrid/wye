@@ -104,9 +104,6 @@ pub struct Gateway {
 struct ApiRoute {
     route: Route,
     upstreams: Box<[Upstream]>,
-    /// An upstream's provider has its own model ids (Bedrock): the
-    /// model is held and re-prefixed per attempt.
-    prefixes_model_ids: bool,
 }
 
 impl Gateway {
@@ -127,7 +124,6 @@ impl Gateway {
                 .map(|(upstream, r)| Upstream::new(upstream, r.auth, &r.extra_roots, &pool_clock))
                 .collect::<Result<_, _>>()?;
             Ok(ApiRoute {
-                prefixes_model_ids: route.prefixes_model_ids(),
                 route: route.clone(),
                 upstreams,
             })

@@ -18,6 +18,9 @@ pub struct Upstream {
     pub standby: bool,
     /// Who operates the endpoint, which decides its authentication and route.
     pub provider: Provider,
+    /// The models it serves, as requests name them once an alias is resolved;
+    /// `None` for those that no other upstream lists ([`Route::rank`]).
+    pub models: Option<Box<[ModelPattern]>>,
     /// The `anthropic-workspace-id` sent with every request; set exactly
     /// for [`Provider::ClaudePlatformAws`].
     pub workspace_id: Option<Box<str>>,

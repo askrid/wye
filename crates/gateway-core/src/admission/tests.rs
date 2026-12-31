@@ -16,7 +16,7 @@ const NONE: BodyChecks<'static> = BodyChecks {
     granted: None,
     output_ceiling: None,
     aliases: None,
-    prefixes_model_ids: false,
+    route_reads_model: false,
 };
 
 #[test]
@@ -28,11 +28,11 @@ fn the_body_is_held_for_any_check_and_lexed_on_for_permissions_and_ceilings() {
         ..NONE
     };
     assert!(alias_only.hold() && !alias_only.checks_rest());
-    let prefixed = BodyChecks {
-        prefixes_model_ids: true,
+    let routed = BodyChecks {
+        route_reads_model: true,
         ..NONE
     };
-    assert!(prefixed.hold() && !prefixed.checks_rest());
+    assert!(routed.hold() && !routed.checks_rest());
     let haiku = patterns(&["claude-haiku-*"]);
     for checks in [
         BodyChecks {

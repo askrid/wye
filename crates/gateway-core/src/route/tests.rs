@@ -31,9 +31,20 @@ fn route(upstreams: &[(&str, u32)]) -> Route {
     route_with(&lines)
 }
 
+/// The upstreams that serve `model`, in the order `key` tries them.
+fn order(route: &Route, key: &str, model: Option<&str>) -> Vec<usize> {
+    let ranking = route.rank(key.as_bytes(), model);
+    ranking.map_or(Vec::new(), |r| r.iter().collect())
+}
+
+/// The first upstream of `key`, on a route that does not read the model.
+fn pick(route: &Route, key: &str) -> usize {
+    order(route, key, None)[0]
+}
+
 fn picks(route: &Route, keys: usize) -> Vec<usize> {
     (0..keys)
-        .map(|i| route.pick(format!("session-{i}").as_bytes()))
+        .map(|i| pick(route, &format!("session-{i}")))
         .collect()
 }
 
@@ -109,22 +120,19 @@ fn choice_is_pinned_across_versions() {
         "svc-ci",
     ]
     .iter()
-    .map(|key| route.pick(key.as_bytes()))
+    .map(|key| pick(&route, key))
     .collect();
     assert_eq!(got, PINNED);
 }
 const PINNED: [usize; 7] = [0, 2, 2, 2, 2, 2, 2];
 
 #[test]
-fn the_ranking_starts_with_the_pick_and_holds_every_upstream() {
+fn the_ranking_holds_every_upstream_once() {
     let route = route(&[("a", 1), ("b", 2), ("c", 1), ("d", 1)]);
     for i in 0..500 {
-        let key = format!("session-{i}");
-        let ranking: Vec<usize> = route.rank(key.as_bytes()).iter().collect();
-        assert_eq!(ranking[0], route.pick(key.as_bytes()));
-        let mut sorted = ranking.clone();
-        sorted.sort_unstable();
-        assert_eq!(sorted, [0, 1, 2, 3]);
+        let mut ranking = order(&route, &format!("session-{i}"), None);
+        ranking.sort_unstable();
+        assert_eq!(ranking, [0, 1, 2, 3]);
     }
 }
 
@@ -135,10 +143,10 @@ fn failover_moves_to_the_next_ranked_upstream_not_the_next_in_config() {
     let without_a = route(&[("b", 1), ("c", 1)]);
     for i in 0..500 {
         let key = format!("session-{i}");
-        let ranking: Vec<usize> = all.rank(key.as_bytes()).iter().collect();
+        let ranking = order(&all, &key, None);
         if ranking[0] == 0 {
             // The second choice is where the key would go if a left.
-            assert_eq!(ranking[1] - 1, without_a.pick(key.as_bytes()), "{key}");
+            assert_eq!(ranking[1] - 1, pick(&without_a, &key), "{key}");
         }
     }
 }
@@ -146,33 +154,129 @@ fn failover_moves_to_the_next_ranked_upstream_not_the_next_in_config() {
 #[test]
 fn standbys_come_after_the_others_in_config_order() {
     let standby = "standby = true";
+    let sharing = |route: &Route| route.rank(b"", None).unwrap().sharing();
     let route = route_with(&[("first", ""), ("second", standby), ("third", standby)]);
-    assert_eq!(route.sharing(), 1);
+    assert_eq!(sharing(&route), 1);
     for key in ["", "s-1", "alice"] {
-        assert_eq!(
-            route.rank(key.as_bytes()).iter().collect::<Vec<_>>(),
-            [0, 1, 2]
-        );
+        assert_eq!(order(&route, key, None), [0, 1, 2]);
     }
     // The others share keys as if the standbys were not there, and a
     // standby written first still comes last.
     let mixed = route_with(&[("s", standby), ("a", ""), ("b", ""), ("t", standby)]);
     let alone = route_with(&[("a", ""), ("b", "")]);
-    assert_eq!(mixed.sharing(), 2);
+    assert_eq!(sharing(&mixed), 2);
     for i in 0..500 {
         let key = format!("session-{i}");
-        let ranking: Vec<usize> = mixed.rank(key.as_bytes()).iter().collect();
-        let shared: Vec<usize> = alone.rank(key.as_bytes()).iter().map(|i| i + 1).collect();
+        let ranking = order(&mixed, &key, None);
+        let shared: Vec<usize> = order(&alone, &key, None).iter().map(|i| i + 1).collect();
         assert_eq!(ranking[..2], shared[..], "{key}");
         assert_eq!(ranking[2..], [0, 3], "{key}");
     }
 }
 
+/// What serves each model, by upstream id: with a list, the models it lists;
+/// without one, those that no other upstream lists.
+#[test]
+fn the_model_decides_which_upstreams_serve() {
+    let standby = "standby = true";
+    let qwen = "models = [\"qwen3*\"]";
+    let check = |upstreams: &[(&str, &str)], expected: &[(&str, &[&str])]| {
+        let route = route_with(upstreams);
+        for (model, ids) in expected {
+            let got: Vec<&str> = order(&route, "s-1", Some(model))
+                .iter()
+                .map(|&i| upstreams[i].0)
+                .collect();
+            assert_eq!(got, *ids, "{model} of {upstreams:?}");
+        }
+    };
+    check(
+        &[("cloud", ""), ("aws", standby), ("local", qwen)],
+        &[
+            ("claude-opus-5-6", &["cloud", "aws"]),
+            // What stays on this machine does not fail over to the cloud.
+            ("qwen3:0.6b", &["local"]),
+            ("qwen", &["cloud", "aws"]),
+        ],
+    );
+    // A standby's list says what it can stand in for. It takes no model from
+    // the others.
+    let some = "standby = true\nmodels = [\"gpt-*\"]";
+    check(
+        &[("openai", ""), ("router", some)],
+        &[("gpt-6", &["openai", "router"]), ("o9", &["openai"])],
+    );
+    // Only what they list, with nobody for the rest.
+    check(
+        &[("cloud", "models = [\"claude-*\"]"), ("local", qwen)],
+        &[
+            ("claude-opus-5-6", &["cloud"]),
+            ("qwen3:0.6b", &["local"]),
+            ("gpt-6", &[]),
+        ],
+    );
+    // A standby serves by itself what no other upstream does.
+    check(
+        &[("cloud", "models = [\"claude-*\"]"), ("router", standby)],
+        &[("claude-opus-5-6", &["cloud"]), ("glm-5", &["router"])],
+    );
+}
+
+#[test]
+fn a_list_moves_no_session_between_the_upstreams_that_serve_it() {
+    let lists = "models = [\"m*\"]";
+    let heavy = "models = [\"m*\"]\nweight = 3";
+    let mixed = route_with(&[("x", ""), ("a", lists), ("b", heavy), ("c", lists)]);
+    let alone = route_with(&[("a", ""), ("b", "weight = 3"), ("c", "")]);
+    for i in 0..500 {
+        let key = format!("session-{i}");
+        let expected: Vec<usize> = order(&alone, &key, None).iter().map(|i| i + 1).collect();
+        assert_eq!(order(&mixed, &key, Some("m1")), expected, "{key}");
+    }
+}
+
+/// Every pair of lists, each with either of the two a standby: they share a
+/// model exactly when a request can have both.
+#[test]
+fn upstreams_share_a_model_when_a_request_can_have_both() {
+    let lists = [
+        "",
+        "models = [\"a\"]",
+        "models = [\"b\", \"a\"]",
+        "models = [\"ab*\"]",
+        "models = [\"a*\"]",
+        "models = [\"*\"]",
+    ];
+    for a in lists {
+        for b in lists {
+            for (standby_a, standby_b) in [(false, false), (true, false), (false, true)] {
+                let upstreams = [
+                    ("a", format!("standby = {standby_a}\n{a}")),
+                    ("b", format!("standby = {standby_b}\n{b}")),
+                ];
+                let route = route_with(&upstreams.each_ref().map(|(id, l)| (*id, l.as_str())));
+                let both = ["a", "b", "ab", "c"]
+                    .iter()
+                    .any(|model| order(&route, "", Some(model)).len() == 2);
+                let [first, second] = route.upstreams() else {
+                    unreachable!()
+                };
+                assert_eq!(share_a_model(first, second), both, "{upstreams:?}");
+                assert_eq!(share_a_model(second, first), both, "{upstreams:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn several_upstreams_fail_over_and_one_cannot() {
-    assert!(route_with(&[("a", ""), ("b", "")]).fails_over());
-    assert!(route_with(&[("a", ""), ("b", "standby = true")]).fails_over());
-    assert!(!route_with(&[("a", "")]).fails_over());
+    let fails_over = |upstreams: &[(&str, &str)]| {
+        let route = route_with(upstreams);
+        route.rank(b"", None).unwrap().fails_over()
+    };
+    assert!(fails_over(&[("a", ""), ("b", "")]));
+    assert!(fails_over(&[("a", ""), ("b", "standby = true")]));
+    assert!(!fails_over(&[("a", "")]));
     assert_eq!(
         FailoverReason::of_status(429),
         Some(FailoverReason::RateLimited)

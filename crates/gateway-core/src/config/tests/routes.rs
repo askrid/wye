@@ -68,7 +68,7 @@ fn the_provider_decides_the_route() {
 }
 
 #[test]
-fn an_upstream_is_named_by_its_provider_unless_another_shares_it() {
+fn an_upstream_without_an_id_has_its_providers_name() {
     let bedrock = "provider = \"bedrock\"\n\
                    base_url = \"https://bedrock-mantle.us-east-1.api.aws/anthropic\"\n\
                    provider_key = { env = \"B\" }\n";
@@ -78,28 +78,26 @@ fn an_upstream_is_named_by_its_provider_unless_another_shares_it() {
     .unwrap();
     let ids: Vec<&str> = mixed.routes.upstreams().map(|u| &*u.id).collect();
     assert_eq!(ids, ["anthropic", "bedrock", "openai"]);
-    // Two of one provider each need an id, the one that has one too.
-    for second in ["", "id = \"b\"\n"] {
-        let err = parse_upstreams(&format!(
-            "[[upstreams]]\n{ACCOUNT}[[upstreams]]\n{second}{ACCOUNT}"
-        ))
-        .unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "upstreams: entries that share a provider each need an id"
+    let two = |first: &str, second: &str| {
+        let result = parse_upstreams(&format!("[[upstreams]]\n{first}[[upstreams]]\n{second}"));
+        result.map(|_| ()).map_err(|e| e.to_string())
+    };
+    // One of a provider's entries can go without.
+    let named = format!("id = \"b\"\n{ACCOUNT}");
+    assert_eq!(two(ACCOUNT, &named), Ok(()));
+    // A name is taken once, in either route, whether written or not.
+    let takes = |id: &str| format!("id = \"{id}\"\n{ACCOUNT}");
+    for (id, first, second) in [
+        ("anthropic", ACCOUNT.to_owned(), ACCOUNT),
+        ("anthropic", takes("anthropic"), ACCOUNT),
+        ("bedrock", takes("bedrock"), bedrock),
+        ("openai", takes("openai"), OPENAI),
+    ] {
+        let taken = format!(
+            "upstreams \"{id}\": two entries have this id: give each its own (without one, an \
+             entry has its provider's name)"
         );
-    }
-    // A written id may not take another's default, in either route.
-    for other in [bedrock, OPENAI] {
-        let id = if other == OPENAI { "openai" } else { "bedrock" };
-        let taken = parse_upstreams(&format!(
-            "[[upstreams]]\nid = \"{id}\"\n{ACCOUNT}[[upstreams]]\n{other}"
-        ))
-        .unwrap_err();
-        assert_eq!(
-            taken.to_string(),
-            format!("upstreams \"{id}\": id is used twice")
-        );
+        assert_eq!(two(&first, second), Err(taken));
     }
 }
 
@@ -175,16 +173,11 @@ fn upstreams_are_validated() {
             String::new(),
             "add an [[upstreams]] entry with its provider, which decides the API it serves",
         ),
-        (
-            entry("") + &entry("id = \"a\""),
-            "upstreams: entries that share a provider each need an id",
-        ),
         (entry("id = \"a b\""), "letters, digits"),
         (entry("id = \"\""), "letters, digits"),
-        (entry("id = \"a\"") + &entry("id = \"a\""), "used twice"),
         (
             entry("id = \"a\"") + &format!("[[upstreams]]\nid = \"a\"\n{OPENAI}"),
-            "upstreams \"a\": id is used twice",
+            "upstreams \"a\": two entries have this id",
         ),
         (entry("id = \"a\"\nweight = 0"), "between 1 and 1000"),
         (entry("id = \"a\"\nweight = 1001"), "between 1 and 1000"),
@@ -193,9 +186,13 @@ fn upstreams_are_validated() {
             "unknown field `select`",
         ),
         (
-            format!("[[upstreams]]\nid = \"a\"\n{FORWARDING}") + &entry("id = \"b\""),
-            "upstreams \"a\": forward_caller_credential needs its entry to be the only one \
-             for its API: several need a provider_key each",
+            entry("models = []"),
+            "upstreams \"anthropic\": models must not be empty; without it an entry serves the \
+             models no other lists",
+        ),
+        (
+            entry("models = [\"claude-*\", \"a*b\"]"),
+            "upstreams \"anthropic\": models: a model is a name or a prefix ending in *",
         ),
         (
             entry("id = \"a\"\nweight = 0").replace("id = \"a\"\n", ""),
@@ -270,7 +267,6 @@ fn a_standby_takes_no_weight_and_a_route_needs_one_that_is_not() {
     .unwrap();
     let route = anthropic(&config);
     assert!(!route.upstreams()[0].standby && route.upstreams()[1].standby);
-    assert_eq!(route.sharing(), 1);
     let weighted = parse_upstreams(&format!(
         "[[upstreams]]\nid = \"a\"\n{ACCOUNT}\
          [[upstreams]]\nid = \"b\"\nstandby = true\nweight = 2\n{ACCOUNT}"
@@ -311,9 +307,27 @@ fn a_route_is_required_and_the_old_sections_are_gone() {
     }
 }
 
-/// Passthrough on either route: its only upstream, loopback only.
 #[test]
-fn only_a_routes_only_upstream_forwards_the_caller_credential() {
+fn models_are_names_or_prefixes() {
+    let models = |entry: &str| {
+        let config = parse_upstreams(&format!("[[upstreams]]\n{entry}")).unwrap();
+        let route = anthropic(&config);
+        let models = route.upstreams()[0].models.as_deref().map(<[_]>::to_vec);
+        (models, route.reads_model())
+    };
+    let listed = crate::test_support::patterns(&["claude-*", "glm-5"]);
+    assert_eq!(
+        models(&format!("models = [\"claude-*\", \"glm-5\"]\n{ACCOUNT}")),
+        (Some(listed), true)
+    );
+    // Without a list the body passes unread.
+    assert_eq!(models(ACCOUNT), (None, false));
+}
+
+/// Passthrough on either route, loopback only: a request with the caller's
+/// credential has one upstream.
+#[test]
+fn an_upstream_that_forwards_the_caller_credential_shares_no_model() {
     let forwarding = parse(FORWARDING).unwrap();
     assert_eq!(
         anthropic(&forwarding).upstreams()[0].provider_key,
@@ -337,11 +351,40 @@ fn only_a_routes_only_upstream_forwards_the_caller_credential() {
         openai.replace("[[upstreams]]\n", "[[upstreams]]\nid = \"mine\"\n")
     ))
     .unwrap_err();
-    assert!(
-        two.to_string().starts_with(
-            "upstreams \"mine\": forward_caller_credential needs its entry to be the only one"
-        ),
-        "{two}"
+    let shares = "upstreams \"mine\": an entry with forward_caller_credential can't share a \
+                  model with the others for its API: give them models of their own, or give \
+                  each a provider_key";
+    assert_eq!(two.to_string(), shares);
+    // Another entry beside it, by what each of them lists.
+    let beside = |mine: &str, other: &str| {
+        let result = parse_upstreams(&format!(
+            "[[upstreams]]\nid = \"mine\"\n{FORWARDING}{mine}\n\
+             [[upstreams]]\nid = \"other\"\n{other}"
+        ));
+        result.map(|_| ()).map_err(|e| e.to_string())
+    };
+    let keyed = |lines: &str| format!("{ACCOUNT}{lines}");
+    for (mine, other) in [
+        ("", "models = [\"qwen3*\"]"),
+        ("models = [\"claude-*\"]", ""),
+        ("models = [\"claude-*\"]", "models = [\"qwen3*\"]"),
+    ] {
+        assert_eq!(beside(mine, &keyed(other)), Ok(()), "{mine} {other}");
+    }
+    for (mine, other) in [
+        ("", ""),
+        ("", "standby = true\nmodels = [\"claude-*\"]"),
+        ("models = [\"claude-*\"]", "models = [\"claude-opus-5-6\"]"),
+    ] {
+        let refused = beside(mine, &keyed(other)).unwrap_err();
+        assert_eq!(refused, shares, "{mine} {other}");
+    }
+    // A mistyped model would hand the caller's credential to the other's
+    // provider.
+    let twice = beside("", &format!("{FORWARDING}models = [\"glm-*\"]")).unwrap_err();
+    assert_eq!(
+        twice,
+        "upstreams \"mine\": only one entry for an API can have forward_caller_credential"
     );
     let shared = Config::from_toml_str(&format!(
         "[server]\nlisten = \"0.0.0.0:8080\"\n[auth]\naudience = \"wye\"\n\

@@ -253,7 +253,8 @@ fn shows_the_upstream_a_session_goes_to() {
     .unwrap();
     for session in ["s-1", "s-2", "s-3", "s-4"] {
         let route = config.routes.anthropic.as_ref().unwrap();
-        let picked = &route.upstreams()[route.pick(session.as_bytes())];
+        let ranking = route.rank(session.as_bytes(), None).unwrap();
+        let picked = &route.upstreams()[ranking.first()];
         let id = &*picked.id;
         let out = explain(
             &config,
@@ -283,6 +284,66 @@ fn shows_the_upstream_a_session_goes_to() {
             if id == "team-a" { "A" } else { "B" }
         )));
     }
+}
+
+#[test]
+fn shows_the_upstreams_that_serve_the_model() {
+    let entry = |id: &str, lines: &str| {
+        format!(
+            "[[upstreams]]\nprovider = \"anthropic\"\nid = \"{id}\"\n{lines}\n\
+             provider_key = {{ env = \"K\" }}\n"
+        )
+    };
+    let config = |entries: &[String]| {
+        Config::from_toml_str(&format!(
+            "{}[[aliases]]\nname = \"cheap\"\nmodel = \"qwen3\"\n\
+             [[aliases]]\nname = \"gone\"\nmodel = \"gpt-6\"\n",
+            entries.concat()
+        ))
+        .unwrap()
+    };
+    let selected = |config: &Config, model: &str| {
+        let body = format!(r#"{{"model":"{model}"}}"#);
+        let report = explain_messages(config, CallerToken::None, body.as_bytes()).report();
+        let line = report
+            .lines()
+            .find(|l| l.starts_with("selection:") || l.contains("not_found_error"));
+        line.unwrap().to_owned()
+    };
+    let claude = "models = [\"claude-*\"]";
+    let some = config(&[
+        entry("cloud", claude),
+        entry("aws", &format!("standby = true\n{claude}")),
+        entry("local", "models = [\"qwen3*\"]"),
+    ]);
+    for (model, line) in [
+        (
+            "claude-opus-5-6",
+            "selection: upstream cloud of 2 that serve claude-opus-5-6 (the only one not standby)",
+        ),
+        (
+            "cheap",
+            "selection: upstream local, the only one that serves qwen3",
+        ),
+        // As the server words it, by the name the client sent.
+        (
+            "gone",
+            "decision: refuse 404 not_found_error: no upstream serves the model \"gone\": add it \
+             to the models of an [[upstreams]] entry",
+        ),
+    ] {
+        assert_eq!(selected(&some, model), line);
+    }
+    // With nobody else for a model, the standbys serve it.
+    let rest = config(&[
+        entry("cloud", claude),
+        entry("b", "standby = true"),
+        entry("a", "standby = true"),
+    ]);
+    assert_eq!(
+        selected(&rest, "glm-5"),
+        "selection: upstream b of 2 that serve glm-5 (all standby, in config order)"
+    );
 }
 
 #[test]

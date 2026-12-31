@@ -48,7 +48,7 @@ By request class
 
 - **See what you spend.** Every request leaves one line with its model, tokens and time. Once you add prices, it has the cost too. With Claude Code and Codex the line also says which session and subagent the request belongs to, and from 0.3 on with most other agents. ([Usage and cost](https://askrid.github.io/wye/docs/usage/))
 - **Give out access.** Each teammate, CI job or service gets a token of its own, which can be limited to certain models, and nobody else needs your API key. ([Teams](https://askrid.github.io/wye/docs/teams/), [Apps](https://askrid.github.io/wye/docs/apps/))
-- **Have a second provider ready.** When the first is overloaded or can't be reached, the request goes to the next one. Otherwise a session stays where its prompt cache is. ([Providers](https://askrid.github.io/wye/docs/providers/))
+- **Have a second provider ready.** When the first is overloaded or can't be reached, the request goes to the next one. Otherwise a session stays where its prompt cache is. From 0.3 on, one gateway can also send some models to one provider and the rest to another. ([Providers](https://askrid.github.io/wye/docs/providers/))
 - **Change models.** The config can give a model a name of your own, so a change is one line. For the models it knows, Wye tells you beforehand which of your requests a newer one would refuse. ([Changing models](https://askrid.github.io/wye/docs/models/))
 - **Check changes.** The config is one file, and `wye policy-test` and `wye policy-diff` check a change to it in CI. ([Changing the config](https://askrid.github.io/wye/docs/teams/#changing-the-config))
 

@@ -258,6 +258,49 @@ fn routes_are_reported_without_widening() {
     );
 }
 
+/// Which upstream serves a model only changes; a model that none served
+/// before widens.
+#[test]
+fn a_model_that_no_upstream_served_widens() {
+    let lists = |models: &[&str]| {
+        let entry = |(i, models): (usize, &&str)| {
+            format!(
+                "[[upstreams]]\nprovider = \"anthropic\"\nid = \"u{i}\"\n{models}\n\
+                 provider_key = {{ env = \"K\" }}\n"
+            )
+        };
+        let entries: String = models.iter().enumerate().map(entry).collect();
+        Config::from_toml_str(&entries).unwrap()
+    };
+    let claude = "models = [\"claude-*\"]";
+    let both = "models = [\"claude-*\", \"glm-5\"]";
+    let report = |old: &[&str], new: &[&str]| policy_diff(&lists(old), &lists(new)).report();
+    assert_eq!(
+        report(&[claude], &[both]),
+        "widens: requests of the Anthropic API: glm-5 newly allowed\n\
+         changes: upstreams \"u0\" models: claude-* -> claude-*, glm-5\n\
+         result: access widened (1)\n"
+    );
+    assert_eq!(
+        report(&[claude], &[""]),
+        "widens: requests of the Anthropic API: every model allowed\n\
+         changes: upstreams \"u0\" models: claude-* -> those no other lists\n\
+         result: access widened (1)\n"
+    );
+    assert_eq!(
+        report(&[""], &["", claude]),
+        "changes: upstreams \"u1\" added (https://api.anthropic.com/v1) for claude-*\n\
+         result: no access widened\n"
+    );
+    // A model that moves to another upstream is no wider.
+    assert_eq!(
+        report(&[both, claude], &[claude, both]),
+        "changes: upstreams \"u0\" models: claude-*, glm-5 -> claude-*\n\
+         changes: upstreams \"u1\" models: claude-* -> claude-*, glm-5\n\
+         result: no access widened\n"
+    );
+}
+
 #[test]
 fn exposure_new_routes_and_the_operators_key_widen() {
     let auth = own("", "");

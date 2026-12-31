@@ -27,6 +27,33 @@ Wye doesn't translate one API into the other, so an agent needs a provider with 
 
 Wye 0.2 wants an address for OpenAI's API without the `/v1`. It can't use one with another version, such as Z.ai's `/v4`, or a provider without a key.
 
+## Models from several providers
+
+Several providers can serve one API, and `models` says which of them gets a request.
+
+```toml wye.toml
+# Claude with your own login, Qwen on this machine
+[[upstreams]]
+provider = "anthropic"
+forward_caller_credential = true
+
+[[upstreams]]
+id = "ollama"
+provider = "anthropic"
+base_url = "http://localhost:11434"
+models = ["qwen3*"]
+```
+
+`wye run claude --model qwen3:8b` then talks to Ollama, and every other model goes to Anthropic. In `models`, a name can end in `*`, which stands for whatever follows. A provider without `models` gets what no other one lists. If each has a list and the model is on none, Wye answers 404.
+
+Claude Code assumes a context window of a million tokens for a model it doesn't know. [Tell it the real size](https://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id).
+
+What goes to Ollama stays there. If it can't answer, Wye doesn't send the request to Anthropic instead, and Ollama never gets your login.
+
+The `models` of a provider only decide where a request goes. What callers may use is set by [`models` under `[auth]`](tokens.md#models).
+
+Wye 0.2 doesn't have this. There, each provider has to serve every model you use with its API.
+
 ## A second provider for bad days
 
 When a provider turns a request away, Wye can send it to another one that serves the same model, and the client sees only the answer. Each needs an API key. A subscription can't move, because a Claude login works only at Anthropic.
@@ -49,6 +76,8 @@ A request moves when the first provider answers 429 or 529 or can't be reached, 
 
 Requests over 8 MiB don't move either. Wye would have to keep a copy of the whole body to send it again.
 
+A standby with `models` stands in for those and no others.
+
 In the log, `upstream` names the provider that answered, or the last one tried, and `failovers` lists the providers that didn't take the request.
 
 ## What counts as a second provider
@@ -66,7 +95,7 @@ I have tested moves against servers of my own, not with two real accounts, so tr
 
 ## Sharing sessions between providers
 
-Without `standby`, the providers share the sessions, and `weight = 3` gives one of them three times as many. A session stays with its provider, which keeps its prompt cache in use. Wye goes by the session id that [the agent sends](coding-agents.md#what-the-log-says), or else by the name in the token. Requests with neither all go to the same provider.
+Without `standby`, the providers of a model share its sessions, and `weight = 3` gives one of them three times as many. A session stays with its provider, which keeps its prompt cache in use. Wye goes by the session id that [the agent sends](coding-agents.md#what-the-log-says), or else by the name in the token. Requests with neither all go to the same provider.
 
 This shows which one a session gets:
 
@@ -74,11 +103,9 @@ This shows which one a session gets:
 wye explain --session <id> request.json
 ```
 
-When you add or remove a provider, or change its `id` or `weight`, some sessions move to another one, and each pays for its whole context again. For 400,000 tokens of Opus 5.6 that's $2.00 to $3.20, where reading them from the cache costs $0.08.
+When you add or remove a provider, or change its `id`, `models` or `weight`, some sessions move to another one, and each pays for its whole context again. For 400,000 tokens of Opus 5.6 that's $2.00 to $3.20, where reading them from the cache costs $0.08.
 
 ## The providers
-
-Wye doesn't look at the model when it picks one. So if you list several for one API, each has to serve every model you use with it.
 
 - **`anthropic`** is Anthropic, or with a `base_url` any service that has its API. Wye sends the key as `x-api-key`. In Wye 0.2, an entry without `provider` is this one.
 - **`openai`** is OpenAI, or with a `base_url` any service that has its Responses or Chat Completions API. Wye sends the key as `Authorization: Bearer`.
@@ -87,4 +114,4 @@ Wye doesn't look at the model when it picks one. So if you list several for one 
 
 I haven't yet run Claude Platform on AWS or Bedrock against the real services, and I haven't tried Microsoft Foundry on Azure at all. With Ollama, I've had answers from a small model in Claude Code, Codex, Goose and Aider. At OpenRouter, Groq, Google's Gemini API and ten more I've only run `wye doctor`, which found the address right. Google's Vertex AI is [planned](roadmap.md#next).
 
-An upstream that passes on your own login has to be the only one for its API. If `wye init` set you up that way, a second provider means giving Wye an API key for the first as well. When Wye runs as a service, put the keys in files, as in `provider_key = { file = "anthropic.key" }`, since a service doesn't see the variables in your shell.
+A provider that gets your own login can't share a model with another. If `wye init` set you up that way, a second provider for the same models means giving Wye an API key for the first as well. When Wye runs as a service, put the keys in files, as in `provider_key = { file = "anthropic.key" }`, since a service doesn't see the variables in your shell.

@@ -1,6 +1,6 @@
 //! Body admission: model aliases, model permissions, and the output-token
-//! ceiling, decided while the request body's `model` is held; and where the
-//! model's value is, for providers with their own model ids.
+//! ceiling, decided while the request body's `model` is held; and that model
+//! with its place in the body, for a route that reads it.
 
 use std::{ops::Range, sync::Arc};
 
@@ -41,12 +41,11 @@ pub(super) struct ModelSpan {
 
 impl Gateway {
     /// Resolves model aliases and checks the request body against model
-    /// permissions and the output-token ceiling. Without any of them, and
-    /// without an upstream that has its own model ids, the body passes
-    /// untouched; otherwise it is held until its `model` is read,
-    /// then replayed (with an alias replaced by its model, and `headers`'
-    /// `content-length` adjusted) and, for permissions and ceilings, checked
-    /// as it streams.
+    /// permissions and the output-token ceiling. Without any of them, and on
+    /// a route that does not read the model, the body passes untouched;
+    /// otherwise it is held until its `model` is read, then replayed (with an
+    /// alias replaced by its model, and `headers`' `content-length` adjusted)
+    /// and, for permissions and ceilings, checked as it streams.
     pub(super) async fn admit_body(
         &self,
         body: Incoming,
@@ -62,7 +61,7 @@ impl Gateway {
             self.aliases.as_ref(),
             info.identity.as_deref(),
             info.endpoint.generates,
-            route.is_some_and(|r| r.prefixes_model_ids),
+            route.is_some_and(|r| r.route.reads_model()),
         );
         if !checks.hold() {
             return Ok((RequestBody::new(body), None));
@@ -121,7 +120,7 @@ impl Gateway {
             .check_output_ceiling(api, held.max_output_tokens(), body_read)
             .map_err(refuse)?;
         let model_span = checks
-            .prefixes_model_ids
+            .route_reads_model
             .then(|| {
                 let start = held.model_span()?.start;
                 let model: Arc<str> = match &resolved {
