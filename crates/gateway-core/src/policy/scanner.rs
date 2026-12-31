@@ -35,6 +35,8 @@ pub struct PolicyScanner {
     /// The string has an escape, or (a key) a non-ASCII byte: it may read
     /// as another key once decoded or case-folded.
     escaped: bool,
+    /// Offset in the body of the last top-level key, up to `model`.
+    key_start: u64,
     /// The last top-level key was `model` and its value comes next.
     model_next: bool,
     model: Kept<MAX_MODEL_BYTES>,
@@ -67,6 +69,7 @@ impl PolicyScanner {
             key: Kept::default(),
             output_token_fields: api.output_token_fields(),
             escaped: false,
+            key_start: 0,
             model_next: false,
             model: Kept::default(),
             model_start: 0,
@@ -97,12 +100,14 @@ impl PolicyScanner {
         std::str::from_utf8(self.model.bytes()).ok()
     }
 
-    /// Where the model's value lies in the body, once read: its bytes
-    /// exactly, since the value has no escapes. Lets a caller splice in
-    /// another name and keep every other byte.
-    pub fn model_span(&self) -> Option<std::ops::Range<u64>> {
+    /// Where the body has its `"model": "…"`, once read: from the key's
+    /// first quote to the value's last. Lets a caller put something else there
+    /// and keep every other byte.
+    pub fn model_pair(&self) -> Option<std::ops::Range<u64>> {
         self.model()?;
-        Some(self.model_start..self.model_start + self.model.bytes().len() as u64)
+        // The value has no escapes, so its length is that of its bytes.
+        let quote = self.model_start + self.model.bytes().len() as u64;
+        Some(self.key_start..quote + 1)
     }
 
     /// The requested output-token maximum, once its value was read completely.
@@ -198,6 +203,9 @@ impl PolicyScanner {
                 };
                 self.key.clear();
                 self.escaped = false;
+                if top_key && !self.found {
+                    self.key_start = self.offset + *i as u64 - 1;
+                }
                 if model_value {
                     self.model.clear();
                     self.model_start = self.offset + *i as u64;

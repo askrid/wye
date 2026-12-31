@@ -61,8 +61,8 @@ pub(super) fn render(s: &Summary, paint: Paint) -> String {
         0,
     ));
     // An upstream's error status (a 429, a 529, a client error) is an answer
-    // like any other, so its outcome reads completed; Wye's own read refused,
-    // upstream_error, or gateway_error.
+    // like any other, so its outcome reads completed; Wye's own read refused
+    // or upstream_error.
     if !s.errors.is_empty() {
         out.push_str(&wrap(&format!("error statuses: {}", pairs(&s.errors)), 0));
     }

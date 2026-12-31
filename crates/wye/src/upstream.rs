@@ -1,8 +1,8 @@
 //! Forwarding to an upstream of the route.
 //!
 //! Request and response bodies stream through without buffering. The one
-//! change a request body can carry is the allowlisted `model` rewrite (an
-//! alias, or the upstream's prefix), made before forwarding; the body is read
+//! change a request body can carry is another name for its model (an alias's,
+//! or with the upstream's prefix), made before forwarding; the body is read
 //! in passing for model permissions, output-token ceilings, and upgrade
 //! checks, when those are on.
 //!
@@ -17,7 +17,7 @@
 //! - cookies, and what a proxy in front of Wye added ([`is_proxys`]),
 //!   unless the caller's own credential goes on;
 //! - `anthropic-workspace-id`, for the config's `workspace_id`;
-//! - `content-length`, after a `model` rewrite.
+//! - `content-length`, if the body changed.
 //!
 //! On the response: hop-by-hop headers, and, with a provider key, the ones
 //! naming the account it belongs to ([`ACCOUNT_HEADERS`]).
@@ -165,8 +165,6 @@ pub(crate) struct Upstream {
     workspace: Option<HeaderValue>,
     /// Who serves it, for the usage record.
     pub(crate) provider: config::Provider,
-    /// What goes in front of a model's name there.
-    pub(crate) model_prefix: Option<config::ModelPrefix>,
     clients: ClientPool,
     scheme: Scheme,
     authority: Authority,
@@ -210,7 +208,6 @@ impl Upstream {
         Ok(Self {
             id: Arc::from(&*config.id),
             provider: config.provider,
-            model_prefix: config.model_prefix.clone(),
             workspace: config
                 .workspace_id
                 .as_deref()

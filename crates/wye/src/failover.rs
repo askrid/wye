@@ -51,10 +51,10 @@ impl<B> Resend<B> {
 }
 
 impl<B> Resend<RequestBody<B>> {
-    /// Replaces the bytes at `span` (the model's value, in body offsets)
-    /// with `value`, wherever they are: in what was sent, or still in the
-    /// unread rest. `false` when the value straddles the two, so the body
-    /// cannot be re-prefixed.
+    /// Replaces the bytes at `span`, where the body names its model, with
+    /// `value`, wherever they are: in what was sent, or still in the unread
+    /// rest. `false` when they straddle the two, so the body can't name it in
+    /// another way.
     pub(crate) fn splice(&mut self, span: &Range<u64>, value: Bytes) -> bool {
         let sent: u64 = self.chunks.iter().map(|c| c.len() as u64).sum();
         let delta = value.len() as i64 - (span.end - span.start) as i64;

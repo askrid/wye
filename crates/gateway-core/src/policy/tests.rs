@@ -10,7 +10,8 @@ fn scan(body: &[u8]) -> Result<String, PolicyError> {
     scanner.finish().map(str::to_owned)
 }
 
-/// The outcome, the bytes fed when the model became known, and its span.
+/// The outcome, the bytes fed when the model became known, and where the body
+/// names it.
 type Chunked = (
     Result<String, PolicyError>,
     Option<usize>,
@@ -31,7 +32,7 @@ fn scan_chunked(body: &[u8], sizes: &[usize]) -> Chunked {
     (
         scanner.finish().map(str::to_owned),
         known_after,
-        scanner.model_span(),
+        scanner.model_pair(),
     )
 }
 
@@ -78,8 +79,12 @@ fn reads_the_top_level_model_only() {
         "claude-sonnet-4-5"
     );
     // Nested `model` keys and strings mentioning it are content.
-    let body = br#" { "metadata": {"model": "x"}, "messages": [{"role":"user","content":"\"model\":\"y\""}], "model" : "claude-haiku-4-5" } "#;
-    assert_eq!(scan(body).unwrap(), "claude-haiku-4-5");
+    let body = r#" { "metadata": {"model": "x"}, "messages": [{"role":"user","content":"\"model\":\"y\""}], "model" : "claude-haiku-4-5" } "#;
+    assert_eq!(scan(body.as_bytes()).unwrap(), "claude-haiku-4-5");
+    let (.., pair) = scan_chunked(body.as_bytes(), &[7]);
+    let start = body.find(r#""model" :"#).unwrap() as u64;
+    let end = body.rfind('"').unwrap() as u64 + 1;
+    assert_eq!(pair, Some(start..end));
 }
 
 #[test]
@@ -215,17 +220,16 @@ proptest! {
             [one] => Ok((*one).clone()),
             _ => Err(PolicyError::Repeated),
         };
-        let (got, known_after, span) = scan_chunked(body.as_bytes(), &sizes);
+        let (got, known_after, pair) = scan_chunked(body.as_bytes(), &sizes);
         prop_assert_eq!(&got, &want, "{}", body);
         prop_assert_eq!(scan(body.as_bytes()), want.clone());
         if let Ok(model) = &want {
             // Known no later than the chunk holding the end of its value.
-            let value = format!(r#""model":{}"#, serde_json::to_string(model).unwrap());
-            let end = body.find(&value).unwrap() + value.len();
+            let named = format!(r#""model":{}"#, serde_json::to_string(model).unwrap());
+            let start = body.find(&named).unwrap();
+            let end = start + named.len();
             prop_assert!(known_after.unwrap() <= end + 24, "{} {:?}", end, known_after);
-            // The span is the value's bytes, whatever the chunking.
-            let span = span.unwrap();
-            prop_assert_eq!(&body.as_bytes()[span.start as usize..span.end as usize], model.as_bytes());
+            prop_assert_eq!(pair, Some(start as u64..end as u64));
         }
     }
 

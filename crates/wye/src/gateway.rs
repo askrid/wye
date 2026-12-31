@@ -1,7 +1,6 @@
 //! Admission, upstream selection, forwarding, and gateway-generated responses.
 
 use std::{
-    collections::HashMap,
     convert::Infallible,
     fmt,
     net::IpAddr,
@@ -77,8 +76,6 @@ pub struct Gateway {
     catalog: Option<ModelCatalog>,
     /// `[[aliases]]`, resolved while the body's `model` is held.
     aliases: Option<Aliases>,
-    /// Each model an alias resolves to, built once so a splice shares it.
-    alias_models: HashMap<Arc<str>, Bytes>,
     /// Request bytes held while reading `model`, across all requests.
     held_bytes: Gauge,
     /// Request bytes kept for failover, across all requests.
@@ -163,13 +160,6 @@ impl Gateway {
                 )
             }),
             aliases: config.aliases.clone(),
-            alias_models: config
-                .aliases
-                .iter()
-                .flat_map(Aliases::iter)
-                .flat_map(|alias| alias.models())
-                .map(|model| (Arc::clone(model), Bytes::copy_from_slice(model.as_bytes())))
-                .collect(),
             held_bytes: Gauge::default(),
             kept_bytes: Gauge::default(),
             max_total_held_bytes: usize::try_from(config.server.max_total_held_bytes())

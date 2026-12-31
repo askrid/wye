@@ -54,8 +54,8 @@ const QUEUE_CAPACITY: usize = 4096;
 const CLIENT_CLOSED: u16 = 499;
 
 /// How a request ended. Wye's own answers are told apart by whose they are:
-/// a refusal (the client's to fix), an upstream that gave no usable
-/// response, or Wye's own fault.
+/// a refusal (the client's to fix), or an upstream that gave no usable
+/// response.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Outcome {
     /// The upstream body ended normally.
@@ -67,8 +67,6 @@ pub(crate) enum Outcome {
     Refused,
     /// No usable upstream response: Wye answered `502` or `504`.
     UpstreamError(UpstreamError),
-    /// Wye's own fault, such as an alias it could not apply (`500`).
-    GatewayError,
     /// The upstream body broke after the response headers were sent: the
     /// idle timeout, or a connection that failed.
     Truncated(UpstreamError),
@@ -82,7 +80,6 @@ impl Outcome {
             Self::Cancelled => "cancelled",
             Self::Refused => "refused",
             Self::UpstreamError(_) => "upstream_error",
-            Self::GatewayError => "gateway_error",
             Self::Truncated(_) => "truncated",
         }
     }
@@ -239,11 +236,6 @@ impl UsageLog {
         res: Response<B>,
     ) -> Response<B> {
         self.answered(info, Outcome::UpstreamError(error), res)
-    }
-
-    /// Records `res`, Wye's answer for its own fault, and returns it.
-    pub(crate) fn gateway_error<B>(&self, info: RequestInfo, res: Response<B>) -> Response<B> {
-        self.answered(info, Outcome::GatewayError, res)
     }
 
     fn answered<B>(&self, info: RequestInfo, outcome: Outcome, res: Response<B>) -> Response<B> {

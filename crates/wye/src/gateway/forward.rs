@@ -2,10 +2,9 @@
 //! sampling, the upstream choice and failover, and the response or Wye's own
 //! error answer, recorded by whose it is.
 
-use std::{ops::Range, time::Duration};
+use std::time::Duration;
 use tokio::sync::oneshot::error::TryRecvError;
 
-use bytes::Bytes;
 use gateway_core::{
     admission::Refusal,
     api::{Api, Kind},
@@ -20,7 +19,7 @@ use hyper::body::Incoming;
 
 use super::{
     ApiRoute, Gateway, ResBody,
-    admit::{ModelSpan, NotAdmitted},
+    admit::Model,
     content_length,
     responses::{forward_error, overloaded, refuse},
 };
@@ -28,7 +27,7 @@ use crate::{
     failover::{FailoverBody, Handback, Resend},
     request_body::{ClientBody, RequestBody},
     scanned_body::UpgradeSlot,
-    upstream::{ForwardError, Upstream, UpstreamBody, UpstreamError},
+    upstream::{ForwardError, UpstreamBody, UpstreamError},
     usage_log::{Observed, RejectedAttempt, RequestInfo, Unanswered, UsageLog},
 };
 
@@ -54,18 +53,11 @@ impl Gateway {
         // client leaves meanwhile, hyper drops this future and `pending`
         // records the request.
         let mut pending = Unanswered::new(info, log);
-        let (mut parts, body) = req.into_parts();
-        let admitted = self
-            .admit_body(body, pending.info(), &mut parts.headers)
-            .await;
-        let (body, model_span) = match admitted {
+        let (parts, body) = req.into_parts();
+        let admitted = self.admit_body(body, pending.info(), &parts.headers).await;
+        let (body, model) = match admitted {
             Ok(admitted) => admitted,
-            Err(not_admitted) => {
-                return match *not_admitted {
-                    NotAdmitted::Refused(res) => log.refused(pending.answered(), res),
-                    NotAdmitted::Fault(res) => log.gateway_error(pending.answered(), res),
-                };
-            }
+            Err(refusal) => return log.refused(pending.answered(), *refusal),
         };
         let Some(route) = self.routes.get(api) else {
             unreachable!("own_answer refuses endpoints without a route")
@@ -77,21 +69,21 @@ impl Gateway {
             info.identity.as_ref().map(|i| &*i.subject),
         )
         .unwrap_or_default();
-        let model = model_span.as_ref().map(|at| &*at.model);
+        let name = model.as_ref().map(|model| &*model.name);
         let ranking = match info.endpoint.kind {
             Kind::Other => Some(route.route.fixed()),
-            _ => route.route.rank(key, model),
+            _ => route.route.rank(key, name),
         };
         let Some(ranking) = ranking else {
             // The alias it was sent as, if any: what that maps to is config's
             // business.
-            let sent = info.requested_model.as_deref().or(model);
+            let sent = info.requested_model.as_deref().or(name);
             let refusal = Refusal::Unserved(sent.unwrap_or_default().into());
             return log.refused(pending.answered(), refuse(api, &refusal));
         };
         self.sample(info);
         let result = self
-            .attempts(route, ranking, parts, body, model_span, info)
+            .attempts(route, ranking, parts, body, model, info)
             .await;
         let info = pending.answered();
         match result {
@@ -121,24 +113,16 @@ impl Gateway {
         ranking: Ranking,
         parts: http::request::Parts,
         mut body: RequestBody<ClientBody>,
-        model_span: Option<ModelSpan>,
+        mut model: Option<Model>,
         info: &mut RequestInfo,
     ) -> Result<Response<UpstreamBody<Incoming>>, ForwardError> {
-        // The declared length before any prefix is added to `model`.
-        let base_len = content_length(&parts.headers);
+        let received = content_length(&parts.headers);
         // Failover keeps the body for resending, unless it is declared too large.
         let failover =
-            ranking.fails_over() && base_len.is_none_or(|len| len <= FAILOVER_MAX_BODY_BYTES);
-        // The prefix the body's model carries now; the first attempt gets
-        // its upstream's.
-        let mut prefix_sent = None;
-        if let Some(first) = route.upstreams.get(ranking.first()) {
-            give_prefix(
-                model_span.as_ref(),
-                first,
-                &mut prefix_sent,
-                |span, value| body.splice(span, value),
-            );
+            ranking.fails_over() && received.is_none_or(|len| len <= FAILOVER_MAX_BODY_BYTES);
+        let configs = route.route.upstreams();
+        if let (Some(model), Some(first)) = (&mut model, configs.get(ranking.first())) {
+            model.name_for(first, |span, value| body.splice(span, value));
         }
         let (mut body, mut handback) = if failover {
             let (body, handback) = FailoverBody::kept(body, &self.kept_bytes, self.failover_bounds);
@@ -148,23 +132,23 @@ impl Gateway {
         };
         // `forward` rewrites the URI and credential headers per upstream, so
         // another attempt starts from a copy of the request as received.
-        let received = failover.then(|| copy_parts(&parts));
+        let copy = failover.then(|| copy_parts(&parts));
         let mut parts = Some(parts);
         let mut order = ranking.iter().peekable();
         loop {
             let (Some(index), Some(mut attempt)) = (
                 order.next(),
-                parts.take().or_else(|| received.as_ref().map(copy_parts)),
+                parts.take().or_else(|| copy.as_ref().map(copy_parts)),
             ) else {
                 unreachable!("an attempt has an upstream and the request")
             };
             let Some(upstream) = route.upstreams.get(index) else {
                 unreachable!("the route and its upstreams have the same length")
             };
-            if let (Some(prefix), Some(len)) = (prefix_sent, base_len) {
+            if let Some(len) = received.and_then(|len| model.as_ref()?.length(len)) {
                 attempt
                     .headers
-                    .insert(CONTENT_LENGTH, HeaderValue::from(len + prefix.len() as u64));
+                    .insert(CONTENT_LENGTH, HeaderValue::from(len));
             }
             info.upstream = Some(upstream.id.clone());
             info.provider = upstream.provider;
@@ -176,19 +160,19 @@ impl Gateway {
                     info.upgrade.clone().filter(|slot| slot.get().is_none()),
                 )
                 .await;
-            let next = order.peek().and_then(|&i| route.upstreams.get(i));
+            let next = order.peek().and_then(|&i| configs.get(i));
             if let (Some(reason), Some(handback), Some(next)) =
                 (rejection(&result), handback.as_mut(), next)
             {
                 let cut = matches!(result, Err(ForwardError::Upstream(e))
                     if !e.before_connecting() && !e.refused_stream());
-                if let Some(resend) = handed_back(handback, cut).await.and_then(|mut resend| {
-                    let at = model_span.as_ref();
-                    give_prefix(at, next, &mut prefix_sent, |span, value| {
-                        resend.splice(span, value)
-                    })
-                    .then_some(resend)
-                }) {
+                let resend = handed_back(handback, cut).await.and_then(|mut resend| {
+                    let named = model.as_mut().is_none_or(|model| {
+                        model.name_for(next, |span, value| resend.splice(span, value))
+                    });
+                    named.then_some(resend)
+                });
+                if let Some(resend) = resend {
                     drop(result);
                     info.failovers.push(RejectedAttempt {
                         upstream: upstream.id.clone(),
@@ -271,35 +255,4 @@ fn copy_parts(parts: &http::request::Parts) -> http::request::Parts {
     copy.version = parts.version;
     copy.headers = parts.headers.clone();
     copy
-}
-
-/// Gives the body's model, at `at`, the prefix it needs at `upstream`
-/// through `splice`, when that differs from the `prefix_sent` it carries
-/// now. `false` when `splice` cannot rewrite the value: a resend whose value
-/// is split between the sent bytes and the unread rest, answered as it is
-/// then.
-fn give_prefix<'a>(
-    at: Option<&ModelSpan>,
-    upstream: &'a Upstream,
-    prefix_sent: &mut Option<&'a str>,
-    splice: impl FnOnce(&Range<u64>, Bytes) -> bool,
-) -> bool {
-    let Some(at) = at else { return true };
-    let prefix = upstream.model_prefix.as_ref();
-    let wanted = prefix.and_then(|prefix| prefix.needed_by(&at.model));
-    if wanted == *prefix_sent {
-        return true;
-    }
-    let value = match wanted {
-        // Exact capacity: the Vec becomes the Bytes without another allocation.
-        Some(prefix) => Bytes::from([prefix.as_bytes(), at.model.as_bytes()].concat()),
-        None => Bytes::copy_from_slice(at.model.as_bytes()),
-    };
-    // Where the value is while it carries the prefix sent.
-    let span = at.span.start..at.span.end + prefix_sent.map_or(0, |p| p.len() as u64);
-    let spliced = splice(&span, value);
-    if spliced {
-        *prefix_sent = wanted;
-    }
-    spliced
 }

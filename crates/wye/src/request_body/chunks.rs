@@ -1,13 +1,13 @@
-//! Held chunks, and splicing a value into a body kept as chunks: an alias
-//! into the held start, or a provider's model id into a body handed back
-//! for another attempt. Chunks are sliced, never copied.
+//! Held chunks, and splicing a value into a body kept as chunks: into the
+//! held start, or into a body handed back for another attempt. Chunks are
+//! sliced, never copied.
 
 use std::{collections::VecDeque, ops::Range};
 
 use bytes::Bytes;
 
 /// Chunks held in order. The first three are stored inline: Claude Code
-/// sends `model` first, so most holds keep one chunk, and splicing an alias
+/// sends `model` first, so most holds keep one chunk, and splicing a name
 /// into it makes three (before, the new name, after), none allocating a queue.
 #[derive(Default)]
 pub(super) struct Chunks {
@@ -64,10 +64,9 @@ impl Chunks {
     }
 }
 
-/// Replaces the bytes at `span` of a body, given as its chunks in order from
-/// offset 0, with `value`, passing the result to `push`: every other byte is
-/// kept, and chunks are sliced, not copied. `value` is moved in, not cloned:
-/// the first clone of a freshly built `Bytes` allocates.
+/// Replaces the bytes at `span` of a body, at least one, with `value`, and
+/// passes the result to `push`. `chunks` are the body's in order from offset
+/// 0. Every other byte is kept, and chunks are sliced, not copied.
 pub(crate) fn splice_chunks(
     chunks: impl Iterator<Item = Bytes>,
     span: &Range<u64>,
@@ -79,14 +78,6 @@ pub(crate) fn splice_chunks(
     for chunk in chunks {
         let end = start + chunk.len() as u64;
         if end <= span.start || start >= span.end {
-            // An empty span on a chunk boundary (`"model":""` cut between
-            // its quotes) overlaps no chunk: the value goes before the
-            // first chunk past it.
-            if start >= span.start
-                && let Some(value) = value.take()
-            {
-                push(value);
-            }
             push(chunk);
         } else {
             let head = span.start.saturating_sub(start) as usize;
@@ -104,12 +95,5 @@ pub(crate) fn splice_chunks(
             }
         }
         start = end;
-    }
-    // An empty span at the very end (failover's sent bytes ending inside
-    // `"model":""`): the value goes last.
-    if start == span.start
-        && let Some(value) = value.take()
-    {
-        push(value);
     }
 }

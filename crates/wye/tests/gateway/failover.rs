@@ -194,8 +194,10 @@ async fn other_failures_and_large_bodies_are_answered_as_they_are() {
 }
 
 #[tokio::test]
-async fn failover_gives_the_model_each_upstreams_prefix() {
+async fn failover_names_the_model_as_each_upstream_does() {
     let named = |prefix: &str| BODY.replace("claude-", &format!("{prefix}claude-"));
+    let alias = "[[aliases]]\nname = \"coding\"\nmodel = \"claude-opus-5-5\"\n";
+    let aliased = BODY.replace("claude-opus-5-5", "coding");
     // The provider, its own setting, and the prefix a name gets there.
     let anthropic = ("anthropic", "", "");
     let bedrock = ("bedrock", "", "anthropic.");
@@ -207,11 +209,13 @@ async fn failover_gives_the_model_each_upstreams_prefix() {
             format!("{}\n{extra}", lines(provider, addr))
         };
         let config = two_upstreams(1024, &entry(first, a), &entry(second, b));
-        let h = launch(&config, key("key-a")).await;
-        h.send_ok(BODY).await;
-        assert_eq!(seen_a.recv().await.unwrap(), named(first.2));
-        assert_eq!(seen_b.recv().await.unwrap(), named(second.2));
-        assert_eq!(h.usage_record().await["upstream"], "b");
+        let h = launch(&format!("{config}\n{alias}"), key("key-a")).await;
+        for sent in [BODY.to_owned(), aliased.clone()] {
+            h.send_ok(sent).await;
+            assert_eq!(seen_a.recv().await.unwrap(), named(first.2));
+            assert_eq!(seen_b.recv().await.unwrap(), named(second.2));
+            assert_eq!(h.usage_record().await["upstream"], "b");
+        }
     }
 }
 

@@ -648,9 +648,8 @@ fn held_len(api: Api, output_ceiling: Option<u64>, body: &[u8]) -> usize {
     let mut probe = admission::scanner(api, output_ceiling);
     probe.feed(body);
     probe
-        .model_span()
-        .and_then(|span| usize::try_from(span.end + 1).ok())
-        .filter(|&end| end <= body.len())
+        .model_pair()
+        .and_then(|pair| usize::try_from(pair.end).ok())
         .unwrap_or(body.len())
 }
 

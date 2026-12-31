@@ -12,9 +12,8 @@
 //! field is optional) none at all, fails the body, which aborts the upstream
 //! request before the provider sees a complete request.
 //!
-//! The same hold resolves model aliases (spliced in place) and finds where
-//! `model` is, so each attempt can send it with its upstream's prefix
-//! ([`chunks`]).
+//! The same hold finds where the body names its model, so each attempt can
+//! name it as its upstream does ([`chunks`]).
 
 use std::{
     ops::Range,
@@ -43,7 +42,7 @@ use crate::{
 mod chunks;
 
 /// The client's body, bounded by `server.max_request_body_bytes`: the limit
-/// counts what the client sent, not a `model` spliced in.
+/// counts what the client sent, not a name spliced in.
 pub(crate) type ClientBody = Limited<Incoming>;
 
 /// The least a held chunk counts against the hold and failover budgets.
@@ -153,32 +152,20 @@ impl Hold {
     }
 
     /// Streams the rest of the body unchecked. For a request held only to
-    /// resolve an alias or find the model for a provider's own id: the
-    /// repeated-`model` check protects permissions, and lexing the rest
-    /// costs CPU per uploaded MB.
+    /// name its model in another way: the repeated-`model` check protects
+    /// permissions, and lexing the rest costs CPU per uploaded MB.
     pub(crate) fn skip_rest_check(&mut self) {
         self.check_rest = false;
     }
 
-    /// Replaces the value of `model` with `model` in the held bytes, keeping
-    /// every other byte, and returns how many bytes longer the body became
-    /// (negative when shorter). Chunks are sliced, not copied, and `model` is
-    /// shared. `None` if the model's position is unknown.
-    pub(crate) fn splice_model(&mut self, model: Bytes) -> Option<i64> {
-        let span = self.scanner.model_span()?;
-        Some(self.splice(&span, model))
+    /// Where the body as received has its `"model": "…"`.
+    pub(crate) fn model_pair(&self) -> Option<Range<u64>> {
+        self.scanner.model_pair()
     }
 
-    /// Where the client's `model` value is in the body as received.
-    pub(crate) fn model_span(&self) -> Option<Range<u64>> {
-        self.scanner.model_span()
-    }
-
-    /// Replaces the held bytes at `span` with `value`; returns the change in
-    /// length. The hold covers every byte of `span`: it stopped right after
-    /// the model's value.
-    fn splice(&mut self, span: &Range<u64>, value: Bytes) -> i64 {
-        let delta = value.len() as i64 - (span.end - span.start) as i64;
+    /// Replaces the held bytes at `span` with `value`. The hold covers every
+    /// byte of `span`: it stopped right after the model's value.
+    fn splice(&mut self, span: &Range<u64>, value: Bytes) {
         let before = self.chunks.charged();
         let mut out = Chunks::default();
         splice_chunks(std::iter::from_fn(|| self.chunks.pop()), span, value, |c| {
@@ -186,7 +173,6 @@ impl Hold {
         });
         self.chunks = out;
         recharge(&mut self.budget, before, self.chunks.charged());
-        delta
     }
 }
 
@@ -279,9 +265,9 @@ impl<B> RequestBody<B> {
         }
     }
 
-    /// Replaces the bytes at `span` (the model's value) with `value` before
-    /// anything was sent; `false` when the body was not held, so the model's
-    /// position is unknown.
+    /// Replaces the bytes at `span`, where the body names its model, with
+    /// `value` before anything was sent; `false` when the body was not held,
+    /// so nobody knows where that is.
     pub(crate) fn splice(&mut self, span: &Range<u64>, value: Bytes) -> bool {
         let Some(hold) = self.hold.as_mut() else {
             return false;

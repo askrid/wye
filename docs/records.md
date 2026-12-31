@@ -64,7 +64,6 @@ A field that has nothing to say is left out. No record has a prompt, an answer o
 | `cancelled` | The caller left before the end |
 | `refused` | Wye refused the request, or had too many at once |
 | `upstream_error` | The provider couldn't be reached or didn't answer, and the caller got a 502 or 504 |
-| `gateway_error` | A mistake in Wye itself |
 
 ## Model, tokens and cost
 

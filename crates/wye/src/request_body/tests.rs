@@ -35,17 +35,13 @@ async fn holds_only_until_the_model_then_replays_everything() {
 }
 
 /// Every way to cut the body into up to three chunks: the spliced body
-/// differs from the original only in the model's value, and the hold
+/// differs from the original only where it names its model, and the hold
 /// budget ends at zero.
 #[tokio::test]
 async fn splicing_the_model_keeps_every_other_byte_under_any_chunking() {
-    let body = r#"{"model":"coding-default","stream":true,"messages":[]}"#;
-    for (to, want_delta) in [
-        ("claude-opus-5-5", 1i64),
-        ("m", -13),
-        ("claude-sonnet-5-5-x", 5),
-    ] {
-        let want = body.replace("coding-default", to);
+    let body = r#"{"model" : "coding","stream":true,"messages":[]}"#;
+    for to in [r#""model":"claude-opus-5-5""#, r#""m":1"#] {
+        let want = body.replace(r#""model" : "coding""#, to);
         for a in 1..body.len() {
             for b in a..body.len() {
                 let parts: Vec<&str> = [&body[..a], &body[a..b], &body[b..]]
@@ -54,42 +50,18 @@ async fn splicing_the_model_keeps_every_other_byte_under_any_chunking() {
                     .collect();
                 let budget = Gauge::default();
                 let mut client = Client::of(&parts);
-                let mut held = hold_until_model(&mut client, Api::Messages, &budget, 1 << 20, None)
+                let held = hold_until_model(&mut client, Api::Messages, &budget, 1 << 20, None)
                     .await
                     .unwrap();
-                assert_eq!(held.splice_model(Bytes::from(to)), Some(want_delta));
-                let got = collect(RequestBody::after_hold(held, client))
-                    .await
-                    .unwrap();
+                let pair = held.model_pair().unwrap();
+                let mut spliced = RequestBody::after_hold(held, client);
+                assert!(spliced.splice(&pair, Bytes::from(to)));
+                let got = collect(spliced).await.unwrap();
                 assert_eq!(got, want, "cuts at {a}, {b}");
                 assert_eq!(budget.current(), 0, "cuts at {a}, {b}");
             }
         }
     }
-}
-
-#[test]
-fn an_empty_value_is_spliced_at_any_cut() {
-    let body = r#"{"model":"","stream":true}"#;
-    let at = body.find(r#""""#).unwrap() as u64 + 1;
-    for cut in 1..body.len() {
-        let (head, tail) = body.as_bytes().split_at(cut);
-        let chunks = [Bytes::from_static(head), Bytes::from_static(tail)];
-        let mut out = Vec::new();
-        let prefix = Bytes::from_static(b"anthropic.");
-        splice_chunks(chunks.into_iter(), &(at..at), prefix, |c| out.push(c));
-        assert_eq!(
-            out.concat(),
-            br#"{"model":"anthropic.","stream":true}"#,
-            "cut at {cut}"
-        );
-    }
-    // The chunks end at the span: failover's sent bytes, before the rest.
-    let head = Bytes::from_static(&body.as_bytes()[..at as usize]);
-    let mut out = Vec::new();
-    let prefix = Bytes::from_static(b"anthropic.");
-    splice_chunks(std::iter::once(head), &(at..at), prefix, |c| out.push(c));
-    assert_eq!(out.concat(), br#"{"model":"anthropic."#);
 }
 
 #[tokio::test]
