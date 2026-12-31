@@ -168,7 +168,7 @@ impl<'a, E: Env> Start<'a, E> {
         let service = &self.service;
         if let Some(stopping) = self.stopping {
             eprintln!(
-                "Restarting the gateway. Answers in progress have up to {} to finish.",
+                "Restarting the gateway. It waits up to {} for answers in progress.",
                 grace(stopping)
             );
         }
@@ -284,7 +284,7 @@ pub fn stop(env: &impl Env) -> Result<Exit, Error> {
         return Ok(Exit::Done);
     };
     eprintln!(
-        "Stopping the gateway. Answers in progress have up to {} to finish.",
+        "Stopping the gateway. It waits up to {} for answers in progress.",
         grace(stopping)
     );
     run_all(&service.manager.stop(&uid()?), Duration::ZERO)?;
@@ -327,7 +327,7 @@ pub fn status(env: &impl Env) -> Result<Exit, Error> {
         }
         (Ok(()), None) => say!("Wye runs at {url}."),
         (Err(why), _) if installed => {
-            say!("Wye was started, but isn't running ({why}). `wye start` starts it again.");
+            say!("Wye was started, but doesn't answer ({why}). `wye start` starts it again.");
             if let Some(line) = messages::last(&log) {
                 say!("Its last message:\n  {line}");
             }

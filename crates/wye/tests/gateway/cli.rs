@@ -806,6 +806,17 @@ fn the_defaults_work_on_a_fresh_home() {
         "{}",
         err(&named)
     );
+    // The home folder can hold keys, and is yours alone. A container has to
+    // read the other as another user.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |dir: &Path| std::fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+        let ordinary = setup.repo.join("ordinary");
+        std::fs::create_dir(&ordinary).unwrap();
+        assert_eq!(mode(&setup.home.join(".wye")), 0o700);
+        assert_eq!(mode(&setup.repo.join("other")), mode(&ordinary));
+    }
     let printed = printed.into_inner();
     assert!(!printed.contains("/blob/main/"), "{printed}");
 }
@@ -832,7 +843,7 @@ fn a_shared_gateway_starts_with_two_commands() {
         next.contains("     wye token alice -c wye.toml\n"),
         "{next}"
     );
-    assert!(next.contains("     wye check -c wye.toml\n"), "{next}");
+    assert!(next.ends_with("/docs/server/\n"), "{next}");
     let checked = err(&run(&["check", "--offline", "-c", "wye.toml"]));
     assert!(checked.contains("`wye token <name>`"), "{checked}");
 

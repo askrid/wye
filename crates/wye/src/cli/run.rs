@@ -260,7 +260,7 @@ fn offer_to_start(why: &str, env: &impl Env) -> Result<(), Error> {
     }
     // What would keep it from starting comes before the question.
     let start = Start::new(env)?;
-    let question = "Wye isn't running yet. Start it in the background, now and at every login?";
+    let question = "Wye isn't running. Start it in the background, now and at every login?";
     if !ask(&mut input.lock(), question)? {
         return Err(
             "a program needs a gateway to go through. `wye serve` runs one in a terminal, \

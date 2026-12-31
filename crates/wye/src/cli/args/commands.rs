@@ -9,11 +9,7 @@ use super::{Command, Id, Opt};
 /// `-c, --config <path>`: the config a command reads, or `init` creates.
 const CONFIG: Opt = Opt {
     short: Some('c'),
-    ..Opt::value(
-        "config",
-        "path",
-        "The config (default: $WYE_HOME/wye.toml, or without one the defaults)",
-    )
+    ..Opt::value("config", "path", "The config (default: $WYE_HOME/wye.toml)")
 };
 
 /// A command with no arguments, options, or notes.
@@ -43,10 +39,10 @@ pub const COMMANDS: &[Command] = &[
                 "Where to keep the usage log, or - for stdout (default: $WYE_HOME/usage.jsonl)",
             ),
         ],
-        notes: "A change to the config applies within two seconds, except to `listen`. Each \
-                request adds one line of JSON to the usage log. At 64 MiB the log is \
-                renamed beside itself with the UTC time, and never deleted. Messages go \
-                to stderr.",
+        notes: "Without a config, the defaults apply. A change to the config applies within \
+                two seconds, except to `listen`. Each request adds one line of JSON to the \
+                usage log. At 64 MiB the log is renamed beside itself with the UTC time, \
+                and never deleted. Messages go to stderr.",
         ..BASE
     },
     Command {
@@ -86,7 +82,7 @@ pub const COMMANDS: &[Command] = &[
         notes: "Everything after the program's name goes to the program. claude, codex, \
                 goose and opencode get the address in their own ways, and any other \
                 program in ANTHROPIC_BASE_URL and OPENAI_BASE_URL. If the gateway isn't \
-                running yet, wye offers to start it. $WYE_URL names one on another machine, \
+                running, wye offers to start it. $WYE_URL names one on another machine, \
                 which must be https. Without $WYE_TOKEN the program sends its own login or \
                 key. The exit status is the program's.",
         missing: "what to start, as in `wye run claude`",

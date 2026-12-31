@@ -66,12 +66,21 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
     let path = files::config_path(parsed, env)?;
     let shared = parsed.flag("shared");
     let shown = files::tilde(&path, env);
-    write_new(&path, if shared { SHARED } else { OWN }).map_err(|why| format!("{shown}: {why}"))?;
-    // Commands find the config in the home directory by themselves.
+    let dir = files::config_dir(&path);
     let flag = match parsed.value("config") {
-        Some(path) => format!(" -c {path}"),
-        None => String::new(),
+        // An ordinary folder, since a container reads it as another user.
+        Some(path) => {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+            format!(" -c {path}")
+        }
+        // Commands find this one by themselves.
+        None => {
+            super::create_private_dir(dir)?;
+            String::new()
+        }
     };
+    write_new(&path, if shared { SHARED } else { OWN }).map_err(|why| format!("{shown}: {why}"))?;
     super::tell(&format!("Wrote {shown}\n{}", next(shared, &flag)));
     Ok(Exit::Done)
 }
@@ -98,12 +107,9 @@ fn next(shared: bool, flag: &str) -> String {
             format!("wye token alice{flag}"),
         ),
         (
-            "Set ANTHROPIC_API_KEY and OPENAI_API_KEY where the gateway runs, or delete the \
-             provider you don't use from the config. Then see whether it works:",
-            format!("wye check{flag}"),
-        ),
-        (
-            "Run it on a server:",
+            "Run it on a server that has your API keys in ANTHROPIC_API_KEY and \
+             OPENAI_API_KEY. If you use only one provider, delete the other from the config. \
+             This page shows how:",
             "https://askrid.github.io/wye/docs/server/".to_owned(),
         ),
     ]
@@ -122,12 +128,9 @@ fn next(shared: bool, flag: &str) -> String {
     out
 }
 
-/// Writes `text` to the new file `path`, and makes its directory if that is
-/// missing. A file that exists, or a link, stays as it is.
+/// Writes `text` to the new file `path`. A file that exists, or a link, stays
+/// as it is.
 fn write_new(path: &Path, text: &str) -> Result<(), String> {
-    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-        super::create_private_dir(dir)?;
-    }
     let mut file = std::fs::File::create_new(path).map_err(|e| match e.kind() {
         std::io::ErrorKind::AlreadyExists => "it exists already; -c names another".to_owned(),
         _ => e.to_string(),

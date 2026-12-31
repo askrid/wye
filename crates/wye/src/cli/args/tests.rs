@@ -120,7 +120,9 @@ fn help_shows_options_with_their_values() {
     assert!(help.starts_with("Run the gateway in the foreground.\n\nUsage: wye serve [options]\n"));
     assert!(
         help.contains(
-            "  -c, --config <path>       The config (default: $WYE_HOME/wye.toml, or without\n"
+            "  -c, --config <path>       The config (default: $WYE_HOME/wye.toml)\n      \
+             --usage-log <path>    Where to keep the usage log, or - for stdout\n                            \
+             (default: $WYE_HOME/usage.jsonl)\n"
         ),
         "{help}"
     );

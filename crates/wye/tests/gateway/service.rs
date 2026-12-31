@@ -209,7 +209,7 @@ fn a_gateway_is_started_shown_and_stopped() {
     let restarted = machine.says(&["start"], 0);
     assert!(
         restarted.starts_with(
-            "Restarting the gateway. Answers in progress have up to 30s to finish.\n\
+            "Restarting the gateway. It waits up to 30s for answers in progress.\n\
              Wye runs at <url> now, "
         ),
         "{restarted}"
@@ -232,7 +232,7 @@ fn a_gateway_is_started_shown_and_stopped() {
     let stopped = machine.says(&["stop"], 0);
     assert_eq!(
         stopped,
-        "Stopping the gateway. Answers in progress have up to 1m to finish.\n\
+        "Stopping the gateway. It waits up to 1m for answers in progress.\n\
          Wye is stopped, and won't start at login any more. Your config and logs are still in \
          ~/.wye.\n"
     );
@@ -342,7 +342,7 @@ fn a_gateway_that_does_not_come_up_says_why() {
     let status = machine.says(&["status"], 3);
     assert!(
         status.starts_with(
-            "Wye was started, but isn't running (<url>: nothing listens there). `wye start` \
+            "Wye was started, but doesn't answer (<url>: nothing listens there). `wye start` \
              starts it again.\n\
              Its last message:\n  20"
         ),
