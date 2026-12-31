@@ -24,8 +24,8 @@ pub struct Upstream {
     /// What goes in front of a model's name there: as written, else
     /// `anthropic.` on Bedrock.
     pub model_prefix: Option<ModelPrefix>,
-    /// The `anthropic-workspace-id` sent with every request; set exactly
-    /// for [`Provider::ClaudePlatformAws`].
+    /// The `anthropic-workspace-id` sent with every request, which decides
+    /// who pays; always set for [`Provider::ClaudePlatformAws`].
     pub workspace_id: Option<Box<str>>,
     /// `https`, or `http` to a loopback host.
     pub scheme: Scheme,

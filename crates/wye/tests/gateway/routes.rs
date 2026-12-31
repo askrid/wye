@@ -185,6 +185,38 @@ async fn claude_platform_on_aws_gets_a_bearer_key_and_the_workspace() {
     assert!(headers.get("x-api-key").is_none());
 }
 
+/// A key that isn't tied to one workspace bills the one a request names.
+#[tokio::test]
+async fn the_config_names_the_workspace_that_pays() {
+    let (handler, mut rx) = recording(|seen| seen.headers);
+    for (line, paying) in [
+        ("", None),
+        (
+            "workspace_id = \"wrkspc_operators\"",
+            Some("wrkspc_operators"),
+        ),
+    ] {
+        let h = Harness::single_route(
+            handler.clone(),
+            "",
+            &format!("id = \"anthropic\"\nprovider = \"anthropic\"\n{line}"),
+            UpstreamAuth::api_key("key").unwrap(),
+        )
+        .await;
+        let named = messages().header("anthropic-workspace-id", "wrkspc_callers");
+        read_body(h.send(named, "{}").await).await;
+        let headers = rx.recv().await.unwrap();
+        let workspace = headers.get("anthropic-workspace-id");
+        assert_eq!(workspace.map(|v| v.to_str().unwrap()), paying);
+    }
+    // The caller's own key, and so their own workspace.
+    let h = Harness::passthrough(handler).await;
+    let named = messages().header("anthropic-workspace-id", "wrkspc_callers");
+    read_body(h.send(named, "{}").await).await;
+    let headers = rx.recv().await.unwrap();
+    assert_eq!(headers["anthropic-workspace-id"], "wrkspc_callers");
+}
+
 #[tokio::test]
 async fn bedrock_gets_an_api_key_and_its_own_model_ids() {
     let (handler, mut rx) = recording(|seen| (seen.headers, seen.body));

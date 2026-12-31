@@ -138,10 +138,11 @@ pub(super) fn validate_routes(raw: Vec<RawUpstream>) -> Result<Routes, ConfigErr
     })
 }
 
-/// A Claude Platform on AWS workspace id (`wrkspc_01AbCd...`): sent as a
-/// header.
+/// The id of a workspace (`wrkspc_01AbCd...`), or on Bedrock of a project
+/// (`proj_5d5yk...`): sent as a header.
 fn is_workspace_id(id: &str) -> bool {
-    id.strip_prefix("wrkspc_").is_some_and(|rest| {
+    let rest = id.strip_prefix("wrkspc_").or(id.strip_prefix("proj_"));
+    rest.is_some_and(|rest| {
         (1..=64).contains(&rest.len()) && rest.bytes().all(|b| b.is_ascii_alphanumeric())
     })
 }
@@ -161,23 +162,24 @@ fn validate_upstream(
     id: &str,
 ) -> Result<Upstream, ConfigError> {
     let workspace_id = match (provider, raw.workspace_id) {
-        (Provider::ClaudePlatformAws, Some(ws)) if is_workspace_id(&ws) => Some(ws.into()),
-        (Provider::ClaudePlatformAws, Some(_)) => {
-            return Err(ConfigError::Invalid(
-                "workspace_id must be wrkspc_ followed by letters and digits",
-            ));
-        }
         (Provider::ClaudePlatformAws, None) => {
             return Err(ConfigError::Invalid(
                 "claude-platform-aws needs workspace_id: every request names its workspace",
             ));
         }
-        (_, Some(_)) => {
+        (_, None) => None,
+        (Provider::OpenAi, Some(_)) => {
             return Err(ConfigError::Invalid(
-                "workspace_id belongs to provider \"claude-platform-aws\" only",
+                "workspace_id is for Anthropic's API: an OpenAI key has its own project",
             ));
         }
-        (_, None) => None,
+        (_, Some(ws)) if is_workspace_id(&ws) => Some(ws.into()),
+        (_, Some(_)) => {
+            return Err(ConfigError::Invalid(
+                "workspace_id must be wrkspc_, or proj_ for a project of Bedrock's, followed by \
+                 letters and digits",
+            ));
+        }
     };
     let models = match raw.models {
         None => None,

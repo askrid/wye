@@ -413,9 +413,7 @@ impl Explanation {
             api::unversioned(path)
         ));
         if let Some(workspace) = &upstream.workspace_id {
-            self.step(format!(
-                "workspace: anthropic-workspace-id {workspace} (Claude Platform on AWS)"
-            ));
+            self.step(format!("workspace: {workspace}, as anthropic-workspace-id"));
         }
         let header = upstream.provider.key_header();
         self.step(match &upstream.provider_key {

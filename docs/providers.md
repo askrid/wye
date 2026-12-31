@@ -107,7 +107,7 @@ When you add or remove a provider, or change its `id`, `models` or `weight`, som
 
 ## The providers
 
-- **`anthropic`** is Anthropic, or with a `base_url` any service that has its API. Wye sends the key as `x-api-key`. In Wye 0.2, an entry without `provider` is this one.
+- **`anthropic`** is Anthropic, or with a `base_url` any service that has its API. Wye sends the key as `x-api-key`. If your key isn't tied to a workspace, set `workspace_id`, which Wye 0.2 doesn't have here. In 0.2, an entry without `provider` is this one.
 - **`openai`** is OpenAI, or with a `base_url` any service that has its Responses or Chat Completions API. Wye sends the key as `Authorization: Bearer`.
 - **`claude-platform-aws`** needs the address with your region, a workspace id, and an API key from the AWS Console. AWS also has short-term keys, but they end after 12 hours at most, and Wye reads a key only when it starts.
 - **`bedrock`** takes a Bedrock API key and one of two addresses. AWS [recommends](https://docs.aws.amazon.com/bedrock/latest/userguide/endpoints.html) `https://bedrock-runtime.<region>.amazonaws.com/anthropic`. A model's name says there where it may run, so set `model_prefix = "us.anthropic."` for the US, or `"global.anthropic."` for anywhere. `https://bedrock-mantle.<region>.api.aws/anthropic` needs no `model_prefix`, but [doesn't have](https://docs.aws.amazon.com/bedrock/latest/userguide/models-endpoint-availability.html) Opus 5.6, Sonnet 5.6 and Fable 5.2. Wye 0.2 can use only this address. [Neither has](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-5.html) web search, web fetch or code execution.

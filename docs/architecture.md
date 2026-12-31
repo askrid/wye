@@ -70,8 +70,7 @@ Everything else is passed on byte for byte. Adding to this list is a design deci
 - **`model`**, for an alias or a provider's `model_prefix`. The new name replaces the old one in place, and `content-length` follows.
 - **The address**, `host`, and headers that concern only one connection.
 - **`accept-encoding`** becomes `identity`. Anthropic would otherwise answer with Brotli, which hides the token counts. An answer gets 10 to 30 KB larger that way. Unpacking a copy would cost about as much CPU per event as everything else together.
-- **The credential.** With a provider key, Wye puts it in place of the caller's, and a provider without a key gets no credential. It also drops `openai-organization` and `openai-project`, which would choose who pays, and from the answer the headers that name your account.
-- **`anthropic-workspace-id`**, for Claude Platform on AWS.
+- **The credential.** With a provider key, Wye puts it in place of the caller's, and a provider without a key gets no credential. It also drops the headers that choose who pays, adds the config's `workspace_id`, and takes the headers that name your account out of the answer.
 
 Other headers go on to the provider, including what a proxy in front of Wye has added.
 
@@ -187,7 +186,7 @@ Several agents first ask for paths that Wye doesn't have, such as `/props` or `/
 
 ## What differs between providers
 
-The enum `config::Provider` holds it. Anthropic and Bedrock take the key as `x-api-key`, Claude Platform on AWS and OpenAI as `Authorization`. Only Claude Platform on AWS wants a workspace, and only Bedrock has a `model_prefix` by default.
+The enum `config::Provider` holds it. Anthropic and Bedrock take the key as `x-api-key`, Claude Platform on AWS and OpenAI as `Authorization`. Only Claude Platform on AWS always needs a workspace, and only Bedrock has a `model_prefix` by default.
 
 Bedrock has two endpoints, `bedrock-mantle` and `bedrock-runtime`, and both speak the Messages API. The default prefix, `anthropic.`, is what the first wants. At the second, most names also say where a request may run, such as `us.anthropic.claude-opus-5-6`. If a name for Bedrock doesn't begin with `claude-`, Wye takes it for one of Bedrock's own and leaves it alone.
 

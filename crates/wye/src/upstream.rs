@@ -11,9 +11,10 @@
 //! - the URI and `host`, for the upstream's;
 //! - hop-by-hop headers, removed;
 //! - `accept-encoding`, always `identity`;
-//! - the credential headers, with `openai-organization` and
-//!   `openai-project`, unless the caller's own credential goes on;
-//! - `anthropic-workspace-id`, for Claude Platform on AWS;
+//! - the credential headers, and those that choose what a key bills
+//!   (`anthropic-workspace-id`, `openai-organization`, `openai-project`),
+//!   unless the caller's own credential goes on;
+//! - `anthropic-workspace-id`, for the config's `workspace_id`;
 //! - `content-length`, after a `model` rewrite.
 //!
 //! On the response: hop-by-hop headers, and, with a provider key, the ones
@@ -74,16 +75,18 @@ type UpstreamClient = Client<
     ScannedBody<ScannedBody<Refusing<SendBody>, UpgradeScanner>, PromptScanner>,
 >;
 
+/// These choose what a key bills, when it could bill more than one workspace,
+/// organization or project: the operator's config decides that, not the
+/// caller.
 const WORKSPACE_ID: HeaderName = HeaderName::from_static("anthropic-workspace-id");
-/// Choose which organization or project an OpenAI key bills: the operator's
-/// key decides that, not the caller.
 const OPENAI_ORGANIZATION: HeaderName = HeaderName::from_static("openai-organization");
 const OPENAI_PROJECT: HeaderName = HeaderName::from_static("openai-project");
-/// Response headers that name the provider key's organization or project:
-/// the operator's account, which a gateway token's holder has no business
-/// knowing. In passthrough the account is the caller's own, so they stay.
-const ACCOUNT_HEADERS: [HeaderName; 3] = [
+/// Response headers that name the account of the provider key: the
+/// operator's, which a gateway token's holder has no business knowing. In
+/// passthrough the account is the caller's own, so they stay.
+const ACCOUNT_HEADERS: [HeaderName; 4] = [
     HeaderName::from_static("anthropic-organization-id"),
+    WORKSPACE_ID,
     OPENAI_ORGANIZATION,
     OPENAI_PROJECT,
 ];
@@ -134,7 +137,7 @@ const CONNECTION_WINDOW: u32 = (1 << 31) - 1;
 pub(crate) struct Upstream {
     /// The route's name for it, in usage records.
     pub(crate) id: Arc<str>,
-    /// `anthropic-workspace-id` for Claude Platform on AWS, built once.
+    /// The config's `workspace_id`, sent as `anthropic-workspace-id`.
     workspace: Option<HeaderValue>,
     /// Who serves it, for the usage record.
     pub(crate) provider: config::Provider,
@@ -234,6 +237,7 @@ impl Upstream {
             for name in [
                 AUTHORIZATION,
                 X_API_KEY,
+                WORKSPACE_ID,
                 OPENAI_ORGANIZATION,
                 OPENAI_PROJECT,
             ] {

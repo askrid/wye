@@ -502,44 +502,39 @@ fn a_provider_on_this_machine_needs_no_key() {
 }
 
 #[test]
-fn claude_platform_on_aws_needs_a_workspace() {
-    let entry = |extra: &str| {
+fn a_workspace_is_named_where_the_provider_takes_one() {
+    let entry = |provider: &str, workspace: Option<&str>| {
+        let workspace = workspace.map_or(String::new(), |id| format!("workspace_id = \"{id}\"\n"));
         format!(
-            "[[upstreams]]\nid = \"aws\"\n{extra}\n\
+            "[[upstreams]]\nprovider = \"{provider}\"\n{workspace}\
              base_url = \"https://aws-external-anthropic.us-west-2.api.aws\"\nprovider_key = {{ env = \"K\" }}\n"
         )
     };
-    let ok = parse_upstreams(&entry(
-        "provider = \"claude-platform-aws\"\nworkspace_id = \"wrkspc_01AbCdEf23GhIj\"",
-    ))
-    .unwrap();
-    let upstream = &anthropic(&ok).upstreams()[0];
-    assert_eq!(upstream.provider, Provider::ClaudePlatformAws);
-    assert_eq!(
-        upstream.workspace_id.as_deref(),
-        Some("wrkspc_01AbCdEf23GhIj")
-    );
-    let refused = [
-        ("provider = \"claude-platform-aws\"", "needs workspace_id"),
+    for (provider, workspace) in [
+        ("claude-platform-aws", Some("wrkspc_01AbCdEf23GhIj")),
+        ("anthropic", Some("wrkspc_01AbCdEf23GhIj")),
+        ("anthropic", None),
+        ("bedrock", Some("proj_5d5ykleja6cwpirysbb7")),
+    ] {
+        let config = parse_upstreams(&entry(provider, workspace)).unwrap();
+        let upstream = &anthropic(&config).upstreams()[0];
+        assert_eq!(upstream.workspace_id.as_deref(), workspace, "{provider}");
+    }
+    for (provider, workspace, expected) in [
+        ("claude-platform-aws", None, "needs workspace_id"),
+        ("claude-platform-aws", Some("ws-1"), "must be wrkspc_"),
+        ("anthropic", Some("wrkspc_a-b"), "must be wrkspc_"),
         (
-            "provider = \"claude-platform-aws\"\nworkspace_id = \"ws-1\"",
-            "wrkspc_ followed by",
+            "openai",
+            Some("proj_1"),
+            "an OpenAI key has its own project",
         ),
-        (
-            "provider = \"anthropic\"\nworkspace_id = \"wrkspc_1\"",
-            "claude-platform-aws\" only",
-        ),
-        (
-            "provider = \"bedrock\"\nworkspace_id = \"wrkspc_1\"",
-            "claude-platform-aws\" only",
-        ),
-    ];
-    for (extra, expected) in refused {
-        let err = parse_upstreams(&entry(extra))
+    ] {
+        let err = parse_upstreams(&entry(provider, workspace))
             .map(|_| ())
             .unwrap_err()
             .to_string();
-        assert!(err.contains(expected), "{extra}: {err}");
+        assert!(err.contains(expected), "{provider}, {workspace:?}: {err}");
     }
 }
 

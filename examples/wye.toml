@@ -48,7 +48,9 @@ provider_key = { env = "ANTHROPIC_API_KEY" }
 # on your own machine and without `[auth]`. One entry for each API can have it,
 # if it shares no model with the others.
 #forward_caller_credential = true
-# Your workspace, which `claude-platform-aws` needs and the others don't take.
+# The workspace that pays, whatever a caller asks for. `claude-platform-aws`
+# always needs one, and `anthropic` if the key isn't tied to a workspace. With
+# `bedrock` it's a project (`proj_...`). `openai` doesn't take one.
 #workspace_id = "wrkspc_01AbCdEf23GhIj"
 # The models it serves, by name or by how the name begins. An entry without this
 # gets [the models that no other

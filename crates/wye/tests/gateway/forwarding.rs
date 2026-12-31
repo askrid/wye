@@ -77,9 +77,10 @@ async fn forward_caller_credential_keeps_caller_headers() {
     assert!(headers.get("x-api-key").is_none());
 }
 
-/// Response headers naming the provider key's organization and project.
-const ACCOUNT_HEADERS: [&str; 3] = [
+/// Response headers naming the provider key's account.
+const ACCOUNT_HEADERS: [&str; 4] = [
     "anthropic-organization-id",
+    "anthropic-workspace-id",
     "openai-organization",
     "openai-project",
 ];
@@ -302,9 +303,10 @@ async fn a_provider_without_a_key_gets_no_credential() {
     let parsed = Config::from_toml_str(&text).unwrap();
     let resources = Resources::resolve(&parsed, std::path::Path::new(".")).unwrap();
     let h = Harness::launch_config(&text, resources, hits).await;
-    const NOT_SENT: [&str; 4] = [
+    const NOT_SENT: [&str; 5] = [
         "authorization",
         "x-api-key",
+        "anthropic-workspace-id",
         "openai-organization",
         "openai-project",
     ];
