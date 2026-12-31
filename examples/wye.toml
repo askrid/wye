@@ -68,6 +68,12 @@ base_url = "https://api.anthropic.com"
 # always needs one, and `anthropic` if the key isn't tied to a workspace. With
 # `bedrock` it's a project (`proj_...`). `openai` and `vertex` don't take one.
 #workspace_id = "wrkspc_01AbCdEf23GhIj"
+# Headers to add to every request, in place of the caller's. A value is text, or
+# comes from a variable, a file or a command, as a key does. [Another gateway in
+# front of the
+# provider](https://askrid.github.io/wye/docs/providers/#extra-headers) may need
+# one.
+#headers = { x-team = "search", x-gateway-token = { env = "GATEWAY_TOKEN" } }
 # The models it serves, by name or by how the name begins. An entry without this
 # gets [the models that no other
 # lists](https://askrid.github.io/wye/docs/providers/#models-from-several-providers).

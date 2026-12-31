@@ -340,6 +340,18 @@ fn every_setting_that_differs_is_listed() {
         between(&[&command("echo one")], &[&command("echo one")]),
         [""; 0]
     );
+    // Neither is a header's value shown.
+    let headers = |lines: &str| format!("{A}\nheaders = {{ {lines} }}");
+    let old = headers("x-kept = \"a\", x-next = \"sk-SECRET\", x-old = \"a\"");
+    let new = headers("X-Kept = \"a\", x-next = { env = \"NEXT\" }, x-new = \"sk-SECRET\"");
+    assert_eq!(
+        between(&[&old], &[&new]),
+        [
+            "changes: upstreams \"a\" headers: x-next changed",
+            "changes: upstreams \"a\" headers: x-old removed",
+            "changes: upstreams \"a\" headers: x-new added",
+        ]
+    );
 
     let with =
         |section: &str| Config::from_toml_str(&format!("{section}\n[[upstreams]]\n{A}\n")).unwrap();

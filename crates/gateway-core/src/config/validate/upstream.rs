@@ -2,6 +2,9 @@
 //! provider speaks, Anthropic Messages or OpenAI Responses and Chat
 //! Completions.
 
+use std::collections::BTreeMap;
+
+use http::{HeaderMap, HeaderName, HeaderValue};
 use serde::{
     Deserialize, Deserializer,
     de::{MapAccess, Unexpected, Visitor, value::MapAccessDeserializer},
@@ -24,6 +27,8 @@ pub(super) struct RawUpstream {
     workspace_id: Option<String>,
     base_url: Option<String>,
     provider_key: Option<RawProviderKey>,
+    #[serde(default)]
+    headers: BTreeMap<String, RawHeader>,
     ca_file: Option<PathBuf>,
     connect_timeout: Option<String>,
     response_header_timeout: Option<String>,
@@ -63,6 +68,86 @@ impl<'de> Deserialize<'de> for RawProviderKey {
         }
         deserializer.deserialize_any(Source)
     }
+}
+
+/// What a header says, or the source of what it says.
+#[derive(Deserialize)]
+#[serde(
+    untagged,
+    expecting = "a header's value is \"text\", { env = \"NAME\" }, { file = \"path\" } or \
+                 { command = \"...\" }"
+)]
+enum RawHeader {
+    Plain(String),
+    Secret(RawSecret),
+}
+
+/// The most headers that an entry can add.
+const MAX_HEADERS: usize = 16;
+
+/// Headers that belong to a single request, as [`HOP_BY_HOP`] does to a
+/// connection: one value from the config would be wrong for some, or for all.
+const PER_REQUEST: [&str; 8] = [
+    "accept-encoding",
+    "anthropic-beta",
+    "anthropic-version",
+    "content-encoding",
+    "content-length",
+    "content-type",
+    "host",
+    "openai-beta",
+];
+
+/// The `headers` of an entry.
+fn validate_headers(
+    raw: BTreeMap<String, RawHeader>,
+) -> Result<HeaderMap<HeaderText>, ConfigError> {
+    if raw.len() > MAX_HEADERS {
+        return Err(ConfigError::Invalid(
+            "headers: an upstream takes at most 16",
+        ));
+    }
+    let mut headers = HeaderMap::with_capacity(raw.len());
+    for (written, value) in raw {
+        let located = |error| ConfigError::Header {
+            name: written.clone(),
+            error: Box::new(error),
+        };
+        let (name, text) = validate_header(&written, value).map_err(located)?;
+        if headers.insert(name, text).is_some() {
+            return Err(located(ConfigError::Invalid(
+                "it's there twice, since upper and lower case are the same in a header's name",
+            )));
+        }
+    }
+    Ok(headers)
+}
+
+/// The header that the config calls `written`, and its value.
+fn validate_header(
+    written: &str,
+    value: RawHeader,
+) -> Result<(HeaderName, HeaderText), ConfigError> {
+    let name: HeaderName = written
+        .parse()
+        .map_err(|_| ConfigError::Invalid("HTTP doesn't allow this name"))?;
+    if HOP_BY_HOP.contains(&name) || PER_REQUEST.contains(&name.as_str()) {
+        return Err(ConfigError::Invalid(
+            "it belongs to a single request or connection, so the config can't set it",
+        ));
+    }
+    let text = match value {
+        RawHeader::Plain(text) => {
+            let mut value = HeaderValue::from_str(&text).map_err(|_| {
+                ConfigError::Invalid("the value has a line break or another control character")
+            })?;
+            // Someone may have put a token here all the same.
+            value.set_sensitive(true);
+            HeaderText::Plain(value)
+        }
+        RawHeader::Secret(secret) => HeaderText::Secret(validate_secret(secret, "value")?),
+    };
+    Ok((name, text))
 }
 
 /// The routes `[[upstreams]]` make: each entry in the route of its
@@ -369,6 +454,7 @@ fn validate_upstream(
         authority,
         path_prefix,
         provider_key,
+        headers: validate_headers(raw.headers)?,
         ca_file: match raw.ca_file {
             Some(path) if path.as_os_str().is_empty() => {
                 return Err(ConfigError::Empty("ca_file"));

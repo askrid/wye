@@ -147,6 +147,22 @@ The command runs in `sh`, in the folder of the config, and has a minute to end. 
 
 If the command fails while the gateway runs, the old key stays in use and Wye tries again after a minute. The gateway's messages say why. `wye check` runs the command too, and tells you whether it printed a key. Wye 0.2 takes a key only from a variable or a file.
 
+## Extra headers
+
+Another gateway between Wye and the provider may need a header besides the key. `headers` adds one to every request for that provider. Cloudflare's AI Gateway, for example, [has a token of its own](https://developers.cloudflare.com/ai-gateway/configuration/authentication/). In its address, `app` and `main` stand here for your account and your gateway:
+
+```toml wye.toml
+[[upstreams]]
+provider = "anthropic"
+base_url = "https://gateway.ai.cloudflare.com/v1/app/main/anthropic"
+provider_key = { env = "ANTHROPIC_API_KEY" }
+headers = { cf-aig-authorization = { env = "CF_AIG_AUTHORIZATION" } }
+```
+
+The variable holds the whole value, which is the word `Bearer`, a space and the token. I know this gateway only from its documentation and haven't tried it with Wye yet.
+
+A value that isn't secret can stand in the config itself, as in `headers = { x-team = "search" }`. A secret can also come from a file or [a command](#a-key-from-a-command), as a key does. If a caller sends a header of the same name, the one in the config replaces it. Some headers differ from request to request, such as `host` and `anthropic-beta`, so Wye doesn't let a config set them. Wye 0.2 has no `headers`.
+
 ## Claude on Google Cloud
 
 Vertex AI, which Google now calls Agent Platform, has Claude at an address with your project and a location in it, here `app` and `global`. I've tried it only with a stand-in so far, which got the same requests from Wye as from Anthropic's own client for Vertex AI.

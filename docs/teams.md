@@ -179,7 +179,7 @@ wye check --offline -c wye.toml --against old.toml
 
 `wye check` runs the [policy tests](commands.md#wye-check) next to the config, each a request with the answer the gateway should give. `--against` lists every setting that differs from the config on `main`. If the config names a `jwks_file`, compare it with a checkout of `main` in another folder, because Wye looks for that file next to each config. The command exits with 1 if a test fails, and with 3 if the change lets anyone do more, or sends requests or usage records to an address that got none before. Wye 0.2 has `wye policy-test` and `wye policy-diff` for this.
 
-Someone should still read every change to this file. A line that begins with `changes:` can matter too, though the exit status stays 0. Another `provider_key` or `workspace_id` decides who pays, a `provider_key` can be a command that runs on the gateway's machine, and whoever made the certificates in a `ca_file` can read the traffic. For `[[aliases]]`, `[pricing]` and the other optional sections, `wye check` says that they differ, but not how.
+Someone should still read every change to this file. A line that begins with `changes:` can matter too, though the exit status stays 0. Another `provider_key` or `workspace_id` decides who pays, and so can one of the `headers`. Keys and headers can come from a command that runs on the gateway's machine, and whoever made the certificates in a `ca_file` can read the traffic. For `[[aliases]]`, `[pricing]` and the other optional sections, `wye check` says that they differ, but not how.
 
 Once the new file is on the server, the gateway [uses it by itself](config.md).
 

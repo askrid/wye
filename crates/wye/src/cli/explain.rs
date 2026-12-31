@@ -483,7 +483,7 @@ impl Explanation {
     }
 
     /// Where the request goes, with the method if only one is served there,
-    /// what changes in its body, and the credential it carries.
+    /// what changes in its body, and the credential and headers that it gets.
     fn upstream(
         &mut self,
         upstream: &Upstream,
@@ -514,6 +514,10 @@ impl Explanation {
             ProviderKey::None => "credential: none, for a provider on this machine".into(),
             ProviderKey::Secret(source) => format!("credential: the key from {source}"),
         });
+        if !upstream.headers.is_empty() {
+            let names: Vec<_> = upstream.headers.keys().map(HeaderName::as_str).collect();
+            self.step(format!("headers: {}, from the config", names.join(", ")));
+        }
     }
 
     /// The price of the model the body names.

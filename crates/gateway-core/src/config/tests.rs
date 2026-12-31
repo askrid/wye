@@ -184,6 +184,24 @@ fn an_error_does_not_repeat_what_may_be_a_secret() {
             "line 3: unknown field `api_key`",
         ),
         (
+            upstream("headers = { x-team = [\"SECRET\"] }"),
+            "line 3: a header's value is \"text\", { env = \"NAME\" }, { file = \"path\" } or \
+             { command = \"...\" } in `upstreams.headers.x-team`",
+        ),
+        (
+            upstream("headers = { x-team = { value = \"SECRET\" } }"),
+            "line 3: a header's value is \"text\", ",
+        ),
+        (
+            upstream("headers = \"x-team: SECRET\""),
+            "line 3: invalid type: string, expected a map",
+        ),
+        (
+            upstream("headers = { x-team = \"SECRET\\n\" }"),
+            "upstreams \"anthropic\": headers \"x-team\": the value has a line break or \
+             another control character",
+        ),
+        (
             upstream("standby = \"sk-\\\"SECRET\\\", expected \""),
             "line 3: invalid type: string, expected a boolean",
         ),
@@ -656,6 +674,83 @@ fn a_command_runs_again_only_with_every() {
             format!("upstreams \"anthropic\": {why}")
         );
     }
+}
+
+#[test]
+fn a_header_is_text_or_a_secret() {
+    let config = parse(&format!(
+        "{FORWARDING}headers = {{ X-Team = \"search\", x-token = {{ file = \"token\" }}, \
+         x-next = {{ command = \"next\", every = \"1h\" }} }}"
+    ))
+    .unwrap();
+    let headers = &anthropic(&config).upstreams()[0].headers;
+    let next = Secret::Command {
+        line: "next".to_owned(),
+        every: Some(Duration::from_secs(3600)),
+    };
+    assert_eq!(headers.len(), 3);
+    for (name, text) in [
+        ("x-team", HeaderText::Plain("search".parse().unwrap())),
+        ("x-token", HeaderText::Secret(Secret::File("token".into()))),
+        ("x-next", HeaderText::Secret(next)),
+    ] {
+        assert_eq!(headers[name], text);
+    }
+    // Someone may have put a token there.
+    assert!(!format!("{headers:?}").contains("search"));
+}
+
+#[test]
+fn a_header_that_no_config_can_set_is_refused() {
+    let headers = |written: &str| parse(&format!("{FORWARDING}headers = {{ {written} }}"));
+    let single = "it belongs to a single request or connection, so the config can't set it";
+    for (name, value, why) in [
+        ("Host", "\"llm.example\"", single),
+        ("te", "\"trailers\"", single),
+        ("proxy-authorization", "{ env = \"LOGIN\" }", single),
+        ("anthropic-beta", "\"context-1m-2025-08-07\"", single),
+        ("OpenAI-Beta", "\"responses=experimental\"", single),
+        ("accept-encoding", "\"gzip\"", single),
+        ("x team", "\"search\"", "HTTP doesn't allow this name"),
+        ("", "\"search\"", "HTTP doesn't allow this name"),
+        (
+            "x-team",
+            "\"a\", X-Team = \"b\"",
+            "it's there twice, since upper and lower case are the same in a header's name",
+        ),
+        (
+            "x-team",
+            "{ env = \"$TEAM\" }",
+            "value: env must be the name of an environment variable (letters, digits and _), \
+             not its value",
+        ),
+        (
+            "x-team",
+            "{}",
+            "value must name one source: { env = \"NAME\" }, { file = \"path\" } or \
+             { command = \"...\" }",
+        ),
+    ] {
+        let error = headers(&format!("\"{name}\" = {value}")).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("upstreams \"anthropic\": headers {name:?}: {why}")
+        );
+    }
+    let many = |count: usize| {
+        let written: Vec<_> = (0..count).map(|n| format!("x-{n} = \"\"")).collect();
+        headers(&written.join(", "))
+    };
+    assert_eq!(
+        anthropic(&many(16).unwrap()).upstreams()[0].headers.len(),
+        16
+    );
+    assert_eq!(
+        many(17).unwrap_err(),
+        in_upstream(ConfigError::Invalid(
+            "headers: an upstream takes at most 16"
+        ))
+    );
 }
 
 #[test]

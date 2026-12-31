@@ -117,18 +117,22 @@ async fn a_saved_config_applies_within_seconds() {
     );
 }
 
-/// Keys that end, and the commands that print the next ones.
+/// Keys that end, one of them in a header of its own, and the commands that
+/// print the next ones.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_command_prints_the_next_key_while_the_gateway_runs() {
     let exported_with = Arc::new(std::sync::Mutex::new(Vec::new()));
-    // A provider that answers with the key it got, and the collector.
+    // A provider that answers with the keys it got, and the collector.
     let collector = Arc::clone(&exported_with);
     let services: Handler = Arc::new(move |seen| {
         let key = |name| seen.headers.get(name).map(|key| key.as_bytes().to_vec());
-        let answer = key("x-api-key").unwrap_or_else(|| {
-            *collector.lock().unwrap() = key("api-key").unwrap();
-            Vec::new()
-        });
+        let answer = match (key("x-api-key"), key("x-gateway")) {
+            (Some(key), Some(gateway)) => [key, gateway].join(&b' '),
+            _ => {
+                *collector.lock().unwrap() = key("api-key").unwrap();
+                Vec::new()
+            }
+        };
         Box::pin(async { full(StatusCode::OK, answer) })
     });
     let (services, _) = spawn_counted(services).await;
@@ -139,10 +143,9 @@ async fn a_command_prints_the_next_key_while_the_gateway_runs() {
         std::fs::rename(dir.join("next"), dir.join("key")).unwrap();
     };
     save("one\n");
-    let provider = upstream(services, "").replace(
-        "{ env = \"UNUSED\" }",
-        "{ command = \"cat key\", every = \"1s\" }",
-    );
+    let command = "{ command = \"cat key\", every = \"1s\" }";
+    let provider = upstream(services, &format!("headers = {{ x-gateway = {command} }}"))
+        .replace("{ env = \"UNUSED\" }", command);
     let telemetry = format!(
         "[telemetry]\notlp_endpoint = \"http://{services}\"\n\
          otlp_headers = {{ command = \"key=$(cat key) && echo api-key=$key\", every = \"1s\" }}\n"
@@ -156,48 +159,50 @@ async fn a_command_prints_the_next_key_while_the_gateway_runs() {
     tokio::task::block_in_place(|| {
         let mut said = running.stderr_lines();
         let addr = listens_on(&said.next().unwrap());
-        let key = || {
+        let keys = || {
             let mut answer = String::new();
             std::io::Read::read_to_string(&mut post(addr), &mut answer).unwrap();
             answer.rsplit_once("\r\n\r\n").unwrap().1.to_owned()
         };
-        assert_eq!(key(), "one");
+        assert_eq!(keys(), "one one");
         save("two\n");
-        let both = || key() == "two" && *exported_with.lock().unwrap() == b"two";
+        let all = || keys() == "two two" && *exported_with.lock().unwrap() == b"two";
         let deadline = std::time::Instant::now() + 6 * WAIT;
-        while !both() {
+        while !all() {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(50));
         }
 
-        // A change can come between the two commands of a second, so either
-        // of them can be the first to notice.
-        let mut two_lines = || {
-            let mut lines = [said.next().unwrap(), said.next().unwrap()];
+        // A change can come between the commands of a second, so any of them
+        // can be the first to notice.
+        let mut three_lines = || {
+            let mut lines = [(); 3].map(|()| said.next().unwrap());
             lines.sort();
             lines
         };
         std::fs::remove_file(dir.join("key")).unwrap();
         let settings = [
             "telemetry: otlp_headers",
+            "upstreams \"anthropic\": headers \"x-gateway\": value",
             "upstreams \"anthropic\": provider_key",
         ];
-        for (why, setting) in two_lines().iter().zip(settings) {
+        for (why, setting) in three_lines().iter().zip(settings) {
             let expected = format!(
                 "wye: no new key, so the old one stays in use: {setting}: \
                  the command failed (exit status: 1): cat: key: "
             );
             assert!(why.starts_with(&expected), "{why}");
         }
-        assert_eq!(key(), "two");
+        assert_eq!(keys(), "two two");
         save("three\n");
         assert_eq!(
-            two_lines(),
+            three_lines(),
             [
                 "wye: there is a new key again: telemetry",
                 "wye: there is a new key again: upstreams \"anthropic\"",
+                "wye: there is a new key again: upstreams \"anthropic\": headers \"x-gateway\"",
             ]
         );
-        assert_eq!(key(), "three");
+        assert_eq!(keys(), "three three");
     });
 }

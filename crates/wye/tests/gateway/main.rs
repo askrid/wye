@@ -16,6 +16,7 @@ mod failover;
 mod forwarding;
 mod gateway_tokens;
 mod harness;
+mod headers;
 mod https;
 mod identity_providers;
 #[cfg(any(target_os = "macos", target_os = "linux"))]

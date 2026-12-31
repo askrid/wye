@@ -13,7 +13,11 @@ use std::{
 };
 
 use http::{
-    Uri,
+    HeaderName, Uri,
+    header::{
+        CONNECTION, PROXY_AUTHENTICATE, PROXY_AUTHORIZATION, TE, TRAILER, TRANSFER_ENCODING,
+        UPGRADE,
+    },
     uri::{Authority, Scheme},
 };
 
@@ -24,7 +28,7 @@ mod validate;
 
 pub use auth::{Algorithm, Auth, Grant, IdentityProvider, KeySource, Token};
 pub use secret::Secret;
-pub use upstream::{ModelPrefix, Provider, ProviderKey, Upstream, UpstreamHttpVersion};
+pub use upstream::{HeaderText, ModelPrefix, Provider, ProviderKey, Upstream, UpstreamHttpVersion};
 
 use crate::{
     alias::Aliases,
@@ -54,6 +58,19 @@ const DEFAULT_DRAIN_DELAY: Duration = Duration::ZERO;
 /// The most open client connections, about a million: Linux's default
 /// ceiling on one process's open files (`fs.nr_open`).
 pub const MAX_CONNECTIONS: usize = 1 << 20;
+/// Headers that apply to a single connection (RFC 9110 §7.6.1). Wye never
+/// passes one on, and no config can set one.
+pub const HOP_BY_HOP: [HeaderName; 9] = [
+    CONNECTION,
+    HeaderName::from_static("keep-alive"),
+    HeaderName::from_static("proxy-connection"),
+    PROXY_AUTHENTICATE,
+    PROXY_AUTHORIZATION,
+    TE,
+    TRAILER,
+    TRANSFER_ENCODING,
+    UPGRADE,
+];
 /// Request bytes kept so failover can resend them, across all requests of a
 /// process; beyond it, a request goes without failover, never refused.
 pub const MAX_TOTAL_KEPT_BYTES: u64 = 256 * 1024 * 1024;
@@ -311,6 +328,13 @@ pub enum ConfigError {
         /// What is wrong, as a predicate: "takes at most 16 upstreams".
         problem: &'static str,
     },
+    /// A problem with one of an upstream's `headers`.
+    Header {
+        /// Its name, as the config has it.
+        name: String,
+        /// The problem.
+        error: Box<ConfigError>,
+    },
     /// A problem in one `[[upstreams]]` entry.
     Upstream {
         /// The entry's id, written or by default, or its place: `#1`.
@@ -360,6 +384,7 @@ impl fmt::Display for ConfigError {
             Self::Route { route, problem } => {
                 write!(f, "upstreams: {} {problem}", route.label())
             }
+            Self::Header { name, error } => write!(f, "headers {name:?}: {error}"),
             Self::Upstream { id, error } => write!(f, "upstreams {id:?}: {error}"),
         }
     }

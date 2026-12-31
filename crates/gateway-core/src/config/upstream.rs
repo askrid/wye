@@ -1,6 +1,8 @@
 //! The upstreams a route sends requests to: their providers, base URLs,
 //! provider keys, and shares of the route's sessions.
 
+use http::{HeaderMap, HeaderValue};
+
 use super::*;
 
 /// One `[[upstreams]]` entry: where a route's requests go and how they
@@ -36,6 +38,9 @@ pub struct Upstream {
     pub path_prefix: String,
     /// What authenticates requests to the provider.
     pub provider_key: ProviderKey,
+    /// What every request to the provider has besides, in the place of what
+    /// the caller sent under the same name.
+    pub headers: HeaderMap<HeaderText>,
     /// PEM file of extra root certificates trusted for the upstream, in
     /// addition to the built-in roots. Relative paths are relative to the
     /// config file.
@@ -233,6 +238,15 @@ pub enum ProviderKey {
     /// No key, for a provider on this machine; the caller's credential does
     /// not go there either.
     None,
+}
+
+/// The value of one of an upstream's `headers`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HeaderText {
+    /// As the config has it.
+    Plain(HeaderValue),
+    /// Read with the config, such as a token.
+    Secret(Secret),
 }
 
 /// Where the key comes from: `$NAME`, a file, or the caller.

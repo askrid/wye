@@ -52,7 +52,7 @@ All held bodies together may take twice `max_request_body_bytes`, so that a sing
 
 A check is worth nothing if the provider then reads a different model from the same bytes. The scanner is strict for that reason:
 
-- JSON allows a key twice, and the last one often wins. So Wye reads on after the hold, and cancels the request at the provider when a second `model` turns up. It does this only under model permissions or an output limit. Without them, a second `model` gets around nothing.
+- JSON allows a key twice, and the last one often wins. So under model permissions or an output limit, Wye reads on after the hold, and cancels the request at the provider when a second `model` turns up.
 - `model` and the keys next to it can't be written with escapes. Upper and lower case count as the same, because some decoders treat them so.
 - Compressed bodies, and any character set but UTF-8, get a 415.
 - Bytes that can't occur in JSON are refused.
@@ -67,8 +67,9 @@ Everything else is passed on byte for byte. Adding to this list is a design deci
 
 - `model`, for an alias or a provider's `model_prefix`. The new name replaces the old one in place, and `content-length` follows. For Vertex AI, the name moves to the address and `anthropic_version` takes its place.
 - The address, `host`, and headers that concern only one connection.
-- `accept-encoding` becomes `identity`. Anthropic would otherwise answer with Brotli, which hides the token counts. An answer gets 10 to 30 KB larger that way. Unpacking a copy would cost about as much CPU per event as everything else together.
+- `accept-encoding` becomes `identity`. Anthropic would otherwise answer with Brotli, which hides the token counts. An answer gets 10 to 30 KB larger that way. Unpacking a copy would double the CPU time of each event.
 - The credential. With a provider key, Wye puts it in place of the caller's, and a provider without a key gets no credential. It also drops the headers that choose who pays and the beta of a login, adds the config's `workspace_id`, and takes the headers that name your account out of the answer.
+- The config's `headers`, in place of the caller's.
 - Cookies, and what a proxy in front of Wye adds about the caller, are dropped too with a provider key. `is_proxys` in `upstream.rs` lists the names.
 
 ### What Wye doesn't read

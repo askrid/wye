@@ -506,6 +506,17 @@ fn upstreams(diff: &mut Comparison, old: &Routes, new: &Routes) {
                 if from != to && from.to_string() == to.to_string() {
                     diff.change(format!("{at} provider_key: {from} -> another command"));
                 }
+                let added = u.headers.keys().filter(|&n| !was.headers.contains_key(n));
+                for name in was.headers.keys().chain(added) {
+                    // A value may be a token, so it isn't shown.
+                    let how = match (was.headers.get(name), u.headers.get(name)) {
+                        (was, is) if was == is => continue,
+                        (None, _) => "added",
+                        (_, None) => "removed",
+                        _ => "changed",
+                    };
+                    diff.change(format!("{at} headers: {name} {how}"));
+                }
             }
             None => diff.change(format!("{at} added ({})", u.api_url())),
         }
@@ -517,7 +528,7 @@ fn upstreams(diff: &mut Comparison, old: &Routes, new: &Routes) {
     }
 }
 
-/// An upstream's settings besides its id.
+/// An upstream's settings besides its id and `headers`.
 fn settings(u: &Upstream) -> Settings<13> {
     let Upstream {
         id: _,
@@ -531,6 +542,7 @@ fn settings(u: &Upstream) -> Settings<13> {
         authority: _,
         path_prefix: _,
         provider_key,
+        headers: _,
         ca_file,
         connect_timeout,
         response_header_timeout,

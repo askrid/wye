@@ -24,11 +24,12 @@ The provider gets the request as it came, with these changes:
 
 - The caller's gateway token is replaced by the provider's key, or removed if the provider needs none. The config also decides who pays. A caller's headers that name a workspace, an organization or a project are dropped, and your [`workspace_id`](config.md) is added if you set one. The entry that a claude.ai login has in `anthropic-beta`, `oauth-2025-04-20`, is dropped with the login.
 - Cookies are dropped, and so is what a proxy in front of Wye adds about the caller. That's `Forwarded`, `Via`, `X-Real-IP`, everything that begins with `X-Forwarded-`, and what the sign-in of an AWS load balancer, Cloudflare Access, Google's Identity-Aware Proxy, Azure App Service or oauth2-proxy adds.
+- The [`headers`](providers.md#extra-headers) in your config are added, in place of the caller's.
 - The model's name is replaced if you [mapped it](models.md), or if the provider has a name of its own for it. Vertex AI gets the name in the address, and the version of Anthropic's API in its place.
 - Headers that only concern one connection are dropped, as every proxy has to do.
 - The provider is asked not to compress the answer, because Wye reads the token counts in it.
 
-Everything else is passed on unchanged. If your proxy adds other headers that say who someone is, have it remove them. When callers use [their own login](start.md), Wye makes only the last three changes, so cookies and the headers of a proxy go through as well.
+Everything else is passed on unchanged. If your proxy adds other headers that say who someone is, have it remove them. When callers use [their own login](start.md), Wye makes only the last four changes, so cookies and the headers of a proxy go through as well.
 
 ## What it doesn't protect against
 

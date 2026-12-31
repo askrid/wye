@@ -405,8 +405,8 @@ pub(crate) fn keyed_resources() -> Resources {
 /// The provider key `key`, for an upstream whose certificate is `ca`'s.
 pub(crate) fn trusting(ca: &TestCa, key: &str) -> UpstreamResources {
     UpstreamResources {
-        auth: UpstreamAuth::api_key(key).unwrap().into(),
         extra_roots: vec![ca.ca_cert()],
+        ..UpstreamResources::new(UpstreamAuth::api_key(key).unwrap())
     }
 }
 

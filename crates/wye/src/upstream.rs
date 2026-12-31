@@ -18,6 +18,7 @@
 //! - cookies, and what a proxy in front of Wye added ([`is_proxys`]),
 //!   unless the caller's own credential goes on;
 //! - `anthropic-workspace-id`, for the config's `workspace_id`;
+//! - the config's `headers`, in the place of the caller's;
 //! - `content-length`, if the body changed.
 //!
 //! On the response: hop-by-hop headers, and, with a provider key, the ones
@@ -35,10 +36,7 @@ use std::{sync::Arc, time::Duration};
 use gateway_core::{api, config};
 use http::{
     HeaderMap, HeaderName, HeaderValue, Request, Response, Uri, Version,
-    header::{
-        ACCEPT_ENCODING, AUTHORIZATION, CONNECTION, Entry, HOST, PROXY_AUTHENTICATE,
-        PROXY_AUTHORIZATION, TE, TRAILER, TRANSFER_ENCODING, UPGRADE,
-    },
+    header::{ACCEPT_ENCODING, AUTHORIZATION, CONNECTION, Entry, HOST},
     uri::{Authority, PathAndQuery, Scheme},
 };
 use hyper::body::Incoming;
@@ -47,7 +45,6 @@ use hyper_util::{
     client::legacy::{Client, connect::HttpConnector},
     rt::TokioExecutor,
 };
-use rustls::pki_types::CertificateDer;
 
 pub(crate) use body::UpstreamBody;
 use clock::POOL_IDLE_TIMEOUT;
@@ -64,7 +61,7 @@ use crate::{
     proxy::{Proxy, ViaProxy},
     request_body::{ClientBody, RequestBody},
     scanned_body::{ScannedBody, UpgradeSlot},
-    startup::{Renewable, UpstreamAuth},
+    startup::{Renewable, UpstreamAuth, UpstreamResources},
 };
 
 /// The client's request body, checked for permissions and kept for failover.
@@ -98,19 +95,6 @@ const ACCOUNT_HEADERS: [HeaderName; 4] = [
 /// Decompressing a copy would cost CPU per event and decoders for untrusted
 /// input; an uncompressed response costs only bytes, and responses are small.
 const IDENTITY: HeaderValue = HeaderValue::from_static("identity");
-
-/// Headers that apply to a single connection and are never forwarded (RFC 9110 §7.6.1).
-const HOP_BY_HOP: [HeaderName; 9] = [
-    CONNECTION,
-    HeaderName::from_static("keep-alive"),
-    HeaderName::from_static("proxy-connection"),
-    PROXY_AUTHENTICATE,
-    PROXY_AUTHORIZATION,
-    TE,
-    TRAILER,
-    TRANSFER_ENCODING,
-    UPGRADE,
-];
 
 /// Whether a proxy in front of Wye adds the request header `name`: where the
 /// caller came from, or who signed in there, access tokens included. That is
@@ -172,6 +156,8 @@ pub(crate) struct Upstream {
     authority: Authority,
     path_prefix: Box<str>,
     pub(crate) auth: Renewable<UpstreamAuth>,
+    /// The config's `headers`.
+    pub(crate) headers: HeaderMap<Renewable<HeaderValue>>,
     response_header_timeout: Duration,
     stream_idle_timeout: Duration,
     /// TLS ALPN may pick HTTP/2, whose client drops request-body errors.
@@ -179,13 +165,11 @@ pub(crate) struct Upstream {
 }
 
 impl Upstream {
-    /// `config`'s upstream, presenting `auth` and trusting `extra_roots`
-    /// besides the built-in roots, and reached through `proxy` if that leads
-    /// there; its pooled connections age by `clock`.
+    /// `config`'s upstream with its `resources`, reached through `proxy` if
+    /// that leads there; its pooled connections age by `clock`.
     pub(crate) fn new(
         config: &config::Upstream,
-        auth: Renewable<UpstreamAuth>,
-        extra_roots: &[CertificateDer<'static>],
+        resources: UpstreamResources,
         proxy: Option<Arc<Proxy>>,
         clock: &PoolClock,
     ) -> Result<Self, StartupError> {
@@ -197,7 +181,7 @@ impl Upstream {
         let http = ViaProxy::new(http, proxy);
         // Plain http is accepted by config validation only for loopback hosts.
         let protocols = HttpsConnectorBuilder::new()
-            .with_tls_config(crate::tls::client_config(extra_roots)?)
+            .with_tls_config(crate::tls::client_config(&resources.extra_roots)?)
             .https_or_http()
             .enable_http1();
         let https = ConnectTimeout::new(
@@ -227,7 +211,8 @@ impl Upstream {
             scheme: config.scheme.clone(),
             authority: config.authority.clone(),
             path_prefix: config.path_prefix.as_str().into(),
-            auth,
+            auth: resources.auth,
+            headers: resources.headers,
             response_header_timeout: config.response_header_timeout,
             stream_idle_timeout: config.stream_idle_timeout,
             may_use_http2: config.scheme == Scheme::HTTPS
@@ -287,6 +272,9 @@ impl Upstream {
         mark_credentials_sensitive(&mut parts.headers);
         if let Some(workspace) = &self.workspace {
             parts.headers.insert(WORKSPACE_ID, workspace.clone());
+        }
+        for (name, value) in &self.headers {
+            parts.headers.insert(name, value.get());
         }
         let refused = self.may_use_http2.then(RefusalSlot::default);
         let body = ScannedBody::new(Refusing::new(body, refused.clone()), upgrade);
@@ -390,7 +378,7 @@ fn strip_hop_by_hop(headers: &mut HeaderMap) {
         .filter(|name| !name.eq_ignore_ascii_case("keep-alive"))
         .filter_map(|name| HeaderName::from_bytes(name.as_bytes()).ok())
         .collect();
-    for name in named.iter().chain(HOP_BY_HOP.iter()) {
+    for name in named.iter().chain(config::HOP_BY_HOP.iter()) {
         headers.remove(name);
     }
 }
@@ -408,7 +396,7 @@ mod tests {
         );
         headers.insert("keep-alive", HeaderValue::from_static("timeout=5"));
         headers.insert("x-private", HeaderValue::from_static("1"));
-        headers.insert(TRANSFER_ENCODING, HeaderValue::from_static("chunked"));
+        headers.insert("transfer-encoding", HeaderValue::from_static("chunked"));
         headers.insert("anthropic-beta", HeaderValue::from_static("a,b"));
         strip_hop_by_hop(&mut headers);
         assert_eq!(headers.len(), 1);

@@ -711,6 +711,22 @@ fn a_passthrough_names_the_callers_credential() {
     assert!(report.ends_with("decision: forward\n"), "{report}");
 }
 
+/// A value may be a token.
+#[test]
+fn headers_of_the_config_are_named_without_their_values() {
+    let report = |headers: &str| {
+        let entry = "[[upstreams]]\nprovider = \"anthropic\"";
+        let config = Config::from_toml_str(&format!("{entry}\n{headers}")).unwrap();
+        explain_messages(&config, CallerToken::None, b"{}").report()
+    };
+    let named = report("headers = { X-Team = \"sk-SECRET\", x-token = { env = \"TOKEN\" } }");
+    assert!(
+        named.contains("(passthrough)\nheaders: x-team, x-token, from the config\n"),
+        "{named}"
+    );
+    assert!(!report("").contains("headers:"));
+}
+
 /// Without `[auth]`, a request a web page may have sent is refused, as the
 /// server refuses it; without headers, the request is a local client's.
 #[test]

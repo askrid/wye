@@ -1,4 +1,5 @@
 use bytes::Bytes;
+use http::Method;
 
 use super::*;
 
@@ -184,11 +185,14 @@ async fn a_key_file_open_to_others_is_a_problem() {
     let dir = wye_testkit::TempDir::new("check-modes");
     let key = dir.join("key");
     std::fs::write(&key, "sk-test\n").unwrap();
+    let team = dir.join("team");
+    std::fs::write(&team, "search\n").unwrap();
     let headers = dir.join("otlp.headers");
     std::fs::write(&headers, "api-key=secret\n").unwrap();
     let config = Config::from_toml_str(
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
          [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"http://127.0.0.1:1\"\nprovider_key = { file = \"key\" }\n\
+         headers = { x-team = { file = \"team\" } }\n\
          [telemetry]\notlp_endpoint = \"http://127.0.0.1:1\"\notlp_headers = { file = \"otlp.headers\" }\n",
     )
     .unwrap();
@@ -196,16 +200,23 @@ async fn a_key_file_open_to_others_is_a_problem() {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
     };
     for mode in [0o644, 0o640, 0o604, 0o620] {
-        chmod(&key, mode);
-        chmod(&headers, mode);
+        for file in [&key, &team, &headers] {
+            chmod(file, mode);
+        }
         let (report, ok) = services(&config, &dir).await;
         assert!(!ok, "{report}");
-        let key = key.display();
-        let headers = headers.display();
+        let [key, team, headers] = [&key, &team, &headers].map(|path| path.display());
         assert!(
             report.contains(&format!(
                 "FAIL  upstream anthropic: provider_key {key} is open to group \
                  or others (mode {mode:o}): chmod 600 {key}"
+            )),
+            "{report}"
+        );
+        assert!(
+            report.contains(&format!(
+                "FAIL  upstream anthropic: header x-team: {team} is open to group \
+                 or others (mode {mode:o}): chmod 600 {team}"
             )),
             "{report}"
         );
@@ -224,6 +235,10 @@ async fn a_key_file_open_to_others_is_a_problem() {
                      chmod 600 {key}"
                 ),
                 format!(
+                    "headers {team} is open to group or others (mode {mode:o}): \
+                     chmod 600 {team}"
+                ),
+                format!(
                     "telemetry.otlp_headers {headers} is open to group or others \
                      (mode {mode:o}): chmod 600 {headers}"
                 ),
@@ -231,11 +246,16 @@ async fn a_key_file_open_to_others_is_a_problem() {
         );
     }
     for mode in [0o600, 0o400] {
-        chmod(&key, mode);
-        chmod(&headers, mode);
+        for file in [&key, &team, &headers] {
+            chmod(file, mode);
+        }
         let (report, _) = services(&config, &dir).await;
         assert!(
             report.contains("ok    upstream anthropic: provider key key read (sent as x-api-key)"),
+            "{report}"
+        );
+        assert!(
+            report.contains("ok    upstream anthropic: header x-team team read\n"),
             "{report}"
         );
         assert!(
@@ -244,6 +264,49 @@ async fn a_key_file_open_to_others_is_a_problem() {
         );
         assert!(crate::startup::key_file_warnings(&config, &dir).is_empty());
     }
+}
+
+/// What's in front of a provider may need a header to know the way, so the
+/// request has the ones that aren't secret.
+#[tokio::test]
+async fn headers_are_checked_and_the_plain_ones_sent() {
+    let upstream = wye_testkit::spawn_upstream(
+        |req: http::Request<hyper::body::Incoming>| async move {
+            assert!(req.headers().get("x-token").is_none());
+            let mut res = http::Response::new(http_body_util::Full::new(Bytes::new()));
+            *res.status_mut() = match req.headers().get("x-route") {
+                Some(route) if route == "anthropic" => StatusCode::UNAUTHORIZED,
+                _ => StatusCode::NOT_FOUND,
+            };
+            res
+        },
+        None,
+        None,
+    )
+    .await;
+    let check = |token: &str| {
+        let config = Config::from_toml_str(&format!(
+            "[[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"http://{upstream}\"\n\
+             headers = {{ x-route = \"anthropic\", x-token = {{ env = \"{token}\" }} }}\n"
+        ))
+        .unwrap();
+        async move { services(&config, Path::new(".")).await }
+    };
+    let (report, ok) = check("PATH").await;
+    assert!(ok, "{report}");
+    assert!(
+        report.contains("ok    upstream anthropic: header x-token $PATH set\n"),
+        "{report}"
+    );
+    assert!(!report.contains("x-route"), "{report}");
+    let (report, _) = check("WYE_CHECK_SURELY_UNSET").await;
+    assert!(
+        report.contains(
+            "FAIL  upstream anthropic: header x-token: environment variable \
+             WYE_CHECK_SURELY_UNSET is not set"
+        ),
+        "{report}"
+    );
 }
 
 /// Callers would find it out otherwise, all at once.

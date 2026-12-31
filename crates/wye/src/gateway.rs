@@ -133,8 +133,8 @@ impl Gateway {
                 .upstreams()
                 .iter()
                 .zip(resolved.by_ref())
-                .map(|(upstream, r)| {
-                    Upstream::new(upstream, r.auth, &r.extra_roots, proxy.clone(), &pool_clock)
+                .map(|(upstream, resources)| {
+                    Upstream::new(upstream, resources, proxy.clone(), &pool_clock)
                         .map_err(|e| e.in_upstream(upstream))
                 })
                 .collect::<Result<_, _>>()?;
@@ -251,10 +251,12 @@ impl Gateway {
         };
         let routes = self.routes.iter().map(|(_, route)| route);
         for upstream in routes.flat_map(|route| route.upstreams.iter()) {
-            say(
-                format_args!("upstreams {:?}", upstream.id),
-                upstream.auth.renew(now),
-            );
+            let id = &upstream.id;
+            say(format_args!("upstreams {id:?}"), upstream.auth.renew(now));
+            for (name, value) in &upstream.headers {
+                let whose = format_args!("upstreams {id:?}: headers {name:?}");
+                say(whose, value.renew(now));
+            }
         }
         if let Some(otlp) = &self.otlp {
             say(format_args!("telemetry"), otlp.headers.renew(now));

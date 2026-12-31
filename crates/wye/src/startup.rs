@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-use gateway_core::config::{Config, KeySource, ProviderKey, Secret, Upstream};
+use gateway_core::config::{Config, HeaderText, KeySource, ProviderKey, Secret, Upstream};
 use rustls::{
     ServerConfig,
     pki_types::{CertificateDer, pem::PemObject},
@@ -139,15 +139,18 @@ pub struct Resources {
 pub struct UpstreamResources {
     /// The credential Wye presents upstream.
     pub auth: Renewable<UpstreamAuth>,
+    /// The headers that the config adds.
+    pub headers: HeaderMap<Renewable<HeaderValue>>,
     /// Root certificates trusted in addition to the built-in roots.
     pub extra_roots: Vec<CertificateDer<'static>>,
 }
 
 impl UpstreamResources {
-    /// No extra roots.
+    /// No headers and no extra roots.
     pub fn new(auth: UpstreamAuth) -> Self {
         Self {
             auth: auth.into(),
+            headers: HeaderMap::default(),
             extra_roots: Vec::new(),
         }
     }
@@ -167,8 +170,18 @@ impl Resources {
         for upstream in config.routes.upstreams() {
             let located = |e: StartupError| e.in_upstream(upstream);
             let auth = upstream_auth(upstream, config_dir).map_err(located)?;
+            let headers = upstream.headers.iter().map(|(name, text)| {
+                let value = upstream_header(text, config_dir)
+                    .map_err(|e| e.within(format!("headers {name:?}")))?;
+                Ok((name.clone(), value))
+            });
+            let headers = headers.collect::<Result<_, _>>().map_err(located)?;
             let extra_roots = upstream_roots(upstream, config_dir).map_err(located)?;
-            upstreams.push(UpstreamResources { auth, extra_roots });
+            upstreams.push(UpstreamResources {
+                auth,
+                headers,
+                extra_roots,
+            });
         }
         let otlp = config.telemetry.otlp.as_ref();
         let otlp_headers = match otlp.and_then(|otlp| otlp.headers.as_ref()) {
@@ -226,16 +239,19 @@ pub fn verifier(
 }
 
 /// Every secret the configuration names, with the setting that names it:
-/// each upstream's provider key, and the OTLP headers.
+/// each upstream's provider key and headers, and the OTLP headers.
 pub(crate) fn secrets(config: &Config) -> Vec<(&'static str, &Secret)> {
-    let mut secrets: Vec<(&'static str, &Secret)> = config
-        .routes
-        .upstreams()
-        .filter_map(|u| match &u.provider_key {
-            ProviderKey::Secret(secret) => Some(("provider_key", secret)),
-            ProviderKey::ForwardCaller | ProviderKey::None => None,
-        })
-        .collect();
+    let mut secrets: Vec<(&'static str, &Secret)> = Vec::new();
+    for upstream in config.routes.upstreams() {
+        if let ProviderKey::Secret(secret) = &upstream.provider_key {
+            secrets.push(("provider_key", secret));
+        }
+        for text in upstream.headers.values() {
+            if let HeaderText::Secret(secret) = text {
+                secrets.push(("headers", secret));
+            }
+        }
+    }
     let otlp = config.telemetry.otlp.as_ref();
     let headers = otlp.and_then(|otlp| otlp.headers.as_ref());
     secrets.extend(headers.map(|headers| ("telemetry.otlp_headers", headers)));
@@ -310,6 +326,20 @@ pub(crate) fn upstream_auth(
         }
         ProviderKey::ForwardCaller => Ok(UpstreamAuth::ForwardCaller.into()),
         ProviderKey::None => Ok(UpstreamAuth::None.into()),
+    }
+}
+
+/// The value of one of an upstream's `headers`. An error doesn't name the
+/// header.
+pub(crate) fn upstream_header(
+    text: &HeaderText,
+    config_dir: &Path,
+) -> Result<Renewable<HeaderValue>, StartupError> {
+    match text {
+        HeaderText::Plain(value) => Ok(value.clone().into()),
+        HeaderText::Secret(source) => {
+            secret::renewable(source, config_dir, "value", |text| secret(text, "value"))
+        }
     }
 }
 
@@ -449,12 +479,13 @@ pub enum UpstreamAuth {
 impl UpstreamAuth {
     /// `key` sent as `x-api-key`; `Err` if no header may carry it.
     pub fn api_key(key: &str) -> Result<Self, StartupError> {
-        Ok(Self::ApiKey(secret(key)?))
+        Ok(Self::ApiKey(secret(key, "provider_key")?))
     }
 
     /// `key` sent as `Authorization: Bearer`; `Err` if no header may carry it.
     pub fn bearer(key: &str) -> Result<Self, StartupError> {
-        Ok(Self::Bearer(secret(&format!("Bearer {key}"))?))
+        let value = format!("Bearer {key}");
+        Ok(Self::Bearer(secret(&value, "provider_key")?))
     }
 
     /// `key` where most services with Anthropic's API look for it: an access
@@ -471,9 +502,10 @@ impl UpstreamAuth {
     }
 }
 
-fn secret(value: &str) -> Result<HeaderValue, StartupError> {
-    let mut value =
-        HeaderValue::from_str(value).map_err(|_| StartupError::InvalidHeader("provider_key"))?;
+/// A header's `value` that no output shows. `what` names its setting in an
+/// error.
+fn secret(value: &str, what: &'static str) -> Result<HeaderValue, StartupError> {
+    let mut value = HeaderValue::from_str(value).map_err(|_| StartupError::InvalidHeader(what))?;
     value.set_sensitive(true);
     Ok(value)
 }
@@ -565,6 +597,11 @@ mod tests {
             error("id = \"b\"\nprovider_key = { env = \"WYE_SURELY_UNSET\" }"),
             "upstreams \"b\": environment variable WYE_SURELY_UNSET is not set or not valid UTF-8"
         );
+        assert_eq!(
+            error("headers = { x-a = { env = \"WYE_SURELY_UNSET\" } }"),
+            "upstreams \"anthropic\": headers \"x-a\": environment variable WYE_SURELY_UNSET is \
+             not set or not valid UTF-8"
+        );
         // Its certificates are read here and used only by the connections.
         let config = config("id = \"b\"\nprovider_key = \"caller\"");
         let mut resources = Resources::resolve(&config, Path::new(""), None, None).unwrap();
@@ -603,6 +640,23 @@ mod tests {
             )),
             "{missing}"
         );
+    }
+
+    #[test]
+    fn a_headers_value_is_hidden() {
+        let dir = wye_testkit::TempDir::new("header-values");
+        std::fs::write(dir.join("token"), "SECRET\n").unwrap();
+        let config = Config::from_toml_str(
+            "[[upstreams]]\nprovider = \"anthropic\"\n\
+             headers = { x-a = \"SECRET\", x-b = { file = \"token\" } }\n",
+        )
+        .unwrap();
+        let resources = Resources::resolve(&config, &dir, None, None).unwrap();
+        let headers = &resources.upstreams[0].headers;
+        for name in ["x-a", "x-b"] {
+            assert_eq!(headers[name].get(), "SECRET");
+        }
+        assert!(!format!("{headers:?}").contains("SECRET"));
     }
 
     /// Which header a provider reads depends on it, and on the kind of key.

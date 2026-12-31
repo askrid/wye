@@ -5,10 +5,10 @@
 //! to other users, each file to parse, the gateway's certificate to be valid
 //! today, each identity provider to publish its keys, and each provider and
 //! the OTLP endpoint to answer over the network.
-//! A provider gets one empty `POST` without a key at the address of its API,
-//! so DNS, TCP, TLS (with the configured extra roots), HTTP, and the path are
-//! proven while no model runs and nothing is billed. With `--offline`, only
-//! what a pull request can break is checked: no secret and no network is
+//! A provider gets one empty `POST` without a secret at the address of its
+//! API, so DNS, TCP, TLS (with the configured extra roots), HTTP, and the path
+//! are proven while no model runs and nothing is billed. With `--offline`,
+//! only what a pull request can break is checked: no secret and no network is
 //! needed. The policy tests next to the config run either way, and
 //! `--against` lists what has changed since another config. Every check runs,
 //! so one pass lists every problem.
@@ -16,10 +16,10 @@
 use std::{path::Path, sync::Arc, time::Instant};
 
 use gateway_core::{
-    config::{Certificate, Config, KeySource, Provider, ProviderKey, Secret, Upstream},
+    config::{Certificate, Config, HeaderText, KeySource, Provider, ProviderKey, Secret, Upstream},
     naming,
 };
-use http::{Method, Request, StatusCode, Uri};
+use http::{Request, StatusCode, Uri, request};
 
 use super::{
     Env, Error, Exit,
@@ -34,7 +34,7 @@ use crate::{
     proxy::Proxy,
     startup::{
         UpstreamAuth, Validity, https, issuer_keys, open_to_others, otlp_headers, upstream_auth,
-        upstream_roots, validity,
+        upstream_header, upstream_roots, validity,
     },
     tls, utc,
 };
@@ -170,6 +170,7 @@ async fn services(config: &Config, config_dir: &Path, proxy: Option<&Arc<Proxy>>
     for upstream in config.routes.upstreams() {
         let name = format!("upstream {}", upstream.id);
         checks.push(provider_key(&name, upstream, config_dir));
+        checks.extend(secret_headers(&name, upstream, config_dir));
         checks.push(reachable(&name, upstream, config_dir, proxy).await);
     }
     if let Some(otlp) = &config.telemetry.otlp {
@@ -208,6 +209,21 @@ fn provider_key(name: &str, upstream: &Upstream, config_dir: &Path) -> Check {
     }
 }
 
+/// Each secret among its `headers` is present, as for the provider key.
+fn secret_headers(name: &str, upstream: &Upstream, config_dir: &Path) -> Vec<Check> {
+    let mut checks = Vec::new();
+    for (header, text) in &upstream.headers {
+        if let HeaderText::Secret(source) = text {
+            let value = upstream_header(text, config_dir).map_err(|e| e.to_string());
+            checks.push(match value.and_then(|_| found(source, config_dir)) {
+                Ok(found) => Ok(format!("{name}: header {header} {found}")),
+                Err(why) => Err(format!("{name}: header {header}: {why}")),
+            });
+        }
+    }
+    checks
+}
+
 /// Where a secret that resolved was found, without its value; an error
 /// when its file is open to other users.
 fn found(secret: &Secret, config_dir: &Path) -> Result<String, String> {
@@ -223,7 +239,8 @@ fn found(secret: &Secret, config_dir: &Path) -> Result<String, String> {
 
 /// The upstream answers where requests go, trusting its extra roots: at a
 /// path it doesn't have it answers 404, and otherwise with whatever it says
-/// to an empty request without a key.
+/// to an empty request without a key. A gateway in front of it may need its
+/// `headers` to know the way, so it gets those that aren't secret.
 async fn reachable(
     name: &str,
     upstream: &Upstream,
@@ -242,8 +259,14 @@ async fn reachable(
     let mut url = String::new();
     for path in paths {
         url = format!("{}{path}", upstream.api_url());
-        let uri = url.parse().map_err(|e| format!("{name}: {url}: {e}"))?;
-        let (status, reached) = answer(&fetcher, Method::POST, uri).await.map_err(named)?;
+        let uri: Uri = url.parse().map_err(|e| format!("{name}: {url}: {e}"))?;
+        let mut request = Request::post(uri);
+        for (header, text) in &upstream.headers {
+            if let HeaderText::Plain(value) = text {
+                request = request.header(header, value);
+            }
+        }
+        let (status, reached) = answer(&fetcher, request).await.map_err(named)?;
         if status != StatusCode::NOT_FOUND {
             return Ok(format!(
                 "{name}: {reached} (answered {}; any status but 404 will do)",
@@ -273,23 +296,20 @@ async fn collector(
         .flatten()
         .collect();
     let fetcher = Fetcher::new(&roots, proxy.cloned()).map_err(named)?;
-    let (status, reached) = answer(&fetcher, Method::HEAD, uri.clone())
-        .await
-        .map_err(named)?;
+    let (status, reached) = answer(&fetcher, Request::head(uri)).await.map_err(named)?;
     Ok(format!(
         "telemetry: {reached} (HEAD answered {}; any status will do)",
         status.as_u16()
     ))
 }
 
-/// The status of `method uri`, and how it was reached.
+/// The status that `request` gets, and how its address was reached.
 async fn answer(
     fetcher: &Fetcher,
-    method: Method,
-    uri: Uri,
+    request: request::Builder,
 ) -> Result<(StatusCode, String), String> {
     let started = Instant::now();
-    let request = Request::builder().method(method).uri(uri.clone());
+    let uri = request.uri_ref().cloned().unwrap_or_default();
     let answer = fetcher
         .fetch(request)
         .await

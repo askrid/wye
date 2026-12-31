@@ -233,7 +233,7 @@ fn check(found: &Found, proxy: Option<Arc<Proxy>>, only_look: bool) -> Result<()
         return found.named(Err(format!(
             "a gateway in the background doesn't get your shell's variables, and it needs {}. \
              Put the value in a file next to the config, readable only by you, and name the \
-             file: provider_key = {{ file = \"anthropic.key\" }}, or the same for otlp_headers",
+             file there instead, as in provider_key = {{ file = \"anthropic.key\" }}",
             names.join(" and ")
         )));
     }
@@ -449,9 +449,9 @@ mod tests {
             // The shell's variables stay in the shell.
             (
                 "",
-                "provider_key = { env = \"KEY\" }",
+                "provider_key = { env = \"KEY\" }\nheaders = { x-team = { env = \"TEAM\" } }",
                 "otlp_headers = { env = \"HEADERS\" }",
-                "it needs $HEADERS and $KEY. ",
+                "it needs $HEADERS and $KEY and $TEAM. ",
             ),
             (
                 "",
