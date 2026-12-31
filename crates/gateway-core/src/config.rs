@@ -377,18 +377,41 @@ fn parse_error(source: &str, mut error: toml::de::Error) -> String {
     // Without its input the error leaves out the line, and names the key.
     error.set_input(None);
     let text = error.to_string();
-    let text = match text
+    let old = text
+        .strip_prefix("unknown field `")
+        .and_then(|rest| rest.split('`').next())
+        .and_then(what_replaces);
+    let quoted = text
         .split_once("string \"")
-        .zip(text.rsplit_once("\", expected "))
-    {
-        Some(((before, _), (_, expected))) => format!("{before}string, expected {expected}"),
-        None => text,
+        .zip(text.rsplit_once("\", expected "));
+    let text = match (old, quoted) {
+        (Some(new), _) => new.to_owned(),
+        (_, Some(((before, _), (_, expected)))) => format!("{before}string, expected {expected}"),
+        _ => text,
     };
     let text = text.trim_end().replace('\n', " ");
     match line {
         Some(line) => format!("line {line}: {text}"),
         None => text,
     }
+}
+
+/// What to do about a setting that only Wye 0.2 had.
+fn what_replaces(old: &str) -> Option<&'static str> {
+    Some(match old {
+        "forward_caller_credential" => {
+            "`forward_caller_credential = true` is now `provider_key = \"caller\"`; an entry \
+             without a base_url can go, since your own login or key goes through without it"
+        }
+        "audience" | "signing_keys" | "max_gateway_token_ttl" => {
+            "tokens are no longer signed; delete audience, signing_keys and \
+             max_gateway_token_ttl, and make a token with `wye token <name>`"
+        }
+        "cache_write_5m" => "`cache_write_5m` is now `cache_write`",
+        "cache_write_1h" => "`cache_write_1h` is now `cache_write_long`",
+        "cache_diagnostics" => "`[cache_diagnostics]` is gone; delete it",
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

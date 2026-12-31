@@ -188,7 +188,10 @@ fn owner(config: &Config, token: &Value) -> Result<Identity, String> {
             auth.identity_providers
                 .iter()
                 .find(|idp| Some(idp.issuer.as_str()) == issuer)
-                .ok_or("[token] needs the iss of an identity provider in the config")?
+                .ok_or(
+                    "[token] needs the iss of an identity provider in the config; one of your own \
+                     tokens goes by its name, as in token = \"alice\"",
+                )?
                 .identity(claims)
                 .map_err(|e| e.to_string())
         }
@@ -280,11 +283,13 @@ mod tests {
             (idp("groups = [\"eng\"]"), "token lacks its subject claim"),
             (
                 idp(anna).replace("idp.example", "elsewhere.example"),
-                "[token] needs the iss of an identity provider in the config",
+                "[token] needs the iss of an identity provider in the config; one of your own \
+                 tokens goes by its name, as in token = \"alice\"",
             ),
             (
                 "decision = \"forward\"\n[token]\nsubject = \"ci\"".to_owned(),
-                "[token] needs the iss of an identity provider in the config",
+                "[token] needs the iss of an identity provider in the config; one of your own \
+                 tokens goes by its name, as in token = \"alice\"",
             ),
             (
                 "decision = \"forward\"\ntoken = 1".to_owned(),

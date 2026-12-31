@@ -220,14 +220,54 @@ fn a_provider_key_is_the_callers_or_a_secret() {
         parse("provider = \"anthropic\"\nprovider_key = { env = \"1BAD\" }").unwrap_err(),
         in_upstream(ConfigError::InvalidEnvName("provider_key"))
     );
-    // The old shapes are gone: one shape for every secret.
-    for old in [
+    // One shape for every secret.
+    for other in [
         "provider_key_env = \"K\"",
         "provider_key_file = \"k\"",
         "provider_key = \"K\"",
-        "forward_caller_credential = true",
     ] {
-        assert!(error(old).contains("invalid configuration"), "{old}");
+        assert!(error(other).contains("invalid configuration"), "{other}");
+    }
+}
+
+/// Someone who updates Wye 0.2 learns from the error what to write instead.
+#[test]
+fn a_setting_of_an_older_version_says_what_replaces_it() {
+    for (old, new) in [
+        (
+            "[[upstreams]]\nforward_caller_credential = true",
+            "line 2: `forward_caller_credential = true` is now `provider_key = \"caller\"`",
+        ),
+        (
+            "[auth]\naudience = \"wye\"",
+            "line 2: tokens are no longer signed",
+        ),
+        (
+            "[auth]\nsigning_keys = []",
+            "line 2: tokens are no longer signed",
+        ),
+        (
+            "[auth]\nmax_gateway_token_ttl = \"7d\"",
+            "line 2: tokens are no longer signed",
+        ),
+        (
+            "[[pricing.prices]]\ncache_write_5m = 1.0",
+            "line 2: `cache_write_5m` is now `cache_write`",
+        ),
+        (
+            "[[pricing.prices]]\ncache_write_1h = 1.0",
+            "line 2: `cache_write_1h` is now `cache_write_long`",
+        ),
+        (
+            "[cache_diagnostics]\nsample_percent = 100",
+            "line 1: `[cache_diagnostics]` is gone",
+        ),
+    ] {
+        let error = Config::from_toml_str(old).unwrap_err().to_string();
+        assert!(
+            error.starts_with(&format!("invalid configuration: {new}")),
+            "{error}"
+        );
     }
 }
 
