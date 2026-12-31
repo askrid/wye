@@ -1,4 +1,4 @@
-//! `[auth]`: Wye's own signing keys and the identity providers.
+//! `[auth]`: tokens and identity providers.
 
 use super::*;
 
@@ -16,13 +16,19 @@ const SHARED_ISSUERS: [&str; 4] = [
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RawAuth {
-    audience: Option<String>,
-    max_gateway_token_ttl: Option<String>,
-    /// Ed25519 public keys, unpadded base64url.
     #[serde(default)]
-    signing_keys: Vec<String>,
+    tokens: Vec<RawToken>,
     #[serde(default)]
     identity_providers: Vec<RawIdentityProvider>,
+    models: Option<Vec<String>>,
+    max_output_tokens: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawToken {
+    name: String,
+    sha256: String,
     models: Option<Vec<String>>,
     max_output_tokens: Option<u64>,
 }
@@ -49,91 +55,71 @@ struct RawGrant {
 
 pub(super) fn validate_auth(raw: RawAuth) -> Result<Auth, ConfigError> {
     let err = |msg: String| ConfigError::Auth(msg);
-    let own = match (raw.audience, raw.signing_keys.is_empty()) {
-        (None, true) => None,
-        (Some(audience), false) => Some(validate_own(audience, raw.signing_keys)?),
-        (Some(_), true) => {
-            return Err(err("audience needs at least one key in signing_keys".into()));
-        }
-        (None, false) => {
-            return Err(err(
-                "signing_keys needs an audience; omit both to trust only \
-                 [[auth.identity_providers]]"
-                    .into(),
-            ));
-        }
-    };
-    if own.is_none() && raw.identity_providers.is_empty() {
+    if raw.tokens.is_empty() && raw.identity_providers.is_empty() {
         return Err(err(
-            "set audience and signing_keys, or at least one [[auth.identity_providers]]".into(),
+            "nobody could use the gateway; make a token with `wye token <name>`, or add an \
+             identity provider as [[auth.identity_providers]]"
+                .into(),
         ));
+    }
+    let mut tokens: Vec<Token> = Vec::with_capacity(raw.tokens.len());
+    for (i, raw_token) in raw.tokens.into_iter().enumerate() {
+        let token = validate_token(raw_token, i)?;
+        if let Some(same) = tokens.iter().find(|t| t.sha256 == token.sha256) {
+            return Err(err(format!(
+                "tokens: {:?} and {:?} are the same token",
+                same.name, token.name
+            )));
+        }
+        tokens.push(token);
     }
     let mut identity_providers: Vec<IdentityProvider> =
         Vec::with_capacity(raw.identity_providers.len());
     for (i, raw_idp) in raw.identity_providers.into_iter().enumerate() {
         let idp = validate_identity_provider(raw_idp, i)?;
-        let taken = (own.is_some() && idp.issuer == OWN_ISSUER)
-            || identity_providers
-                .iter()
-                .any(|other| other.issuer == idp.issuer);
-        if taken {
+        if identity_providers
+            .iter()
+            .any(|other| other.issuer == idp.issuer)
+        {
             return Err(err(format!("duplicate issuer {:?}", idp.issuer)));
         }
         identity_providers.push(idp);
     }
-    let models = match raw.models {
-        Some(list) if list.is_empty() => {
-            return Err(err(
-                "models must not be empty; omit it to allow every model".into(),
-            ));
-        }
-        Some(list) => Some(patterns(&list, "models").map_err(err)?),
-        None => None,
-    };
     Ok(Auth {
-        own,
+        tokens,
         identity_providers,
-        models,
+        models: models(raw.models).map_err(err)?,
         max_output_tokens: raw
             .max_output_tokens
             .map(|n| nonzero(n, "auth.max_output_tokens"))
             .transpose()?,
-        max_gateway_token_ttl: running(
-            raw.max_gateway_token_ttl,
-            DEFAULT_MAX_GATEWAY_TOKEN_TTL,
-            MAX_GATEWAY_TOKEN_TTL,
-            "auth.max_gateway_token_ttl",
-        )?,
     })
 }
 
-fn validate_own(audience: String, raw_keys: Vec<String>) -> Result<OwnIssuer, ConfigError> {
-    let err = |msg: String| ConfigError::Auth(msg);
-    if audience.is_empty() {
-        return Err(err("audience must not be empty".into()));
+fn validate_token(raw: RawToken, index: usize) -> Result<Token, ConfigError> {
+    if raw.name.trim().is_empty() {
+        return Err(ConfigError::Auth(format!(
+            "tokens[{index}]: name must not be empty"
+        )));
     }
-    let mut keys: Vec<PublicKey> = Vec::with_capacity(raw_keys.len());
-    for (i, encoded) in raw_keys.iter().enumerate() {
-        let Some(key) = PublicKey::decode(encoded) else {
-            return Err(err(format!(
-                "signing_keys[{i}] is not an Ed25519 public key, 32 bytes in unpadded base64url"
-            )));
-        };
-        if crate::token::anyone_can_sign(&key.ed25519_public_key) {
-            return Err(err(format!(
-                "signing_keys[{i}] is no real key, anyone can sign for it; `wye token keygen` \
-                 makes one"
-            )));
-        }
-        if keys
-            .iter()
-            .any(|k| k.ed25519_public_key == key.ed25519_public_key)
-        {
-            return Err(err(format!("signing_keys[{i}] is listed twice")));
-        }
-        keys.push(key);
+    let err = |msg: String| ConfigError::Auth(format!("token {:?}: {msg}", raw.name));
+    // The value stays out of the message: it could be the token itself.
+    if raw.sha256.len() != 64 || !raw.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(err("sha256 must be 64 hexadecimal digits".into()));
     }
-    Ok(OwnIssuer { audience, keys })
+    let sha256 = raw.sha256.to_ascii_lowercase();
+    if sha256 == crate::token::hash("") {
+        return Err(err("sha256 is the hash of nothing, not of a token".into()));
+    }
+    Ok(Token {
+        sha256,
+        models: models(raw.models).map_err(err)?,
+        max_output_tokens: raw
+            .max_output_tokens
+            .map(|n| nonzero(n, "auth.tokens.max_output_tokens"))
+            .transpose()?,
+        name: raw.name,
+    })
 }
 
 fn validate_identity_provider(
@@ -189,6 +175,18 @@ fn validate_identity_provider(
         subject_claim,
         grants,
     })
+}
+
+/// A `models` list, of `[auth]` or of a token. An empty one is a mistake: it
+/// would allow no model.
+fn models(list: Option<Vec<String>>) -> Result<Option<Vec<ModelPattern>>, String> {
+    match list {
+        Some(list) if list.is_empty() => {
+            Err("models must not be empty; omit it to allow every model".into())
+        }
+        Some(list) => patterns(&list, "models").map(Some),
+        None => Ok(None),
+    }
 }
 
 fn patterns(list: &[String], field: &str) -> Result<Vec<ModelPattern>, String> {

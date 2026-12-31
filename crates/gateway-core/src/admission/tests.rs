@@ -122,8 +122,7 @@ fn the_ceiling_is_the_stricter_one_and_only_where_output_is_generated() {
     let with_token = |configured, granted| {
         let identity = Identity {
             subject: "alice".into(),
-            key_id: "k".into(),
-            expires_at: 0,
+            expires_at: None,
             models: None,
             max_output_tokens: Some(granted),
         };

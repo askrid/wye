@@ -11,11 +11,11 @@
 | `wye report` | Sums up the [usage log](usage.md) |
 | `wye serve` | Runs the gateway in the foreground, as on [a server](server.md) |
 | `wye init` | Writes a [config](start.md#choosing-a-setup) to start from |
-| `wye token` | Makes signing keys and [tokens](tokens.md): `keygen`, `issue` |
+| `wye token` | Makes a [token](tokens.md#making-a-token) for a person or a service |
 | `wye check` | [Checks a config](#wye-check), its keys, its providers and its policy tests |
 | `wye explain` | [Shows what the gateway would do](#wye-explain) with a request |
 
-Wye 0.2 has `wye service install`, `status`, `restart` and `uninstall` where it now has `wye start`, `wye status` and `wye stop`. In place of `wye check`, it has `wye doctor`, `wye policy-test` and `wye policy-diff`.
+Wye 0.2 has `wye service install`, `status`, `restart` and `uninstall` where it now has `wye start`, `wye status` and `wye stop`. In place of `wye check`, it has `wye doctor`, `wye policy-test` and `wye policy-diff`, and `wye token` is `wye token keygen` and `wye token issue`.
 
 ## `wye run`
 
@@ -86,13 +86,16 @@ status = 403
 error = "permission_error"
 
 [token]
-subject = "sam@contractor.example"
-models = ["claude-sonnet-*", "claude-haiku-*"]
+iss = "https://acme.okta.com"
+email = "sam@contractor.example"
+groups = ["contractors"]
 ```
 
-Only `decision` is required. For a request that goes through, you can also state the `model` it runs on and the `upstream` it goes to, and for any request its `endpoint` and `session`. `[token]` is what the caller's token says, so the test needs no real one. Without `[token]`, the caller has none.
+Only `decision` is required. For a request that goes through, you can also state the `model` it runs on and the `upstream` it goes to, and for any request its `endpoint` and `session`.
 
-The tests say nothing about the [grants](tokens.md#tokens-from-somebody-else) for a company sign-in, since `models` under `[token]` is already what the grants would give. To check a grant, give `wye explain` a real token in `WYE_TOKEN`.
+`[token]` is what the token of [a sign-in service](tokens.md#tokens-from-somebody-else) says about its owner, and the config's grants decide what that allows. For a token of the config itself, write its name instead, as in `token = "alice"`. The test needs no real token in either case. Without `token`, the caller has none.
+
+In Wye 0.2, `[token]` has the `subject` and the `models` that the caller ends up with, so the grants aren't tested.
 
 ## Files
 
@@ -102,7 +105,6 @@ The tests say nothing about the [grants](tokens.md#tokens-from-somebody-else) fo
 | `policy-tests/` | Its [tests](#wye-check), if you write some |
 | `usage.jsonl` | The usage log. When it's full, it's renamed to `usage-<time>.jsonl` |
 | `wye.log` | The messages of the gateway in the background, such as why it didn't start |
-| `signing.key` | The key that signs tokens. The gateway never reads it |
 
 A `wye.toml` in the folder you are in counts only if you name it with `-c`. A config decides where your keys are sent, so a config that came with a cloned repository must not apply by itself.
 

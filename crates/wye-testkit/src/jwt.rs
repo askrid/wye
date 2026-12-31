@@ -48,7 +48,8 @@ impl IdpKey {
 
     /// A fresh Ed25519 key.
     pub fn ed25519() -> Self {
-        Self::EdDsa(crate::ed25519_keypair())
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).expect("Ed25519 key");
+        Self::EdDsa(Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("Ed25519 key"))
     }
 
     /// The JOSE `alg` name.

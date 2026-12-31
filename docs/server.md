@@ -8,7 +8,7 @@ This page is about running a gateway that other machines use. [Teams](teams.md) 
 docker run -d --name wye --restart unless-stopped \
   -p 127.0.0.1:8080:8080 \
   -v ./wye.toml:/etc/wye/wye.toml:ro \
-  -e ANTHROPIC_API_KEY \
+  -e ANTHROPIC_API_KEY -e OPENAI_API_KEY \
   ghcr.io/askrid/wye:0.2
 ```
 

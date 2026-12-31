@@ -1,5 +1,6 @@
 # Claude Code uses Haiku for small things such as titles, so everyone needs it.
 decision = "forward"
 [token]
-subject = "sam@contractor.example"
-models = ["claude-sonnet-*", "claude-haiku-*"]
+iss = "https://acme.okta.com"
+email = "sam@contractor.example"
+groups = ["contractors"]

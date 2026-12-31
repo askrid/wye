@@ -1,16 +1,14 @@
-//! Gateway token checks, with the last verified token cached per connection.
+//! Gateway token checks, with the last accepted token kept per connection.
 //!
-//! Clients such as Claude Code keep a connection open and send the same
-//! token on every request, so a full signature verification (about
-//! 88 µs of CPU per request for Ed25519) repeats identical work. Each
-//! connection remembers the last token it verified; a request carrying
-//! the same bytes skips signature verification and only rechecks expiry.
-//! Answers equal a fresh verification: keys, issuers, and audiences are fixed
-//! for the process lifetime.
+//! Clients such as Claude Code keep a connection open and send the same token
+//! with every request. For a token of an identity provider the check is a
+//! signature, about 88 µs of CPU for Ed25519, so each connection remembers the
+//! last token it accepted, and a request with the same bytes only has its
+//! expiry checked again. The answer is the one that a full check would give,
+//! because the config and the key sets are fixed while the process runs.
 //!
-//! The cache belongs to one connection and dies with it: nothing is shared
-//! between connections or replicas. It holds one token, and only one that
-//! verified, so its size is bounded by the token size limit.
+//! Nothing is shared between connections. A connection holds one token, and
+//! only one that was accepted, so the size limit for tokens bounds it.
 
 use std::{
     sync::{Arc, Mutex},
@@ -22,7 +20,7 @@ use http::{HeaderMap, header::AUTHORIZATION};
 
 use crate::X_API_KEY;
 
-/// The last token verified on one connection.
+/// The last token accepted on one connection.
 #[derive(Default)]
 pub(crate) struct ConnectionAuth {
     /// Uncontended: an HTTP/1.1 connection handles one request at a time.
@@ -105,108 +103,67 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use gateway_core::{
-        config::{Auth, OwnIssuer, PublicKey},
-        token::{self, NewToken},
+        config::{Auth, Token},
+        token,
     };
-    use ring::signature::{Ed25519KeyPair, KeyPair};
 
     use super::*;
 
     const NOW: u64 = 1_800_000_000;
 
-    use wye_testkit::ed25519_keypair as keypair;
-
-    fn verifier(key: &Ed25519KeyPair) -> Verifier {
-        let auth = Auth {
+    /// A verifier for this one token, whose name is `name`.
+    fn verifier(name: &str, token: &str) -> Verifier {
+        let token = Token {
+            name: name.into(),
+            sha256: token::hash(token),
             models: None,
             max_output_tokens: None,
-            own: Some(OwnIssuer {
-                audience: "wye-prod".into(),
-                keys: vec![PublicKey::new(
-                    key.public_key().as_ref().try_into().unwrap(),
-                )],
-            }),
+        };
+        let auth = Auth {
+            tokens: vec![token],
             identity_providers: Vec::new(),
-            max_gateway_token_ttl: Duration::from_secs(86_400),
+            models: None,
+            max_output_tokens: None,
         };
         Verifier::new(&auth, Vec::new()).unwrap()
     }
 
-    fn token(key: &Ed25519KeyPair, sub: &str, exp: u64) -> String {
-        token::issue(
-            key,
-            &NewToken {
-                sub,
-                aud: "wye-prod",
-                iat: NOW,
-                exp,
-                models: None,
-                max_output_tokens: None,
-            },
-        )
-    }
-
     #[test]
-    fn repeated_token_skips_signature_verification() {
-        let key = keypair();
-        let t = token(&key, "alice", NOW + 600);
+    fn a_token_is_checked_once_per_connection() {
         let connection = ConnectionAuth::default();
-        authenticate_at(&verifier(&key), &t, NOW, &connection).unwrap();
-
-        // A verifier that trusts no key would reject the token; the cache answers.
-        let blind = verifier(&keypair());
-        let identity = authenticate_at(&blind, &t, NOW + 1, &connection).unwrap();
+        let alice = verifier("alice", "wye_a");
+        authenticate_at(&alice, "wye_a", NOW, &connection).unwrap();
+        // This verifier would refuse the token; the connection remembers it.
+        let bob = verifier("bob", "wye_b");
+        let identity = authenticate_at(&bob, "wye_a", NOW, &connection).unwrap();
         assert_eq!(&*identity.subject, "alice");
+        // Any other token is checked, and replaces the first once accepted.
+        for refused in ["wye_c", "wye_", "wye_ab", ""] {
+            let result = authenticate_at(&bob, refused, NOW, &connection);
+            assert_eq!(result, Err(TokenError::Unknown), "{refused:?}");
+            assert!(authenticate_at(&bob, "wye_a", NOW, &connection).is_ok());
+        }
+        authenticate_at(&bob, "wye_b", NOW, &connection).unwrap();
+        assert!(authenticate_at(&bob, "wye_a", NOW, &connection).is_err());
     }
 
     #[test]
-    fn a_different_token_is_fully_verified() {
-        let key = keypair();
-        let connection = ConnectionAuth::default();
-        authenticate_at(
-            &verifier(&key),
-            &token(&key, "alice", NOW + 600),
-            NOW,
-            &connection,
-        )
-        .unwrap();
-        // Another key's token names another key.
-        let forged = token(&keypair(), "mallory", NOW + 600);
-        assert_eq!(
-            authenticate_at(&verifier(&key), &forged, NOW, &connection),
-            Err(TokenError::UnknownKey)
-        );
-        // A token differing from the cached one in its last byte is not a hit.
-        let mut near = token(&key, "alice", NOW + 600);
-        let last = near.pop().unwrap();
-        near.push(if last == 'A' { 'B' } else { 'A' });
-        assert!(authenticate_at(&verifier(&key), &near, NOW, &connection).is_err());
-    }
-
-    #[test]
-    fn cached_token_still_expires() {
-        let key = keypair();
-        let t = token(&key, "alice", NOW + 60);
-        let connection = ConnectionAuth::default();
-        authenticate_at(&verifier(&key), &t, NOW, &connection).unwrap();
-        assert_eq!(
-            authenticate_at(&verifier(&key), &t, NOW + 60, &connection),
-            Err(TokenError::Expired)
-        );
-        // The expired entry is gone; a fresh check rejects it too.
-        assert!(connection.last.lock().unwrap().is_none());
-    }
-
-    #[test]
-    fn rejected_tokens_are_not_cached() {
-        let key = keypair();
-        let connection = ConnectionAuth::default();
-        let foreign = token(&keypair(), "mallory", NOW + 600);
-        assert!(authenticate_at(&verifier(&key), &foreign, NOW, &connection).is_err());
-        assert!(connection.last.lock().unwrap().is_none());
+    fn a_remembered_token_still_expires() {
+        let verifier = verifier("alice", "wye_a");
+        let mut identity = verifier.verify("wye_a", NOW).unwrap();
+        identity.expires_at = Some(NOW + 60);
+        let connection = ConnectionAuth {
+            last: Mutex::new(Some(Verified {
+                token: b"from an identity provider".as_slice().into(),
+                identity: Arc::new(identity),
+            })),
+        };
+        let check = |now| authenticate_at(&verifier, "from an identity provider", now, &connection);
+        assert!(check(NOW + 59).is_ok());
+        assert_eq!(check(NOW + 60), Err(TokenError::Expired));
+        // It's forgotten, so the next check is a full one.
+        assert_eq!(check(NOW), Err(TokenError::Unknown));
     }
 
     #[test]

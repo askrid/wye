@@ -127,7 +127,7 @@ Someone who has learned one command should be able to guess the next.
 - The result goes to stdout, everything about running the command to stderr. There's no `--json` or `--filter`, because the usage log is JSON already and `jq` can read it.
 - What a command works on is an argument, and how it works is a flag. A flag means the same everywhere, with the same default.
 - A key or token never goes in a flag, because `ps` shows it to everyone. It comes from a file or an environment variable.
-- Wye writes a file itself only when the shell can't: to create one that only you can read (`--out`), or to rotate a log.
+- Wye writes only its own files, such as the config and the logs. Everything else goes to stdout, and the shell puts it where it belongs.
 - A command does what its name says and asks nothing. It asks only before something its name doesn't say, as `wye run` does before it starts the gateway. What Wye didn't write, it neither changes nor deletes.
 - It exits with `0` when done, `1` when something failed, `2` when it was called wrongly, and `3` when it worked and a script should look at the result.
 - Color appears only on a terminal, and only where it means something.

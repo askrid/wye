@@ -42,7 +42,7 @@ pub enum CallerToken<'a> {
     /// A bearer token, verified as the server would, with the server's
     /// verifier.
     Token(&'a str, &'a Verifier),
-    /// Claims taken as verified (policy tests; tokens in CI would expire).
+    /// Whoever a policy test says it is: CI has no token.
     Trusted(Identity),
 }
 
@@ -240,23 +240,19 @@ impl Explanation {
                 Err(self.refuse_as(&Refusal::Unauthenticated, "no gateway token".into()))
             }
             CallerToken::Token(token, verifier) => match verifier.verify(token, now) {
-                Ok(verified) => {
-                    self.step(format!(
-                        "gateway token: valid until {}; subject {}, key id {}",
-                        readable(verified.expires_at),
-                        verified.subject,
-                        verified.key_id
-                    ));
-                    Ok(Some(verified))
+                Ok(identity) => {
+                    let kind = match identity.expires_at {
+                        None => "from [[auth.tokens]]".to_owned(),
+                        Some(exp) => format!("from an identity provider, until {}", readable(exp)),
+                    };
+                    self.step(format!("gateway token: {}, {kind}", identity.subject));
+                    Ok(Some(identity))
                 }
                 Err(e) => Err(self.refuse_as(&Refusal::Unauthenticated, e.to_string())),
             },
-            CallerToken::Trusted(claims) => {
-                self.step(format!(
-                    "gateway token: taken as verified (signature not checked); subject {}",
-                    claims.subject
-                ));
-                Ok(Some(claims))
+            CallerToken::Trusted(identity) => {
+                self.step(format!("gateway token: {}, not checked", identity.subject));
+                Ok(Some(identity))
             }
         }
     }

@@ -84,9 +84,8 @@ async fn model_discovery_without_auth_refuses_a_web_page() {
 /// comes from.
 #[tokio::test]
 async fn a_gateway_with_auth_checks_the_token_not_the_host() {
-    let key = keypair();
-    let h = Harness::keyed(ok(), &auth_section(&key, "")).await;
-    let token = token(&key, "alice", None, None);
+    let h = Harness::keyed(ok(), &auth_section("")).await;
+    let token = token("alice");
     for (name, value) in from_pages(h.gateway.port()) {
         let res = h
             .send(bearer(&token).header(name, value.as_str()), "{}")

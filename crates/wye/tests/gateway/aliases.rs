@@ -40,14 +40,14 @@ async fn an_alias_is_replaced_in_place_and_recorded() {
 
 #[tokio::test]
 async fn rollout_follows_the_subject_and_permissions_apply_to_the_resolved_model() {
-    let key = keypair();
     let auth = format!(
-        "{}\n{ALIASES}",
-        auth_section(&key, "models = [\"claude-haiku-*\"]")
+        "{}{}\n{ALIASES}",
+        auth_section("models = [\"claude-haiku-*\"]"),
+        entry("bob", "")
     );
     let (h, mut seen) = Harness::recorded(headers_and_body, &auth).await;
     let send = |sub: &'static str, model: &'static str| {
-        let req = bearer(&token(&key, sub, None, None));
+        let req = bearer(&token(sub));
         let body = format!(r#"{{"model":"{model}"}}"#);
         h.send(req, body)
     };

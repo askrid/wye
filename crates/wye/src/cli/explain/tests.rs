@@ -1,5 +1,4 @@
-use gateway_core::token::{self, NewToken};
-use ring::signature::KeyPair;
+use gateway_core::token;
 
 use super::*;
 
@@ -20,12 +19,15 @@ fn session(id: &str) -> HeaderMap {
     request_headers(&[&format!("X-Claude-Code-Session-Id: {id}")]).unwrap()
 }
 
-fn config(key: &ring::signature::Ed25519KeyPair, extra_auth: &str) -> Config {
+/// A config with `[auth]` and these lines in it, and alice's token `wye_a`,
+/// which is for Haiku.
+fn config(auth: &str) -> Config {
     Config::from_toml_str(&format!(
         "[server]\nlisten = \"127.0.0.1:8080\"\nmax_request_body_bytes = 200\n\
          [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nprovider_key = {{ env = \"ANTHROPIC_API_KEY\" }}\n\
-         [auth]\naudience = \"wye-prod\"\nsigning_keys = [\"{}\"]\n{extra_auth}",
-        token::encode_public_key(key.public_key().as_ref())
+         [auth]\n{auth}\n\
+         [[auth.tokens]]\nname = \"alice\"\nsha256 = \"{}\"\nmodels = [\"claude-haiku-*\"]\n",
+        token::hash("wye_a")
     ))
     .unwrap()
 }
@@ -34,31 +36,16 @@ fn verifier(config: &Config) -> Verifier {
     Verifier::new(config.auth.as_ref().unwrap(), Vec::new()).unwrap()
 }
 
-fn token(key: &ring::signature::Ed25519KeyPair, models: Option<&[&str]>) -> String {
-    token::issue(
-        key,
-        &NewToken {
-            sub: "alice",
-            aud: "wye-prod",
-            iat: NOW,
-            exp: NOW + 600,
-            models,
-            max_output_tokens: None,
-        },
-    )
-}
-
 #[test]
 fn explains_forwarding_and_each_refusal() {
-    let key = wye_testkit::ed25519_keypair();
-    let config = config(&key, "models = [\"claude-*\"]");
+    let config = config("models = [\"claude-*\"]");
     let haiku = br#"{"model":"claude-haiku-4-5","messages":[]}"#;
-    let t = token(&key, Some(&["claude-haiku-*"]));
+    let t = "wye_a";
 
     let ok = explain(
         &config,
         "/v1/messages",
-        CallerToken::Token(&t, &verifier(&config)),
+        CallerToken::Token(t, &verifier(&config)),
         &session("s-1"),
         haiku,
         NOW,
@@ -66,10 +53,8 @@ fn explains_forwarding_and_each_refusal() {
     );
     assert!(ok.refused.is_none(), "{}", ok.report());
     let report = ok.report();
-    // Wye's own tokens name their key by its thumbprint.
-    let kid = token::thumbprint(key.public_key().as_ref().try_into().unwrap());
     assert!(
-        report.contains(&format!(" UTC; subject alice, key id {kid}\n")),
+        report.contains("\ngateway token: alice, from [[auth.tokens]]\n"),
         "{report}"
     );
     assert!(report.contains("by token: claude-haiku-*"), "{report}");
@@ -87,7 +72,7 @@ fn explains_forwarding_and_each_refusal() {
 
     let sonnet = br#"{"model":"claude-sonnet-4-5"}"#;
     let refused = |e: Explanation| e.refused.map(|(status, kind, _)| (status, kind));
-    let forbidden = explain_messages(&config, CallerToken::Token(&t, &verifier(&config)), sonnet);
+    let forbidden = explain_messages(&config, CallerToken::Token(t, &verifier(&config)), sonnet);
     // The server's message: the model as the client sent it.
     assert_eq!(
         forbidden.refused.as_ref().map(|r| r.2.as_str()),
@@ -99,21 +84,17 @@ fn explains_forwarding_and_each_refusal() {
         Some((401, "authentication_error"))
     );
     assert_eq!(
-        refused(explain(
+        refused(explain_messages(
             &config,
-            "/v1/messages",
-            CallerToken::Token(&t, &verifier(&config)),
-            &none(),
-            haiku,
-            NOW + 601,
-            &[]
+            CallerToken::Token("wye_b", &verifier(&config)),
+            haiku
         )),
         Some((401, "authentication_error"))
     );
     assert_eq!(
         refused(explain_messages(
             &config,
-            CallerToken::Token(&t, &verifier(&config)),
+            CallerToken::Token(t, &verifier(&config)),
             &[b' '; 201]
         )),
         Some((413, "request_too_large"))
@@ -121,7 +102,7 @@ fn explains_forwarding_and_each_refusal() {
     assert_eq!(
         refused(explain_messages(
             &config,
-            CallerToken::Token(&t, &verifier(&config)),
+            CallerToken::Token(t, &verifier(&config)),
             b"{}"
         )),
         Some((400, "invalid_request_error"))
@@ -130,7 +111,7 @@ fn explains_forwarding_and_each_refusal() {
         refused(explain(
             &config,
             "/v1/other",
-            CallerToken::Token(&t, &verifier(&config)),
+            CallerToken::Token(t, &verifier(&config)),
             &none(),
             haiku,
             NOW,
@@ -157,14 +138,14 @@ fn explains_forwarding_and_each_refusal() {
     assert_eq!(
         refused(explain_messages(
             &limited,
-            CallerToken::Token(&t, &verifier(&config)),
+            CallerToken::Token(t, &verifier(&config)),
             over
         )),
         Some((403, "permission_error"))
     );
     let report = explain_messages(
         &limited,
-        CallerToken::Token(&t, &verifier(&config)),
+        CallerToken::Token(t, &verifier(&config)),
         br#"{"model":"claude-haiku-4-5","max_tokens":100}"#,
     )
     .report();
@@ -173,12 +154,12 @@ fn explains_forwarding_and_each_refusal() {
     // An output-token ceiling alone still makes the server read the body, so a
     // request without a model is refused, as `serve` refuses it.
     let mut only_ceiling = limited.clone();
-    only_ceiling.auth.as_mut().unwrap().models = None;
-    let t = token(&key, None);
+    let auth = only_ceiling.auth.as_mut().unwrap();
+    (auth.models, auth.tokens[0].models) = (None, None);
     assert_eq!(
         refused(explain_messages(
             &only_ceiling,
-            CallerToken::Token(&t, &verifier(&only_ceiling)),
+            CallerToken::Token(t, &verifier(&only_ceiling)),
             br#"{"max_tokens":10}"#
         )),
         Some((400, "invalid_request_error"))
@@ -388,23 +369,15 @@ fn shows_the_model_with_its_prefix() {
 
 #[test]
 fn explains_responses_on_the_openai_route() {
-    let config = Config::from_toml_str(
-        "[server]\nlisten = \"127.0.0.1:8080\"\n[auth]\naudience = \"wye\"\n\
-         max_output_tokens = 1000\n\
-         signing_keys = [\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"]\n\
-         [[upstreams]]\nprovider = \"openai\"\nid = \"oa\"\n\
-         provider_key = { env = \"OPENAI_API_KEY\" }\n",
-    )
+    let config = Config::from_toml_str(&format!(
+        "[server]\nlisten = \"127.0.0.1:8080\"\n[auth]\nmax_output_tokens = 1000\n\
+             [[auth.tokens]]\nname = \"dev\"\nsha256 = \"{}\"\n\
+             [[upstreams]]\nprovider = \"openai\"\nid = \"oa\"\n\
+             provider_key = {{ env = \"OPENAI_API_KEY\" }}\n",
+        token::hash("wye_dev")
+    ))
     .unwrap();
-    let dev = || {
-        CallerToken::Trusted(Identity {
-            subject: "dev".into(),
-            key_id: "k1".into(),
-            expires_at: NOW + 60,
-            models: None,
-            max_output_tokens: None,
-        })
-    };
+    let dev = || CallerToken::Trusted(config.auth.as_ref().unwrap().tokens[0].identity());
     let run = |path: &str, body: &[u8]| {
         explain(&config, path, dev(), &session("codex-1"), body, NOW, &[])
     };
@@ -560,12 +533,10 @@ fn reads_the_body_in_the_servers_order() {
     );
 
     // Under permissions, the model is decided first; the rest streams after.
-    let key = wye_testkit::ed25519_keypair();
-    let config = config(&key, "");
+    let config = config("");
     let verifier = verifier(&config);
-    let t = token(&key, Some(&["claude-haiku-*"]));
     let status = |body: &[u8]| {
-        let credential = CallerToken::Token(&t, &verifier);
+        let credential = CallerToken::Token("wye_a", &verifier);
         explain(&config, "/v1/messages", credential, &none(), body, NOW, &[])
             .refused
             .map(|(status, ..)| status)
@@ -580,9 +551,9 @@ fn reads_the_body_in_the_servers_order() {
         None
     );
     // Under a ceiling, a value it cannot read is refused.
-    let capped = self::config(&key, "max_output_tokens = 1000");
+    let capped = self::config("max_output_tokens = 1000");
     let verifier = self::verifier(&capped);
-    let credential = CallerToken::Token(&t, &verifier);
+    let credential = CallerToken::Token("wye_a", &verifier);
     let body = br#"{"model":"claude-haiku-4-5","max_tokens":4096.0}"#;
     let refused = explain(&capped, "/v1/messages", credential, &none(), body, NOW, &[]).refused;
     assert_eq!(refused.map(|(status, ..)| status), Some(400));

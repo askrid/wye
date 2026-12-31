@@ -12,12 +12,10 @@ I would like to build these in this order:
 4. **Tests with the real services.** Claude Code with a claude.ai login is the only setup that has run against its provider so far. API keys, the other agents, Bedrock and Claude Platform on AWS each need a real session. They'd also show whether a provider ever bills a request it answered with a 429 or a 529. Failover assumes that none does.
 5. **A limit on the price of one request.** A token is at least one byte of text, so the size of a request, the context window and the output limit give a price it can't exceed. That's a guard against a runaway request. The real price is often ten times lower, since most input comes from the cache.
 6. **A Compose example**, and later a Helm chart.
-7. **Tokens you can narrow yourself.** From your own token you'd make one for a CI job or a subagent, with fewer models and a shorter life, without asking anyone.
-8. **Vertex AI, and AWS credentials** in place of Bedrock keys.
+7. **Vertex AI, and AWS credentials** in place of Bedrock keys.
 
 ## Smaller things
 
-- A list of tokens to refuse, so that someone who leaves doesn't keep access until their token expires.
 - In each record: the time to the first token, the provider's request id, a version of the config, and cache writes split by lifetime.
 - `wye report` by person and by model, with prices applied to older logs too.
 - Reading a provider's key file again when it changes. Claude Platform on AWS has keys that last 12 hours.
@@ -31,7 +29,7 @@ I would like to build these in this order:
 - When Anthropic is overloaded, Claude Code gets a 529 and tries again. If Wye moves the request to another organization instead, the provider can answer with a 403 about the thinking from earlier in the conversation, and Claude Code stops.
 - With Chat Completions' `n`, one request can ask for several answers. The output limit then applies to each of them, and not to all of them together.
 - A body sent in chunks with padded sizes takes 8 to 32 KB of memory for each piece that Wye holds, but counts as only 1 KB. To use this against a gateway, someone needs a token and gigabytes of upload.
-- `wye run` starts the program even when the token in `WYE_TOKEN` has expired.
+- `wye run` starts the program even when the gateway doesn't accept the token in `WYE_TOKEN`.
 - `wye-bench` leaves its gateways running when something kills only the benchmark.
 
 ## Limits I accept

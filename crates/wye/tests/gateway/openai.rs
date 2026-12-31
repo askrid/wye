@@ -108,13 +108,16 @@ async fn a_passthrough_upstream_forwards_the_callers_key() {
 
 #[tokio::test]
 async fn gateway_credentials_and_policy_apply_with_openai_errors() {
-    let key = keypair();
-    let auth = auth_section(&key, "");
-    let (h, mut seen) = harness(&auth).await;
+    let auth = [
+        auth_section(""),
+        entry("dev", "models = [\"gpt-5.5-*\"]"),
+        entry("other", "models = [\"claude-*\"]"),
+        entry("capped", "max_output_tokens = 1000"),
+    ];
+    let (h, mut seen) = harness(&auth.concat()).await;
 
     // Codex sends its env_key value as a bearer token: here, a gateway token.
-    let t = token(&key, "dev", Some(&["gpt-5.5-*"]), None);
-    let res = h.send(responses_as(&t), BODY).await;
+    let res = h.send(responses_as(&token("dev")), BODY).await;
     assert_eq!(res.status(), StatusCode::OK);
     read_body(res).await;
     let got = seen.recv().await.unwrap();
@@ -137,15 +140,14 @@ async fn gateway_credentials_and_policy_apply_with_openai_errors() {
         "authentication_error"
     );
 
-    let other = token(&key, "dev", Some(&["claude-*"]), None);
-    let res = h.send(responses_as(&other), BODY).await;
+    let res = h.send(responses_as(&token("other")), BODY).await;
     assert_eq!(
         refused(res, StatusCode::FORBIDDEN).await,
         "permission_error"
     );
 
     // Under an output-token ceiling, Responses must say max_output_tokens.
-    let capped = token(&key, "dev", None, Some(1000));
+    let capped = token("capped");
     let res = h.send(responses_as(&capped), BODY).await;
     assert_eq!(
         refused(res, StatusCode::FORBIDDEN).await,

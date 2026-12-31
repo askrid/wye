@@ -1,62 +1,47 @@
-//! `[auth]`: Wye's own signing keys and the identity providers it trusts.
+//! `[auth]`: the tokens and the identity providers a gateway accepts.
 
 use super::*;
+use crate::token::Identity;
 
-/// Signed gateway tokens (see [`crate::token`]): Wye's own, from
-/// identity providers, or both.
+/// Who may use the gateway (see [`crate::token`]): those with a token of the
+/// config, those with one of an identity provider, or both.
 #[derive(Debug, Clone)]
 pub struct Auth {
-    /// Tokens issued with `wye token issue`; `None` when only identity
-    /// providers are trusted.
-    pub own: Option<OwnIssuer>,
+    /// The tokens that `wye token` made, by their hashes.
+    pub tokens: Vec<Token>,
     /// Identity providers whose tokens are accepted directly.
     pub identity_providers: Vec<IdentityProvider>,
-    /// Longest accepted `exp - iat`: without a revocation list, offboarding
-    /// takes effect when the person's last token expires.
-    pub max_gateway_token_ttl: Duration,
-    /// Models any token may use; `None` allows every model. A token's
-    /// `models` claim, or an issuer's grants, narrow this, never widen it.
+    /// Models any token may use; `None` allows every model. A token's own
+    /// models, or an issuer's grants, narrow this, never widen it.
     pub models: Option<Vec<ModelPattern>>,
-    /// Largest output-token maximum any request may ask for; a token's
-    /// `max_output_tokens` claim can only lower it.
+    /// Largest output-token maximum any request may ask for; a token's own can
+    /// only lower it.
     pub max_output_tokens: Option<u64>,
 }
 
-/// The `iss` claim of Wye's own tokens.
-pub const OWN_ISSUER: &str = "wye";
-
-/// Wye's own tokens: Ed25519, `alg` pinned to `EdDSA`, `iss` always
-/// [`OWN_ISSUER`].
-#[derive(Debug, Clone)]
-pub struct OwnIssuer {
-    /// Required `aud` claim (one of them, if a list).
-    pub audience: String,
-    /// Verification keys, selected by the token's `kid`, each key's
-    /// thumbprint; several allow rotation.
-    pub keys: Vec<PublicKey>,
+/// A token of the config (`[[auth.tokens]]`): a random string that only its
+/// owner has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Token {
+    /// Whose it is, in usage records and aliases. Several may share a name,
+    /// such as an old and a new one while they are exchanged.
+    pub name: String,
+    /// The token's [`hash`](crate::token::hash).
+    pub sha256: String,
+    /// Models it may use; `None` leaves [`Auth::models`] in charge.
+    pub models: Option<Vec<ModelPattern>>,
+    /// Largest output-token maximum it may ask for.
+    pub max_output_tokens: Option<u64>,
 }
 
-/// One of Wye's own signing keys, by its public half.
-#[derive(Debug, Clone)]
-pub struct PublicKey {
-    /// The raw Ed25519 public key.
-    pub ed25519_public_key: [u8; 32],
-    /// The key's RFC 7638 JWK thumbprint: the `kid` of the tokens it signs.
-    pub thumbprint: String,
-}
-
-impl PublicKey {
-    /// A key as config writes it: 32 bytes in unpadded base64url.
-    pub(crate) fn decode(encoded: &str) -> Option<Self> {
-        let ed25519_public_key = crate::token::decode_public_key(encoded)?;
-        Some(Self::new(ed25519_public_key))
-    }
-
-    /// The key with its thumbprint.
-    pub fn new(ed25519_public_key: [u8; 32]) -> Self {
-        Self {
-            thumbprint: crate::token::thumbprint(&ed25519_public_key),
-            ed25519_public_key,
+impl Token {
+    /// Who a caller with this token is.
+    pub fn identity(&self) -> Identity {
+        Identity {
+            subject: self.name.as_str().into(),
+            expires_at: None,
+            models: self.models.as_deref().map(Into::into),
+            max_output_tokens: self.max_output_tokens,
         }
     }
 }

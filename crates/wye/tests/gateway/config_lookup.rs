@@ -74,9 +74,13 @@ fn without_a_config_the_defaults_apply_and_the_commands_say_so() {
             || line.starts_with("wye: cannot listen on 127.0.0.1:9930"),
         "{line}"
     );
-    // Tokens are for a gateway that asks for them, so not for the defaults.
+    // A token's entry needs a file, and the one here has to be named, too.
+    let refused =
+        "wye: no config at ~/.wye/wye.toml: `wye init --shared` writes one, and -c names another\n";
+    assert_eq!(err(&setup.run(&["token", "alice"])), refused);
+    std::fs::write(setup.repo.join("wye.toml"), "").unwrap();
     assert_eq!(
-        err(&setup.run(&["token", "issue", "alice"])),
-        "wye: no config at ~/.wye/wye.toml: write one with `wye init`, or pass -c <path>\n"
+        err(&setup.run(&["token", "alice"])),
+        format!("{hint}{refused}")
     );
 }

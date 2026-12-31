@@ -1,34 +1,30 @@
 # Tokens and permissions
 
-A gateway that other machines can reach lets in only callers with a token. The token says who the caller is, until when it's good, and which models it may use. Wye checks its signature with the public key in the config, so it keeps no list of users and asks no other service.
+A gateway that other machines can reach lets in only callers with a token. There are two kinds of token. You make one kind yourself, for a person or a service. The other kind comes from a service that people or jobs sign in with, such as Okta or GitHub Actions.
 
 ## Making a token
 
-`wye init --shared` makes the signing key and puts its public half in the config. Tokens are signed on your own machine:
-
 ```bash
-wye token issue alice -c wye.toml --ttl 7d \
-  --models 'claude-sonnet-*,claude-haiku-*'
+wye token alice -c wye.toml
 ```
 
-Everything after the name is optional. Without `--ttl` the token lasts as long as the config allows, which is 7 days unless you change it.
+This prints a token for Alice and adds an entry to the end of the config:
+
+```toml wye.toml
+[[auth.tokens]]
+name = "alice"
+sha256 = "2cc8b201be057073104f40b7511231b64590ad743259e743e2afb06a5d83b22d"
+```
+
+Copy the token now, because it's shown only this once. The config has nothing but its hash, which lets nobody in, so the config can go into a repository. After a restart, the gateway accepts the token, and its log has the name with each of Alice's requests.
+
+A token is valid until you [delete its entry](#ending-a-token). The entry can have [`models`](#models) and [`max_output_tokens`](#output-tokens) of its own, which allow this token less than the others.
 
 A client sends the token where it would send an API key, in `Authorization: Bearer` or in `x-api-key`. Wye puts the provider's key in its place and never passes the token on.
 
-A token is a JWT, so a service of your own can make tokens too. Alice's token says this:
+Tokens from elsewhere work too, if they are long and random, such as one from `openssl rand -hex 20`. Then write the entry yourself, with the hash that `printf %s "$TOKEN" | shasum -a 256` prints. Never use a word or a name as a token, because whoever reads the config can try guesses against the hash.
 
-```json
-{
-  "iss": "wye",
-  "aud": "wye",
-  "sub": "alice",
-  "iat": 1798565673,
-  "exp": 1799170473,
-  "models": ["claude-sonnet-*", "claude-haiku-*"]
-}
-```
-
-`iss` is always `wye`, and `aud` is the `audience` in the config. The header has `"alg": "EdDSA"` and, as `kid`, the [thumbprint](https://www.rfc-editor.org/rfc/rfc7638) of the public key. Apart from `typ`, Wye allows no other field in the header.
+The tokens of Wye 0.2 are different. `wye token issue alice -c wye.toml --out alice.token` signs one with `~/.wye/signing.key`, and it ends after 7 days, or after 30 at most. Its limits are the options `--models` and `--max-output-tokens`.
 
 ## Tokens from somebody else
 
@@ -38,7 +34,9 @@ What such a caller may do is up to the grants in the config, and anything the to
 
 Without any grant, every token of the issuer is let in. That's fine for your company's sign-in. At GitHub, GitLab.com, Buildkite and Google anyone can get a token, so there a grant has to say whose you accept. Wye 0.2 also starts without it.
 
-Two limits can surprise you. Wye refuses a token that was signed for longer than `max_gateway_token_ttl`, however little of that time is left. It also refuses a token over 8 KiB, which a long list of groups can cause.
+Wye refuses a token over 8 KiB, which a long list of groups can cause. Wye 0.2 also refuses one that was signed for longer than its `max_gateway_token_ttl`, which is 7 days unless you change it.
+
+If a service of your own signs JSON Web Tokens, it's such an issuer too.
 
 ## Models
 
@@ -48,7 +46,7 @@ Wye looks only at the request's own `model`. Some requests name a second model f
 
 ## Output tokens
 
-`max_output_tokens` limits what one request may ask for. It can stand in the config and in a token, which gets it from `--max-output-tokens`, and the lower number counts. Wye compares it with these fields:
+`max_output_tokens` limits what one request may ask for. It can stand under `[auth]`, for everyone, and in the entry of a token, and the lower number counts. Wye compares it with these fields:
 
 | Endpoint | Field |
 |---|---|
@@ -58,7 +56,7 @@ Wye looks only at the request's own `model`. Some requests name a second model f
 
 Claude Code asks for 128,000 tokens with current models. Under a lower limit, all its requests get a 403 until you set [`CLAUDE_CODE_MAX_OUTPUT_TOKENS`](https://code.claude.com/docs/en/env-vars) to the same number.
 
-The OpenAI APIs don't require the field, but under a limit Wye refuses a request that leaves it out. Codex leaves it out, so people who use Codex need a token, and a config, without this limit.
+The OpenAI APIs don't require the field, but under a limit Wye refuses a request that leaves it out. Codex leaves it out, so for people who use Codex, neither `[auth]` nor their token's entry can have this limit.
 
 What a caller uses over a day or a month has no limit here, but [your provider can set one](teams.md#limits).
 
@@ -67,25 +65,24 @@ What a caller uses over a day or a month has no limit here, but [your provider c
 The caller always gets the same answer, a 401 with `invalid or missing gateway token`. To see the reason, give the token to `wye explain`:
 
 ```console
-$ WYE_TOKEN=$(cat alice.token) wye explain -c wye.toml request.json
+$ export WYE_TOKEN=<the token>
+$ wye explain -c wye.toml request.json
 config: wye.toml
 endpoint: POST /v1/messages
-decision: refuse 401 authentication_error: token has expired
+decision: refuse 401 authentication_error: token is not in [[auth.tokens]]
 ```
+
+If `wye explain` accepts a token that the gateway refuses, the gateway still has an older config and needs a restart.
 
 A valid token that asks for too much gets a 403 instead, which names the model or the limit.
 
-## Revoking a token
+## Ending a token
 
-You can't revoke a single token before it expires, so keep their lifetimes short. To end all the tokens you have issued at once, make a new key:
+Delete its entry from the config and restart the gateway. The other tokens stay valid.
 
-```bash
-wye token keygen --out new.key
-```
+To replace a token while it's in use, run `wye token alice` again. A name can have several tokens, so both work until you delete the old one's entry.
 
-Put the `signing_keys` line it prints in place of the one in the config, and restart the gateway. From then on, sign with `--signing-key new.key`.
-
-To change the key without shutting anyone out, list the old key and the new one in `signing_keys`. When the last token of the old key has expired, remove that key and restart again.
+A token from a sign-in service ends at the time that the service wrote into it, and Wye can't end it sooner. The same is true of the tokens that Wye 0.2 makes, so keep their lifetimes short.
 
 ## Without tokens
 

@@ -18,7 +18,7 @@ fn every_setting_on() -> String {
         on.push_str(setting.unwrap_or(line));
         on.push('\n');
     }
-    on.replace("<printed by wye token keygen>", PUBLIC_KEY)
+    on
 }
 
 #[test]
@@ -108,9 +108,7 @@ fn the_documented_configs_parse() {
                 config.push_str("[[upstreams]]\nprovider = \"anthropic\"\n");
             }
             if config.contains("listen = \"0.0.0.0:") && !config.contains("[auth]") {
-                config.push_str(&format!(
-                    "[auth]\naudience = \"wye\"\nsigning_keys = [\"{PUBLIC_KEY}\"]\n"
-                ));
+                config.push_str(TOKEN);
             }
             Config::from_toml_str(&config)
                 .unwrap_or_else(|e| panic!("{}: {e}\n{config}", file.display()));

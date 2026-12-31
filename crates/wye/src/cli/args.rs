@@ -7,7 +7,7 @@ mod commands;
 
 use super::text::wrap;
 pub use commands::COMMANDS;
-use commands::{FAMILIES, GROUPS};
+use commands::GROUPS;
 
 /// One option of a command.
 #[derive(Debug)]
@@ -69,8 +69,7 @@ pub enum Id {
     Run,
     Report,
     Init,
-    TokenKeygen,
-    TokenIssue,
+    Token,
     Check,
     Explain,
 }
@@ -80,11 +79,11 @@ pub enum Id {
 pub struct Command {
     /// Which command it is.
     pub id: Id,
-    /// As typed after `wye`: `serve`, `token issue`.
+    /// As typed after `wye`.
     pub name: &'static str,
     /// What it does, in one line of help.
     pub summary: &'static str,
-    /// Positional arguments as help shows them: `<subject>`, `[<usage-log>]`.
+    /// Positional arguments as help shows them: `<name>`, `[<usage-log>]`.
     pub args: &'static str,
     /// Fewest and most positional arguments.
     pub arity: (usize, usize),
@@ -144,19 +143,14 @@ pub enum ArgsError {
 }
 
 impl Command {
-    /// The command named by the start of `args` (`token issue ...`), and the
-    /// arguments after its name.
+    /// The command that `args` begin with, and the arguments after its name.
     pub fn find<'a, 'b>(args: &'b [&'a str]) -> Option<(&'static Self, &'b [&'a str])> {
-        let first = *args.first()?;
-        let rest = args.get(1..).unwrap_or_default();
-        if let Some(command) = COMMANDS.iter().find(|c| c.name == first) {
-            return Some((command, rest));
+        let (name, rest) = args.split_first()?;
+        // As the name of a person these are 0.2's subcommands, or a mistake.
+        if let ("token", Some(&("keygen" | "issue" | "help"))) = (*name, rest.first()) {
+            return None;
         }
-        let sub = *rest.first()?;
-        let command = COMMANDS
-            .iter()
-            .find(|c| c.name.split_once(' ') == Some((first, sub)))?;
-        Some((command, rest.get(1..).unwrap_or_default()))
+        Some((by_name(name)?, rest))
     }
 
     /// Parses `args`, the arguments after the command's name.
@@ -214,8 +208,7 @@ impl Command {
                     })?
                 }
             };
-            // A repeated option would leave one of its values unused: a
-            // token issued with the first, perhaps broader, `--models`.
+            // A repeated option would leave one of its values unused.
             if !opt.repeats && parsed.flag(opt.long) {
                 return Err(ArgsError::Usage(format!(
                     "--{} given more than once",
@@ -285,6 +278,10 @@ impl Command {
     }
 }
 
+fn by_name(name: &str) -> Option<&'static Command> {
+    COMMANDS.iter().find(|command| command.name == name)
+}
+
 /// `left`, then `text` from the description column, wrapped under itself.
 fn row(left: &str, text: &str) -> String {
     let mut out = left.to_owned();
@@ -307,8 +304,8 @@ pub fn overview() -> String {
     );
     for (group, names) in GROUPS {
         out.push_str(&format!("\n{group}:\n"));
-        for name in *names {
-            out.push_str(&format!("  {name:<13}{}\n", summary(name)));
+        for command in names.iter().filter_map(|name| by_name(name)) {
+            out.push_str(&format!("  {:<13}{}\n", command.name, command.summary));
         }
     }
     out.push('\n');
@@ -324,33 +321,9 @@ pub fn overview() -> String {
     out
 }
 
-/// `wye token --help`: a family's subcommands.
-pub fn family_help(family: &str) -> Option<String> {
-    let summary = FAMILIES.iter().find(|(name, _)| *name == family)?.1;
-    let mut out = format!("{summary}.\n\nUsage: wye {family} <command> [options]\n\nCommands:\n");
-    for command in COMMANDS {
-        if let Some((_, sub)) = command.name.split_once(' ').filter(|(f, _)| *f == family) {
-            out.push_str(&format!("  {sub:<13}{}\n", command.summary));
-        }
-    }
-    out.push_str(&format!(
-        "\n`wye {family} <command> --help` shows a command's options.\n"
-    ));
-    Some(out)
-}
-
-/// The one-line summary help gives `name`, a command or a family.
-fn summary(name: &str) -> &'static str {
-    COMMANDS
-        .iter()
-        .find(|c| c.name == name)
-        .map(|c| c.summary)
-        .or_else(|| FAMILIES.iter().find(|(f, _)| *f == name).map(|(_, s)| *s))
-        .unwrap_or_default()
-}
-
-/// The error for an unknown command, with the closest known one.
-pub fn unknown_command(typed: &str) -> String {
+/// The error for `args` that begin with no command, with the closest one.
+pub fn unknown_command(args: &[&str]) -> String {
+    let typed = args.first().copied().unwrap_or_default();
     if let "--version" | "-V" | "version" = typed {
         return format!("`wye {typed}` takes no arguments");
     }
@@ -369,6 +342,11 @@ pub fn unknown_command(typed: &str) -> String {
             return "`wye service` is now `wye start`, `wye stop` and `wye status`".to_owned();
         }
         "probe" => return "`wye probe` is now `wye status`".to_owned(),
+        "token" => {
+            return "`wye token` takes the name of whoever gets the token, as in `wye token \
+                    alice`, and needs no signing key"
+                .to_owned();
+        }
         "doctor" => return "`wye doctor` is now `wye check`".to_owned(),
         "policy-test" => {
             return "`wye policy-test` is now a part of `wye check`, and `--offline` leaves out \

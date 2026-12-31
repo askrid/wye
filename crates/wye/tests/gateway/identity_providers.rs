@@ -29,11 +29,15 @@ async fn harness(key: &IdpKey) -> (Harness, mpsc::Receiver<HeaderMap>) {
     Harness::recorded(|seen| seen.headers, &auth).await
 }
 
+/// What a job in a repository of `owner` gets, for five minutes from now on.
 fn claims(owner: &str) -> String {
-    let now = now();
+    claims_at(owner, now())
+}
+
+fn claims_at(owner: &str, iat: u64) -> String {
     format!(
-        r#"{{"iss":"{ISS}","aud":"wye-prod","sub":"repo:{owner}/app:ref:refs/heads/main","repository":"{owner}/app","repository_owner":"{owner}","iat":{now},"exp":{}}}"#,
-        now + 300
+        r#"{{"iss":"{ISS}","aud":"wye-prod","sub":"repo:{owner}/app:ref:refs/heads/main","repository":"{owner}/app","repository_owner":"{owner}","iat":{iat},"exp":{}}}"#,
+        iat + 300
     )
 }
 
@@ -60,16 +64,18 @@ async fn granted_provider_token_reaches_upstream_with_the_provider_key() {
 }
 
 #[tokio::test]
-async fn ungranted_or_foreign_provider_tokens_never_reach_upstream() {
+async fn ungranted_expired_or_foreign_provider_tokens_never_reach_upstream() {
     let key = IdpKey::rs256();
     let (h, _seen) = harness(&key).await;
     // Valid, but matching no grant: no model is allowed.
     let other_owner = key.token("gh-1", &claims("someone-else"));
     let res = h.send(bearer(&other_owner), HAIKU).await;
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
-    // Signed by another key under the same kid, or with the algorithm swapped.
+    // Too old, signed by another key under the same kid, or with the algorithm
+    // swapped.
     let forged = IdpKey::rs256_other();
     for t in [
+        key.token("gh-1", &claims_at("acme", now() - 301)),
         forged.token("gh-1", &claims("acme")),
         key.sign(r#"{"alg":"ES256","kid":"gh-1"}"#, &claims("acme")),
         key.sign(r#"{"alg":"none","kid":"gh-1"}"#, &claims("acme")),

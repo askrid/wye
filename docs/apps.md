@@ -20,21 +20,32 @@ Wye belongs behind your backend. It knows your services but not your users, so s
 
 ## One gateway for one app
 
-With [`wye init --provider-key`](start.md#choosing-a-setup), the gateway runs on the same host or in the same pod and holds the provider's key. The app reaches it at `http://127.0.0.1:9930` (in Wye 0.2, the port is 8080) and can send any text as its key, since the SDKs insist on one. Except for `localhost`, a request to any host name is refused, which keeps web pages out.
+Run `wye serve` on the same host or in the same pod, and give the app the address `http://127.0.0.1:9930` (in Wye 0.2, the port is 8080). The app keeps its API key, and Wye passes it on. From Wye 0.3 on, this needs no config.
 
-There are no tokens here, so the log can't say which service sent a request, and every service may use every model.
+If the key should be with the gateway and not with the app, write a config that names it, and start the gateway with `wye serve -c wye.toml`:
+
+```toml wye.toml
+[[upstreams]]
+provider = "anthropic"
+provider_key = { env = "ANTHROPIC_API_KEY" }
+```
+
+The app can then send any text as its key, since the SDKs insist on one.
+
+There are no tokens here, so the log can't say which service sent a request, and every service may use every model. Except for `localhost`, a request to any host name is refused, which keeps web pages out.
 
 ## One gateway for several services
 
-With [`wye init --shared`](start.md#choosing-a-setup), each service gets a token of its own and sends it as its API key:
+Each service gets a [token](tokens.md) of its own and sends it as its API key:
 
 ```bash
-wye token issue support-bot -c wye.toml --out bot.token
+wye init --shared -c wye.toml
+wye token support-bot -c wye.toml
 ```
 
-The log then says which service sent a request, and `--models` and `--max-output-tokens` limit what it may ask for. Running the gateway is the same as [for a team](teams.md#starting-the-gateway).
+The log then says which service sent a request, and `models` and `max_output_tokens` in the token's entry limit what it may ask for. Running the gateway is the same as [for a team](teams.md#starting-the-gateway).
 
-A token lasts 7 days, so plan a job that issues new ones. If the config sets `max_gateway_token_ttl = "30d"`, `--ttl 30d` makes a token that lasts 30 days, which is the longest.
+In Wye 0.2, the second command is `wye token issue support-bot -c wye.toml --out bot.token`. Its tokens end after 30 days at the latest, so there you need a job that makes new ones.
 
 A service can also ask for a name such as `support-reply` and leave the choice of model to the gateway's config. [Changing models](models.md) shows how.
 

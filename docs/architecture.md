@@ -16,7 +16,7 @@ The code and the documentation use one name for each thing.
 | Route | The upstreams that speak one API. The Anthropic route has `anthropic`, `bedrock` and `claude-platform-aws`, the OpenAI route `openai` |
 | Standby | An upstream that's used only for failover |
 | Provider key | What Wye shows a provider |
-| Gateway token | What a caller shows Wye. Its subject is the name in it |
+| Gateway token | What a caller shows Wye. Its subject is the name that the log has for the caller |
 | Model permissions | The models a request may use: the config's list, narrowed by the token |
 | Alias | A name that the config maps to a model. A request names the requested model, and the served model runs |
 | The hold | Reading a request until its `model` is known, before anything is sent |
@@ -135,11 +135,15 @@ A held body has its own timeouts, described above. Beyond those there are six, a
 
 ## Tokens
 
-Gateway tokens are JWTs, and one strict parser reads them all. The key decides the algorithm and the token has no say. That's Ed25519 for Wye's own tokens, and one configured algorithm for each identity provider. It closes the usual holes, such as `alg: none`, or a public key used as a shared secret.
+A token that `wye token` makes is 160 random bits, and the config has its SHA-256. Wye hashes what a caller sends and looks the hash up. A fast hash will do, because nobody can guess 160 random bits, and the hash itself lets nobody in.
 
-- The `kid` has to name a known key, and a key belongs to one issuer. For Wye's own it's the key's [thumbprint](https://www.rfc-editor.org/rfc/rfc7638), so the config needs no ids.
+Up to version 0.2, these tokens were signed. Nothing can end a signed token early, so they lasted 30 days at most, and every service needed a job to renew its token.
+
+The tokens of identity providers are JWTs, and one strict parser reads them. The key decides the algorithm and the token has no say. That closes the usual holes, such as `alg: none`, or a public key used as a shared secret.
+
+- The `kid` has to name a known key, and a key belongs to one issuer.
 - Claims are read after the signature has been verified.
-- Verifying takes 88 µs, and Claude Code sends the same token with every request. Each connection therefore remembers its last valid token and only checks the time again.
+- Verifying takes 23 µs with RS256 and 53 µs with ES256 or EdDSA on my laptop, and Claude Code sends the same token with every request. Each connection therefore remembers its last valid token and only checks the time again.
 - An identity provider's keys come from a file. Fetching them would add a request, a cache and one more thing that can be down.
 
 ### Without tokens

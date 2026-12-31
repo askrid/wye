@@ -4,8 +4,7 @@
 
 use std::path::Path;
 
-use gateway_core::token::{self, NewToken};
-use ring::signature::KeyPair;
+use gateway_core::token;
 
 use super::{
     Gateway, Variant,
@@ -18,39 +17,15 @@ const BENCH_PROVIDER_KEY_ENV: &str = "WYE_BENCH_PROVIDER_KEY";
 /// [`Variant::Refused`]'s first upstream rejects one request in this many.
 const REFUSE_EVERY: u64 = 4;
 
-/// A throwaway signing key's public half and one gateway token it signed.
-struct BenchToken {
-    public_key: String,
-    token: String,
-}
-
-impl BenchToken {
-    /// With `models`, the token carries that `models` claim.
-    fn generate(models: Option<&[&str]>) -> Self {
-        let key = wye_testkit::ed25519_keypair();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        let token = token::issue(
-            &key,
-            &NewToken {
-                sub: "bench",
-                aud: "wye-bench",
-                iat: now,
-                exp: now + 3_600,
-                models,
-                max_output_tokens: None,
-            },
-        );
-        Self {
-            public_key: token::encode_public_key(key.public_key().as_ref()),
-            token,
-        }
-    }
-}
+/// The gateway token of the variants that have `[auth]`.
+const TOKEN: &str = "wye_bench";
 
 impl Variant {
+    /// Whether callers need [`TOKEN`].
+    fn auth(self) -> bool {
+        matches!(self, Self::Auth | Self::Models)
+    }
+
     /// Whether the upstream holds a provider key instead of forwarding the
     /// caller's credential: `[auth]` excludes passthrough, and the other
     /// providers' routes and failover take a key.
@@ -69,11 +44,6 @@ impl Launch {
             )),
             _ => None,
         };
-        // Requests name model "anthropic/bench" (Bifrost relays bytes unchanged
-        // only for a provider-qualified model): allowed by both lists.
-        let token = matches!(variant, Variant::Auth | Variant::Models).then(|| {
-            BenchToken::generate((variant == Variant::Models).then_some(&["anthropic/bench"][..]))
-        });
         let mut env = Vec::new();
         if variant.provider_key() {
             // The mock ignores the key.
@@ -84,7 +54,6 @@ impl Launch {
             setup.upstream,
             setup.ca_file.as_deref(),
             variant,
-            token.as_ref().map(|t| t.public_key.as_str()),
             refusing.as_deref(),
         );
         Self {
@@ -98,28 +67,26 @@ impl Launch {
             ],
             env,
             health: "/healthz",
-            target: match (&token, variant) {
-                (Some(t), _) => Target::gateway(
+            target: match variant {
+                Variant::Openai => Target::plain(setup.addr).with_responses(),
+                _ if variant.auth() => Target::gateway(
                     setup.addr,
                     "",
-                    vec![("authorization", format!("Bearer {}", t.token))],
+                    vec![("authorization", format!("Bearer {TOKEN}"))],
                 ),
-                (None, Variant::Openai) => Target::plain(setup.addr).with_responses(),
-                (None, _) => Target::plain(setup.addr),
+                _ => Target::plain(setup.addr),
             },
         }
     }
 }
 
-/// Wye's config for `variant` in front of `upstream_base_url`: `public_key`
-/// is the signing key `[auth]` trusts, `refusing` the first upstream of
-/// [`Variant::Refused`].
+/// Wye's config for `variant` in front of `upstream_base_url`; `refusing` is
+/// the first upstream of [`Variant::Refused`].
 fn wye_config(
     port: u16,
     upstream_base_url: &str,
     ca_file: Option<&Path>,
     variant: Variant,
-    public_key: Option<&str>,
     refusing: Option<&str>,
 ) -> String {
     let credential = if variant.provider_key() {
@@ -161,13 +128,19 @@ fn wye_config(
         config.push_str(&extra);
         config.push('\n');
     }
-    if let Some(key) = public_key {
-        let models = match variant {
-            Variant::Models => r#"models = ["anthropic/bench*", "claude-*"]"#,
-            _ => "",
+    if variant.auth() {
+        // Requests name model "anthropic/bench" (Bifrost relays bytes unchanged
+        // only for a provider-qualified model): allowed by both lists.
+        let (all, own) = match variant {
+            Variant::Models => (
+                r#"models = ["anthropic/bench*", "claude-*"]"#,
+                r#"models = ["anthropic/bench"]"#,
+            ),
+            _ => ("", ""),
         };
+        let hash = token::hash(TOKEN);
         config.push_str(&format!(
-            "\n[auth]\naudience = \"wye-bench\"\nsigning_keys = [\"{key}\"]\n{models}\n"
+            "\n[auth]\n{all}\n[[auth.tokens]]\nname = \"bench\"\nsha256 = \"{hash}\"\n{own}\n"
         ));
     }
     if variant == Variant::Otlp {

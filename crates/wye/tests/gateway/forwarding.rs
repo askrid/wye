@@ -342,12 +342,11 @@ async fn the_provider_gets_its_own_address_however_the_client_spelled_the_path()
 /// the provider's key. Without `[auth]` it's refused, as a web page's is.
 #[tokio::test]
 async fn a_request_for_another_server_never_reaches_it() {
-    let key = keypair();
     let head = format!(
         "POST http://elsewhere.example/v1/messages HTTP/1.1\r\n\
          host: elsewhere.example\r\nauthorization: Bearer {}\r\n\
          connection: close\r\ncontent-length: 2\r\n\r\n{{}}",
-        token(&key, "alice", None, None)
+        token("alice")
     );
     let answer = async |h: &Harness| {
         let mut answer = String::new();
@@ -358,7 +357,7 @@ async fn a_request_for_another_server_never_reaches_it() {
         answer
     };
 
-    let (h, mut seen) = Harness::recorded(|seen| seen, &auth_section(&key, "")).await;
+    let (h, mut seen) = Harness::recorded(|seen| seen, &auth_section("")).await;
     let allowed = answer(&h).await;
     assert!(allowed.starts_with("HTTP/1.1 200 OK\r\n"), "{allowed}");
     let sent = seen.recv().await.unwrap();

@@ -1,86 +1,90 @@
-//! `[auth]`: Wye's own signing keys, identity providers, and the limits
-//! they put on tokens.
+//! `[auth]`: tokens, identity providers, and what they may use.
 
 use super::*;
 
+/// A keyed upstream and `[auth]` with `lines`.
+fn with_auth(lines: &str) -> Result<Auth, ConfigError> {
+    config(&format!("[auth]\n{lines}")).map(|config| config.auth.unwrap())
+}
+
 #[test]
-fn auth_allows_network_listen_and_validates_keys() {
-    let with_auth = |listen: &str, upstream: &str, auth: &str| {
+fn a_token_lets_other_machines_in() {
+    let open = |auth: &str| {
         Config::from_toml_str(&format!(
-            "[server]\nlisten = \"{listen}\"\n[[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\n\
-             {upstream}\n[auth]\naudience = \"wye-prod\"\n{auth}"
+            "[server]\nlisten = \"0.0.0.0:8080\"\n[[upstreams]]\nprovider = \"anthropic\"\n\
+             provider_key = {{ env = \"K\" }}\n{auth}"
         ))
     };
-    let keys = format!("signing_keys = [\"{PUBLIC_KEY}\"]");
-    let config = with_auth("0.0.0.0:8080", "provider_key = { env = \"K\" }", &keys).unwrap();
-    let auth = config.auth.unwrap();
-    let own = auth.own.unwrap();
-    assert_eq!(own.keys.len(), 1);
-    // Named by its RFC 7638 thumbprint (RFC 8037, appendix A.3).
-    assert_eq!(
-        own.keys[0].thumbprint,
-        "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k"
-    );
-    assert_eq!(
-        crate::token::encode_public_key(&own.keys[0].ed25519_public_key),
-        PUBLIC_KEY
-    );
-    assert_eq!(
-        auth.max_gateway_token_ttl,
-        Duration::from_secs(7 * 24 * 3600)
-    );
-
-    let error = |upstream: &str, auth: &str| {
-        with_auth("127.0.0.1:8080", upstream, auth)
-            .unwrap_err()
-            .to_string()
+    let auth = open(TOKEN).unwrap().auth.unwrap();
+    let expected = Token {
+        name: "alice".into(),
+        sha256: crate::token::hash("wye_a"),
+        models: None,
+        max_output_tokens: None,
     };
-    let key = "provider_key = { env = \"K\" }";
+    assert_eq!(auth.tokens, [expected]);
     assert_eq!(
-        error("provider_key = \"caller\"", &keys),
-        "upstreams \"anthropic\": provider_key can't be \"caller\" with [auth]: what callers \
-         send there is a gateway token"
+        open("").unwrap_err().to_string(),
+        "server.listen: 0.0.0.0:8080 is not a loopback address, so callers need tokens; make one \
+         with `wye token <name>`"
     );
     assert_eq!(
-        error(key, "signing_keys = []"),
-        "auth: audience needs at least one key in signing_keys"
+        open("[auth]").unwrap_err().to_string(),
+        "auth: nobody could use the gateway; make a token with `wye token <name>`, or add an \
+         identity provider as [[auth.identity_providers]]"
     );
-    assert_eq!(
-        error(key, "signing_keys = [\"not-a-key\"]"),
-        "auth: signing_keys[0] is not an Ed25519 public key, 32 bytes in unpadded base64url"
-    );
-    assert_eq!(
-        error(
-            key,
-            &format!("signing_keys = [\"{PUBLIC_KEY}\", \"{PUBLIC_KEY}\"]")
-        ),
-        "auth: signing_keys[1] is listed twice"
-    );
-    // The points of small order: 1, 4, 2 and 8. The first two are what
-    // someone may write until there is a key.
-    for weak in [
-        "0100000000000000000000000000000000000000000000000000000000000000",
-        "0000000000000000000000000000000000000000000000000000000000000000",
-        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
-        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
-        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
-    ] {
-        let bytes: Vec<u8> = (0..32)
-            .map(|i| u8::from_str_radix(&weak[2 * i..2 * i + 2], 16).unwrap())
-            .collect();
-        let key_of = crate::token::encode_public_key(&bytes);
+}
+
+#[test]
+fn a_token_has_a_name_a_hash_and_maybe_limits() {
+    let entry = |name: &str, sha256: &str, more: &str| {
+        format!("[[auth.tokens]]\nname = \"{name}\"\nsha256 = \"{sha256}\"\n{more}\n")
+    };
+    let limits = "models = [\"claude-haiku-*\"]\nmax_output_tokens = 4000";
+    // Capital digits are as good, and two may share a name.
+    let auth = with_auth(&format!(
+        "{TOKEN}\n{}{}",
+        entry("alice", &"AB".repeat(32), ""),
+        entry("support-bot", &"0f".repeat(32), limits)
+    ))
+    .unwrap();
+    assert_eq!(auth.tokens[1].sha256, "ab".repeat(32));
+    let bot = &auth.tokens[2];
+    assert_eq!(bot.name, "support-bot");
+    assert!(bot.models.as_ref().unwrap()[0].matches("claude-haiku-4-5"));
+    assert_eq!(bot.max_output_tokens, Some(4000));
+
+    let error = |entries: &str| with_auth(entries).unwrap_err().to_string();
+    let hash = "0f".repeat(32);
+    // The token itself, by mistake: the message doesn't show it.
+    for not_a_hash in ["wye_SECRET", "", &hash[1..], &hash.replace('f', "g"), "é"] {
         assert_eq!(
-            error(key, &format!("signing_keys = [\"{key_of}\"]")),
-            "auth: signing_keys[0] is no real key, anyone can sign for it; \
-             `wye token keygen` makes one",
-            "{weak}"
+            error(&entry("alice", not_a_hash, "")),
+            "auth: token \"alice\": sha256 must be 64 hexadecimal digits"
         );
     }
-    // Wye's own tokens always name the issuer "wye", and keys need no id.
-    assert!(error(key, &format!("{keys}\nissuer = \"wye\"")).contains("unknown field"));
-    let table =
-        format!("[[auth.signing_keys]]\nid = \"k1\"\ned25519_public_key = \"{PUBLIC_KEY}\"");
-    assert!(error(key, &table).starts_with("invalid configuration"));
+    // What `shasum` prints when the variable that it got was empty.
+    let nothing = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    assert_eq!(
+        error(&entry("alice", nothing, "")),
+        "auth: token \"alice\": sha256 is the hash of nothing, not of a token"
+    );
+    assert_eq!(
+        error(&entry(" ", &hash, "")),
+        "auth: tokens[0]: name must not be empty"
+    );
+    assert_eq!(
+        error(&(entry("alice", &hash, "") + &entry("bob", &hash.to_uppercase(), ""))),
+        "auth: tokens: \"alice\" and \"bob\" are the same token"
+    );
+    assert_eq!(
+        error(&entry("bot", &hash, "models = []")),
+        "auth: token \"bot\": models must not be empty; omit it to allow every model"
+    );
+    assert_eq!(
+        error(&entry("bot", &hash, "max_output_tokens = 0")),
+        "auth.tokens.max_output_tokens must be greater than zero"
+    );
 }
 
 /// Callers have a gateway token, so the login or key of their own that an
@@ -91,7 +95,7 @@ fn with_auth_the_keys_are_in_the_variables_that_the_sdks_read() {
     let with = |upstreams: &str| {
         Config::from_toml_str(&format!(
             "[server]\nlisten = \"0.0.0.0:8080\"\n{upstreams}\n\
-             [auth]\naudience = \"wye\"\nsigning_keys = [\"{PUBLIC_KEY}\"]"
+             {TOKEN}"
         ))
     };
     let keys = |config: Config| -> Vec<String> {
@@ -120,47 +124,11 @@ fn with_auth_the_keys_are_in_the_variables_that_the_sdks_read() {
     );
 }
 
-/// Gateway tokens cannot be revoked one by one, so how long one may live
-/// has a hard cap.
-#[test]
-fn gateway_token_lifetimes_are_capped_at_30_days() {
-    let with_ttl = |ttl: &str| {
-        config(&format!(
-            "[auth]\naudience = \"wye-prod\"\nmax_gateway_token_ttl = \"{ttl}\"\n\
-             signing_keys = [\"{PUBLIC_KEY}\"]"
-        ))
-    };
-    let ttl = |text| with_ttl(text).unwrap().auth.unwrap().max_gateway_token_ttl;
-    assert_eq!(ttl("30d"), Duration::from_secs(2_592_000));
-    assert_eq!(ttl("1h"), Duration::from_secs(3600));
-    assert_eq!(
-        with_ttl("2592001s").unwrap_err(),
-        ConfigError::TooLong {
-            field: "auth.max_gateway_token_ttl",
-            max: MAX_GATEWAY_TOKEN_TTL
-        }
-    );
-    assert_eq!(
-        with_ttl("31d").unwrap_err().to_string(),
-        "auth.max_gateway_token_ttl must be at most 30d"
-    );
-    assert_eq!(
-        with_ttl("0s").unwrap_err(),
-        ConfigError::Zero("auth.max_gateway_token_ttl")
-    );
-}
-
 #[test]
 fn auth_models_are_validated_patterns() {
-    let with_models = |models: &str| {
-        config(&format!(
-            "[auth]\naudience = \"wye-prod\"\n{models}\nsigning_keys = [\"{PUBLIC_KEY}\"]"
-        ))
-    };
-    assert!(with_models("").unwrap().auth.unwrap().models.is_none());
+    let with_models = |models: &str| with_auth(&format!("{models}\n{TOKEN}"));
+    assert!(with_models("").unwrap().models.is_none());
     let models = with_models("models = [\"claude-haiku-*\", \"claude-sonnet-4-5\"]")
-        .unwrap()
-        .auth
         .unwrap()
         .models
         .unwrap();
@@ -173,8 +141,6 @@ fn auth_models_are_validated_patterns() {
     }
     assert_eq!(
         with_models("max_output_tokens = 8000")
-            .unwrap()
-            .auth
             .unwrap()
             .max_output_tokens,
         Some(8000)
@@ -195,9 +161,9 @@ fn identity_provider_issuers_are_validated() {
     };
     let idp = "[[auth.identity_providers]]\nissuer = \"https://acme.okta.com\"\n\
                audience = \"wye-prod\"\nalgorithm = \"RS256\"\njwks_file = \"okta.jwks\"\n";
-    // Issuers alone are enough: Wye's own keys are optional.
+    // An identity provider alone is enough.
     let auth = parse_auth(idp).unwrap().auth.unwrap();
-    assert!(auth.own.is_none());
+    assert!(auth.tokens.is_empty());
     let issuer = &auth.identity_providers[0];
     assert_eq!(issuer.algorithm, Algorithm::Rs256);
     assert_eq!(issuer.subject_claim, "sub");
@@ -231,20 +197,14 @@ fn identity_provider_issuers_are_validated() {
         "claude-haiku-*"
     );
 
-    let own = format!("audience = \"wye-prod\"\nsigning_keys = [\"{PUBLIC_KEY}\"]\n");
-    let auth = parse_auth(&format!("{own}{idp}")).unwrap().auth.unwrap();
-    assert!(auth.own.is_some() && auth.identity_providers.len() == 1);
+    let auth = parse_auth(&format!("{idp}{TOKEN}")).unwrap().auth.unwrap();
+    assert!(auth.tokens.len() == 1 && auth.identity_providers.len() == 1);
 
     for bad in [
-        String::new(),                          // neither own keys nor identity providers
-        "audience = \"wye-prod\"\n".to_owned(), // own audience without keys
-        format!("signing_keys = [\"{PUBLIC_KEY}\"]\n"), // own keys without an audience
-        idp.replace("RS256", "HS256"),          // HMAC is never accepted
+        idp.replace("RS256", "HS256"), // HMAC is never accepted
         idp.replace("RS256", "none"),
         idp.replace("okta.jwks", ""),
         format!("{idp}{idp}"), // duplicate issuer
-        // Wye's own tokens name the issuer "wye".
-        format!("{own}{}", idp.replace("https://acme.okta.com", "wye")),
         format!("{idp}subject_claim = \"\"\n"),
         format!(
             "{idp}[[auth.identity_providers.grants]]\nclaim = \"groups\"\nvalue = \"x\"\nmodels = []\n"

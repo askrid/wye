@@ -2,21 +2,15 @@
 
 use super::harness::*;
 
-/// A token for `alice` with no model list or ceiling of its own.
-fn alice(key: &Ed25519KeyPair) -> String {
-    token(key, "alice", None, None)
-}
-
-/// Gateway with `[auth]` trusting `key`, recording what the upstream receives.
-async fn harness(key: &Ed25519KeyPair) -> (Harness, mpsc::Receiver<HeaderMap>) {
-    Harness::recorded(|seen| seen.headers, &auth_section(key, "")).await
+/// Gateway with a token for `alice`, recording what the upstream receives.
+async fn harness() -> (Harness, mpsc::Receiver<HeaderMap>) {
+    Harness::recorded(|seen| seen.headers, &auth_section("")).await
 }
 
 #[tokio::test]
 async fn valid_token_is_replaced_by_the_provider_key() {
-    let key = keypair();
-    let (h, mut seen) = harness(&key).await;
-    let t = alice(&key);
+    let (h, mut seen) = harness().await;
+    let t = token("alice");
 
     let res = h.send(bearer(&t), "{}").await;
     assert_eq!(res.status(), StatusCode::OK);
@@ -33,24 +27,16 @@ async fn valid_token_is_replaced_by_the_provider_key() {
 }
 
 #[tokio::test]
-async fn missing_expired_or_foreign_tokens_never_reach_upstream() {
-    let key = keypair();
-    let (h, _seen) = harness(&key).await;
-    let expired = token::issue(
-        &key,
-        &NewToken {
-            iat: now() - 600,
-            exp: now() - 1,
-            ..claims("alice")
-        },
-    );
-    let foreign = alice(&keypair());
+async fn missing_or_foreign_tokens_never_reach_upstream() {
+    let (h, _seen) = harness().await;
+    let alice = token("alice");
     for header in [
         None,
-        Some(format!("Bearer {expired}")),
-        Some(format!("Bearer {foreign}")),
-        Some("Bearer not-a-token".to_owned()),
-        Some(format!("Basic {}", alice(&key))),
+        Some(format!("Bearer {}", token("mallory"))),
+        // What the config has is no token.
+        Some(format!("Bearer {}", gateway_core::token::hash(&alice))),
+        Some("Bearer alice".to_owned()),
+        Some(format!("Basic {alice}")),
     ] {
         let req = match &header {
             Some(value) => messages().header("authorization", value),
@@ -76,14 +62,11 @@ async fn missing_expired_or_foreign_tokens_never_reach_upstream() {
     );
 }
 
-fn token_with_models(key: &Ed25519KeyPair, models: &[&str]) -> String {
-    token(key, "alice", Some(models), None)
-}
-
-/// Gateway with `[auth]` trusting `key` and `auth_extra` lines, recording
-/// the request bodies the upstream receives.
-async fn body_harness(key: &Ed25519KeyPair, auth_extra: &str) -> (Harness, mpsc::Receiver<Bytes>) {
-    Harness::recorded(|seen| seen.body, &auth_section(key, auth_extra)).await
+/// Gateway with these lines in `[auth]`, a token for `alice`, and one for `bob`
+/// that is only for Haiku, recording the request bodies the upstream receives.
+async fn body_harness(auth: &str) -> (Harness, mpsc::Receiver<Bytes>) {
+    let bob = entry("bob", "models = [\"claude-haiku-*\"]");
+    Harness::recorded(|seen| seen.body, &auth_section(&format!("{auth}\n{bob}"))).await
 }
 
 const HAIKU: &str =
@@ -92,9 +75,8 @@ const SONNET: &str = r#"{"model":"claude-sonnet-4-5","max_tokens":1,"messages":[
 
 #[tokio::test]
 async fn a_body_wye_cannot_read_as_utf8_json_is_refused_under_a_policy() {
-    let key = keypair();
-    let (h, _bodies) = body_harness(&key, "").await;
-    let t = token_with_models(&key, &["claude-haiku-*"]);
+    let (h, _bodies) = body_harness("").await;
+    let t = token("bob");
     // Every line counts: a provider may honour the second.
     let with_lines = |name: &'static str, values: &[&'static str]| {
         let mut req = bearer(&t);
@@ -142,9 +124,8 @@ async fn a_body_wye_cannot_read_as_utf8_json_is_refused_under_a_policy() {
 
 #[tokio::test]
 async fn token_models_allow_or_refuse_before_upstream() {
-    let key = keypair();
-    let (h, mut bodies) = body_harness(&key, "").await;
-    let t = token_with_models(&key, &["claude-haiku-*"]);
+    let (h, mut bodies) = body_harness("").await;
+    let t = token("bob");
     let req = || bearer(&t);
 
     let res = h.send(req(), HAIKU).await;
@@ -179,9 +160,9 @@ async fn token_models_allow_or_refuse_before_upstream() {
 
 #[tokio::test]
 async fn configured_models_are_a_ceiling_tokens_cannot_widen() {
-    let key = keypair();
-    let (h, mut bodies) = body_harness(&key, "models = [\"claude-haiku-*\"]").await;
-    for t in [alice(&key), token_with_models(&key, &["*"])] {
+    let carol = entry("carol", "models = [\"*\"]");
+    let (h, mut bodies) = body_harness(&format!("models = [\"claude-haiku-*\"]\n{carol}")).await;
+    for t in [token("alice"), token("carol")] {
         let req = || bearer(&t);
         assert_eq!(h.send(req(), HAIKU).await.status(), StatusCode::OK);
         assert_eq!(bodies.recv().await.unwrap(), HAIKU);
@@ -191,9 +172,8 @@ async fn configured_models_are_a_ceiling_tokens_cannot_widen() {
 
 #[tokio::test]
 async fn tokens_without_any_model_list_skip_the_check() {
-    let key = keypair();
-    let (h, mut bodies) = body_harness(&key, "").await;
-    let t = alice(&key);
+    let (h, mut bodies) = body_harness("").await;
+    let t = token("alice");
     // Not even JSON: without a restriction, Wye does not read the body.
     let res = h.send(bearer(&t), "not json").await;
     assert_eq!(res.status(), StatusCode::OK);
@@ -202,9 +182,9 @@ async fn tokens_without_any_model_list_skip_the_check() {
 
 #[tokio::test]
 async fn max_tokens_above_the_stricter_limit_is_refused() {
-    let key = keypair();
-    let (h, mut bodies) = body_harness(&key, "max_output_tokens = 8000").await;
-    let t = token(&key, "alice", None, Some(4000));
+    let carol = entry("carol", "max_output_tokens = 4000");
+    let (h, mut bodies) = body_harness(&format!("max_output_tokens = 8000\n{carol}")).await;
+    let t = token("carol");
     let req = || bearer(&t);
     let within = r#"{"model":"claude-haiku-4-5","max_tokens":4000,"messages":[]}"#;
     assert_eq!(h.send(req(), within).await.status(), StatusCode::OK);
@@ -242,29 +222,25 @@ async fn max_tokens_above_the_stricter_limit_is_refused() {
 
 #[tokio::test]
 async fn a_late_max_tokens_above_the_limit_aborts_the_upstream_request() {
-    let key = keypair();
-    let (h, mut bodies) = body_harness(&key, "max_output_tokens = 4000").await;
-    late_max_tokens_is_refused(&h, &key, &mut bodies).await;
+    let (h, mut bodies) = body_harness("max_output_tokens = 4000").await;
+    late_max_tokens_is_refused(&h, &mut bodies).await;
 }
 
 #[tokio::test]
 async fn a_late_refusal_gets_the_same_answer_from_an_http2_upstream() {
     // hyper's HTTP/2 client drops the request body's error and resets the
     // stream; the refusal must still reach the client.
-    let key = keypair();
     let ca = TestCa::generate();
     let (handler, mut bodies) = recording(|seen| seen.body);
-    let auth = auth_section(&key, "max_output_tokens = 4000");
+    let auth = auth_section("max_output_tokens = 4000");
     let h = Harness::start_tls_with(handler, &ca, true, None, &auth).await;
-    late_max_tokens_is_refused(&h, &key, &mut bodies).await;
+    late_max_tokens_is_refused(&h, &mut bodies).await;
 }
 
 #[tokio::test]
 async fn a_late_second_model_aborts_the_upstream_request() {
-    let key = keypair();
-    let (h, mut bodies) = body_harness(&key, "").await;
-    let t = token_with_models(&key, &["claude-haiku-*"]);
-    let req = bearer(&t);
+    let (h, mut bodies) = body_harness("").await;
+    let req = bearer(&token("bob"));
     let chunks: [&[u8]; 2] = [
         br#"{"model":"claude-haiku-4-5","messages":[],"#,
         br#""model":"claude-opus-5-5"}"#,
@@ -281,13 +257,8 @@ async fn a_late_second_model_aborts_the_upstream_request() {
 
 /// The client streams the body, model first and max_tokens in a later
 /// chunk; the gateway refuses it and the upstream never sees it complete.
-async fn late_max_tokens_is_refused(
-    h: &Harness,
-    key: &Ed25519KeyPair,
-    bodies: &mut mpsc::Receiver<Bytes>,
-) {
-    let t = alice(key);
-    let req = bearer(&t);
+async fn late_max_tokens_is_refused(h: &Harness, bodies: &mut mpsc::Receiver<Bytes>) {
+    let req = bearer(&token("alice"));
     let chunks: [&[u8]; 2] = [
         br#"{"model":"claude-haiku-4-5","messages":[],"#,
         br#""max_tokens":9000}"#,
@@ -304,9 +275,7 @@ async fn late_max_tokens_is_refused(
 
 #[tokio::test]
 async fn model_discovery_lists_only_permitted_models() {
-    let key = keypair();
     let (h, _bodies) = body_harness(
-        &key,
         "models = [\"claude-*\"]\n\
          [discovery]\nmodels = [{ id = \"claude-sonnet-4-6\", display_name = \"Sonnet\" }, \
          { id = \"claude-haiku-4-5\" }, { id = \"gpt-5\" }]",
@@ -329,7 +298,7 @@ async fn model_discovery_lists_only_permitted_models() {
             .collect()
     };
 
-    let res = list(Some(alice(&key))).await;
+    let res = list(Some(token("alice"))).await;
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(res.headers()["content-type"], "application/json");
     assert_eq!(
@@ -338,12 +307,12 @@ async fn model_discovery_lists_only_permitted_models() {
         "the configured ceiling drops gpt-5"
     );
 
-    let res = list(Some(token_with_models(&key, &["claude-haiku-*"]))).await;
+    let res = list(Some(token("bob"))).await;
     assert_eq!(ids(read_body(res).await), ["claude-haiku-4-5"]);
 
     assert_eq!(list(None).await.status(), StatusCode::UNAUTHORIZED);
     for path in ["/models", "/v1/v1/models"] {
-        let req = Request::get(path).header("x-api-key", alice(&key));
+        let req = Request::get(path).header("x-api-key", token("alice"));
         assert_eq!(h.send(req, "").await.status(), StatusCode::OK, "{path}");
     }
     assert_eq!(h.upstream_hits.load(Ordering::SeqCst), 0);
@@ -351,8 +320,7 @@ async fn model_discovery_lists_only_permitted_models() {
 
 #[tokio::test]
 async fn model_discovery_is_absent_without_a_catalog() {
-    let key = keypair();
-    let (h, _bodies) = body_harness(&key, "").await;
-    let req = Request::get("/v1/models").header("x-api-key", alice(&key));
+    let (h, _bodies) = body_harness("").await;
+    let req = Request::get("/v1/models").header("x-api-key", token("alice"));
     assert_eq!(h.send(req, "").await.status(), StatusCode::NOT_FOUND);
 }

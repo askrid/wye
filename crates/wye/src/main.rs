@@ -13,7 +13,7 @@ use wye::{
         emit,
         files::{self, Found},
         paint::Paint,
-        service, token,
+        service,
     },
 };
 
@@ -47,9 +47,10 @@ fn run(args: Vec<OsString>) -> Result<Exit, Box<dyn Error>> {
     let help = match args.as_slice() {
         [] | ["--help" | "-h" | "help"] => Some(args::overview()),
         ["--version" | "-V" | "version"] => Some(format!("wye {}\n", env!("CARGO_PKG_VERSION"))),
-        ["help" | "--help" | "-h", topic @ ..] => Some(help_for(topic).map_err(usage)?),
-        [family] | [family, "--help" | "-h" | "help"] => args::family_help(family),
-        [family, "help", sub] => Some(help_for(&[family, sub]).map_err(usage)?),
+        ["help" | "--help" | "-h", topic @ ..] => match Command::find(topic) {
+            Some((command, _)) => Some(command.help()),
+            None => return Err(usage(args::unknown_command(topic)).into()),
+        },
         _ => None,
     };
     if let Some(text) = help {
@@ -57,7 +58,7 @@ fn run(args: Vec<OsString>) -> Result<Exit, Box<dyn Error>> {
         return Ok(Exit::Done);
     }
     let Some((command, rest)) = Command::find(&args) else {
-        return Err(usage(unknown(&args)).into());
+        return Err(usage(args::unknown_command(&args)).into());
     };
     let parsed = match command.parse(rest) {
         Ok(parsed) => parsed,
@@ -91,35 +92,10 @@ fn run(args: Vec<OsString>) -> Result<Exit, Box<dyn Error>> {
         Id::Run => cli::run::run(&parsed, &env)?,
         Id::Report => cli::report::run(&parsed, &env)?,
         Id::Init => cli::init::run(&parsed, &env)?,
-        Id::TokenKeygen => token::run_keygen(&parsed, &env)?,
-        Id::TokenIssue => token::run_issue(&parsed, &env)?,
+        Id::Token => cli::token::run(&parsed, &env)?,
         Id::Explain => cli::explain::run(&parsed, &env)?,
     };
     Ok(exit)
-}
-
-/// `wye help <command>`: that command's help.
-fn help_for(topic: &[&str]) -> Result<String, String> {
-    if let [family] = topic
-        && let Some(help) = args::family_help(family)
-    {
-        return Ok(help);
-    }
-    match Command::find(topic) {
-        Some((command, [])) => Ok(command.help()),
-        _ => Err(unknown(topic)),
-    }
-}
-
-/// The error for a command `args` does not name.
-fn unknown(args: &[&str]) -> String {
-    match args {
-        [family, sub, ..] if args::family_help(family).is_some() => {
-            format!("unknown command `{family} {sub}`; see `wye {family} --help`")
-        }
-        [first, ..] => args::unknown_command(first),
-        [] => args::overview(),
-    }
 }
 
 /// `wye serve`. Whatever it has to say, an error too, goes to the message log.

@@ -1,5 +1,4 @@
 # The summarizer gets Haiku.
 decision = "forward"
 model = "claude-haiku-5-5"
-[token]
-subject = "ticket-summarizer"
+token = "ticket-summarizer"

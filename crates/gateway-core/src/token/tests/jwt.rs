@@ -1,14 +1,11 @@
 //! Identity-provider tokens: pinned algorithms, JWKS key sets, subject
 //! claims, and grants.
 
-use std::time::Duration;
-
 use wye_testkit::jwt::{IdpKey, jwks};
 
-use super::super::*;
-use crate::config::{Grant, IdentityProvider, OwnIssuer, PublicKey};
+use super::*;
+use crate::config::{Algorithm, Grant};
 
-const NOW: u64 = 1_800_000_000;
 const ISS: &str = "https://idp.example.com";
 
 fn issuer(algorithm: Algorithm, grants: Vec<Grant>) -> IdentityProvider {
@@ -22,28 +19,18 @@ fn issuer(algorithm: Algorithm, grants: Vec<Grant>) -> IdentityProvider {
     }
 }
 
-fn auth(identity_providers: Vec<IdentityProvider>) -> Auth {
-    Auth {
-        own: None,
-        identity_providers,
-        max_gateway_token_ttl: Duration::from_secs(86_400),
-        models: None,
-        max_output_tokens: None,
-    }
-}
-
 fn grant(claim: &str, value: &str, models: &[&str]) -> Grant {
     Grant {
         claim: claim.into(),
         value: value.into(),
-        models: crate::test_support::patterns(models),
+        models: patterns(models),
     }
 }
 
 /// A verifier trusting `key` (kid `idp-1`) for `issuer`.
 fn verifier_for(key: &IdpKey, issuer: IdentityProvider) -> Verifier {
     let set = IssuerKeys::parse(jwks(&[(key, "idp-1")]).as_bytes(), issuer.algorithm).unwrap();
-    Verifier::new(&auth(vec![issuer]), vec![set]).unwrap()
+    Verifier::new(&auth(Vec::new(), vec![issuer]), vec![set]).unwrap()
 }
 
 fn claims(extra: &str) -> String {
@@ -67,7 +54,7 @@ fn each_algorithm_verifies_and_names_the_subject() {
         let v = verifier_for(&key, issuer(algorithm_of(&key), Vec::new()));
         let identity = v.verify(&key.token("idp-1", &claims("")), NOW).unwrap();
         assert_eq!(&*identity.subject, "user-1", "{}", key.alg());
-        assert_eq!(&*identity.key_id, "idp-1");
+        assert_eq!(identity.expires_at, Some(NOW + 600));
         assert_eq!(
             identity.models, None,
             "no grants: the configured list decides"
@@ -100,7 +87,7 @@ fn provider_headers_may_carry_extra_fields_but_not_crit() {
     );
     assert!(v.verify(&x5t, NOW).is_ok());
     let escaped = key.sign(r#"{"alg":"RS256","kid":"idp\u002d1"}"#, &claims(""));
-    assert_eq!(&*v.verify(&escaped, NOW).unwrap().key_id, "idp-1");
+    assert!(v.verify(&escaped, NOW).is_ok());
     let crit = key.sign(
         r#"{"alg":"RS256","kid":"idp-1","crit":["exp"]}"#,
         &claims(""),
@@ -111,7 +98,7 @@ fn provider_headers_may_carry_extra_fields_but_not_crit() {
 }
 
 #[test]
-fn registered_claims_are_checked_like_wyes_own() {
+fn the_issuer_the_audience_and_the_times_are_checked() {
     let key = IdpKey::es256();
     let v = verifier_for(&key, issuer(Algorithm::Es256, Vec::new()));
     let token = |claims: &str| key.token("idp-1", claims);
@@ -138,10 +125,10 @@ fn registered_claims_are_checked_like_wyes_own() {
         ),
         (
             format!(
-                r#"{{"iss":"{ISS}","aud":"wye-prod","sub":"u","iat":{NOW},"exp":{}}}"#,
-                NOW + 86_401
+                r#"{{"iss":"{ISS}","aud":"wye-prod","sub":"u","iat":{},"exp":{exp}}}"#,
+                NOW + 120
             ),
-            TokenError::LifetimeTooLong,
+            TokenError::NotYetValid,
         ),
         (
             format!(r#"{{"iss":"{ISS}","aud":"wye-prod","sub":"u","exp":{exp}}}"#),
@@ -163,9 +150,38 @@ fn registered_claims_are_checked_like_wyes_own() {
     for (claims, expected) in cases {
         assert_eq!(v.verify(&token(&claims), NOW), Err(expected), "{claims}");
     }
+    // One audience of several, and a clock that is 30 seconds ahead.
+    let good = format!(
+        r#"{{"iss":"{ISS}","aud":["x","wye-prod"],"sub":"u","iat":{},"exp":{exp}}}"#,
+        NOW + 30
+    );
+    assert!(v.verify(&token(&good), NOW).is_ok());
     // A key with the right kid but not the configured one.
     let forged = IdpKey::es256().token("idp-1", &self::claims(""));
     assert_eq!(v.verify(&forged, NOW), Err(TokenError::BadSignature));
+    // Someone else's claims under a signature that holds for others.
+    let (alice, mallory) = (token(&self::claims("")), forged);
+    let mut parts: Vec<&str> = alice.split('.').collect();
+    parts[1] = mallory.split('.').nth(1).unwrap();
+    assert!(v.verify(&parts.join("."), NOW).is_ok(), "the same claims");
+    let claims = token(&self::claims(r#","sub":"mallory""#));
+    parts[1] = claims.split('.').nth(1).unwrap();
+    assert_eq!(
+        v.verify(&parts.join("."), NOW),
+        Err(TokenError::BadSignature)
+    );
+}
+
+#[test]
+fn what_is_no_jwt_is_malformed() {
+    let v = verifier_for(&IdpKey::es256(), issuer(Algorithm::Es256, Vec::new()));
+    for token in ["", "a", "a.b", "a.b.c.d", "!!.!!.!!", "e30.e30.e30"] {
+        assert_eq!(
+            v.verify(token, NOW),
+            Err(TokenError::Malformed),
+            "{token:?}"
+        );
+    }
 }
 
 #[test]
@@ -222,63 +238,32 @@ fn provider_tokens_cannot_claim_wye_policy() {
         &claims(r#","models":["claude-opus-*"],"max_output_tokens":99"#),
     );
     let identity = v.verify(&token, NOW).unwrap();
-    assert_eq!(
-        identity.models, None,
-        "models claims count only from wye token issue"
-    );
+    assert_eq!(identity.models, None);
     assert_eq!(identity.max_output_tokens, None);
 }
 
 #[test]
-fn own_and_provider_keys_coexist_by_kid() {
-    let own = wye_testkit::ed25519_keypair();
-    let idp = IdpKey::ed25519();
-    let mut both = auth(vec![issuer(Algorithm::EdDsa, Vec::new())]);
-    both.own = Some(OwnIssuer {
-        audience: "wye-prod".into(),
-        keys: vec![PublicKey::new(super::public(&own))],
-    });
-    let own_kid = super::kid(&own);
-    let set = || IssuerKeys::parse(jwks(&[(&idp, "idp-1")]).as_bytes(), Algorithm::EdDsa).unwrap();
-    let v = Verifier::new(&both, vec![set()]).unwrap();
-    let own_token = issue(
-        &own,
-        &NewToken {
-            sub: "alice",
-            aud: "wye-prod",
-            iat: NOW,
-            exp: NOW + 60,
-            models: None,
-            max_output_tokens: None,
-        },
-    );
-    assert_eq!(&*v.verify(&own_token, NOW).unwrap().subject, "alice");
+fn tokens_of_the_config_and_of_providers_can_be_mixed() {
+    let key = IdpKey::ed25519();
+    let set =
+        |kid: &str| IssuerKeys::parse(jwks(&[(&key, kid)]).as_bytes(), Algorithm::EdDsa).unwrap();
+    let provider = || issuer(Algorithm::EdDsa, Vec::new());
+    let both = auth(vec![entry("alice", "wye_a")], vec![provider()]);
+    let v = Verifier::new(&both, vec![set("idp-1")]).unwrap();
+    let subject = |token: &str| v.verify(token, NOW).map(|i| i.subject.to_string());
+    assert_eq!(subject("wye_a"), Ok("alice".into()));
     assert_eq!(
-        &*v.verify(&idp.token("idp-1", &claims("")), NOW)
-            .unwrap()
-            .subject,
-        "user-1"
+        subject(&key.token("idp-1", &claims(""))),
+        Ok("user-1".into())
     );
-    // A provider token naming Wye's issuer is still the provider's.
-    let posing = idp.token(
-        "idp-1",
-        &format!(
-            r#"{{"iss":"wye","aud":"wye-prod","sub":"x","iat":{NOW},"exp":{}}}"#,
-            NOW + 60
-        ),
-    );
-    assert_eq!(v.verify(&posing, NOW), Err(TokenError::WrongIssuer));
-    // Wye's own header stays strict.
-    let extra = idp.sign(
-        &format!(r#"{{"alg":"EdDSA","kid":"{own_kid}","x5t":"a"}}"#),
-        &claims(""),
-    );
-    assert_eq!(v.verify(&extra, NOW), Err(TokenError::Malformed));
+    // One that has been deleted is that, and no broken JWT.
+    assert_eq!(subject("wye_b"), Err(TokenError::Unknown));
 
-    let clash = IssuerKeys::parse(jwks(&[(&idp, &own_kid)]).as_bytes(), Algorithm::EdDsa).unwrap();
+    // A key id must name one key, of whichever provider.
+    let two = auth(Vec::new(), vec![provider(), provider()]);
     assert_eq!(
-        Verifier::new(&both, vec![clash]).err(),
-        Some(KeySetError::DuplicateKid(own_kid))
+        Verifier::new(&two, vec![set("a"), set("a")]).err(),
+        Some(KeySetError::DuplicateKid("a".into()))
     );
 }
 
@@ -286,7 +271,7 @@ fn own_and_provider_keys_coexist_by_kid() {
 fn issuers_without_key_sets_accept_nothing() {
     let key = IdpKey::es256();
     let v = Verifier::new(
-        &auth(vec![issuer(Algorithm::Es256, Vec::new())]),
+        &auth(Vec::new(), vec![issuer(Algorithm::Es256, Vec::new())]),
         Vec::new(),
     )
     .unwrap();
@@ -352,4 +337,21 @@ fn unusable_key_sets_are_rejected() {
     ));
     let huge = format!(r#"{{"keys":[],"pad":"{}"}}"#, "a".repeat(1024 * 1024));
     assert_eq!(parse(&huge), Some(KeySetError::TooLarge));
+    // The points of small order: 1, 4, 2 and 8. The first two are what
+    // someone may write until there is a key.
+    for weak in [
+        "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "7P_______________________________________38",
+        "JuiVj8KyJ7BFw_SJ8u-Y8NXfrAXTxjM5sTgCiG1T_AU",
+        "xxdqcD1N2E-6PAt2DRBnDyogU_osOczGTsf9d5KsA3o",
+    ] {
+        let set = format!(r#"{{"keys":[{{"kty":"OKP","crv":"Ed25519","kid":"w","x":"{weak}"}}]}}"#);
+        assert_eq!(
+            IssuerKeys::parse(set.as_bytes(), Algorithm::EdDsa)
+                .unwrap_err()
+                .to_string(),
+            "key \"w\": it is no real key, anyone can sign for it"
+        );
+    }
 }

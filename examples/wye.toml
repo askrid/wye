@@ -88,26 +88,26 @@ http_version = "auto"
 # its machine and nobody else. With it, each request needs a token
 # ([Tokens and permissions](https://askrid.github.io/wye/docs/tokens/)).
 #[auth]
-# The gateway's name in its tokens. A token made for another name is refused,
-# so give every gateway its own.
-#audience = "wye"
-# The public keys of those who may make tokens, as `wye token keygen` prints
-# them. While you change keys, list the old one and the new one.
-#signing_keys = ["<printed by wye token keygen>"]
-# The longest life a token may have. The default is 7 days. More than 30 isn't
-# possible, since a token can't be taken back.
-#max_gateway_token_ttl = "7d"
-# The models that may be used, by name or by how the name begins. A token can
-# narrow this for its owner. If you leave it out, all may be used.
+# The models that may be used, by name or by how the name begins. If you leave
+# it out, all may be used.
 #models = ["claude-sonnet-*", "claude-haiku-*"]
-# The most output tokens that one request may ask for. A token can lower it. If
-# you leave it out, there is no limit. Claude Code asks for 128000, and under a
-# lower limit it gets a 403, unless its `CLAUDE_CODE_MAX_OUTPUT_TOKENS` is lower
-# too.
+# The most output tokens that one request may ask for. If you leave it out,
+# there is no limit. Claude Code asks for 128000, and under a lower limit it
+# gets a 403, unless its `CLAUDE_CODE_MAX_OUTPUT_TOKENS` is lower too.
 #max_output_tokens = 32000
 
-# Lets in tokens from your company's sign-in or from GitHub Actions. With one
-# of these you can leave out `audience` and `signing_keys`.
+# Lets in one person or service. `wye token alice` makes the token and adds this
+# entry, and the token works until you delete the entry.
+#[[auth.tokens]]
+# Whose it is, for the usage log. Several tokens can have the same name.
+#name = "alice"
+# The SHA-256 of the token, in hexadecimal.
+#sha256 = "2cc8b201be057073104f40b7511231b64590ad743259e743e2afb06a5d83b22d"
+# These two limit the token further than `[auth]` does. It can't get more.
+#models = ["claude-haiku-*"]
+#max_output_tokens = 8000
+
+# Lets in tokens from your company's sign-in or from GitHub Actions.
 #[[auth.identity_providers]]
 # Who makes the tokens and for whom, exactly as they say it in `iss` and `aud`.
 #issuer = "https://token.actions.githubusercontent.com"

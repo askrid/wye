@@ -1,245 +1,108 @@
-//! `wye token`: offline key generation and gateway token issuance.
+//! `wye token <name>`: makes a gateway token for a person or a service.
 //!
-//! The signing key never enters the server; only its public half goes into
-//! `[auth]`. Key files hold the PKCS#8 document in unpadded base64url.
+//! The token is random and shown once. What stays is its SHA-256, as an
+//! `[[auth.tokens]]` entry at the end of the config, so the config holds
+//! nothing that lets anyone in.
 
-use std::path::Path;
+use std::{fs::OpenOptions, io, io::Write, path::PathBuf};
 
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use gateway_core::{
-    config::{Auth, Config, OwnIssuer},
-    duration::show,
-    duration_syntax,
-    policy::ModelPattern,
-    token::{self, NewToken},
+    config::Config,
+    token::{self, PREFIX},
 };
-use ring::{
-    rand::SystemRandom,
-    signature::{Ed25519KeyPair, KeyPair},
-};
+use ring::rand::{SecureRandom, SystemRandom};
 
 use super::{
     Env, Error, Exit,
     args::Parsed,
     emit,
-    files::{self, Found, SIGNING_KEY_FILE},
+    files::{self, CONFIG_FILE},
+    tell,
 };
 
-/// The signing key in `path`, made first if the file does not exist; `true`
-/// when it was made.
-pub fn signing_key(path: &Path) -> Result<(Ed25519KeyPair, bool), String> {
-    match read_key(path) {
-        Ok(key) => Ok((key, false)),
-        Err(_) if path.symlink_metadata().is_err() => Ok((new_key(path)?, true)),
-        Err(e) => Err(e),
-    }
-}
-
-/// Writes a new signing key to `path`, never over an existing file,
-/// readable only by its owner.
-pub fn new_key(path: &Path) -> Result<Ed25519KeyPair, String> {
-    let pkcs8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
-        .map_err(|_| "cannot generate a key")?;
-    let key = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).map_err(|_| "generated key invalid")?;
-    let line = format!("{}\n", B64.encode(pkcs8.as_ref()));
-    super::write_new(path, &line, true, "--out", &|p| p.display().to_string())?;
-    Ok(key)
-}
-
-/// The signing key in the file `path`.
-pub fn read_key(path: &Path) -> Result<Ed25519KeyPair, String> {
-    let shown = path.display();
-    let encoded = std::fs::read_to_string(path).map_err(|e| format!("cannot read {shown}: {e}"))?;
-    let pkcs8 = B64
-        .decode(encoded.trim())
-        .map_err(|_| format!("{shown}: not a wye signing key"))?;
-    Ed25519KeyPair::from_pkcs8(&pkcs8).map_err(|_| format!("{shown}: not an Ed25519 key"))
-}
-
-/// The key's public half as `[auth] signing_keys` lists it.
-pub fn public_key(key: &Ed25519KeyPair) -> String {
-    token::encode_public_key(key.public_key().as_ref())
-}
-
-/// `wye token keygen`: a new key, written; the result is the `signing_keys`
-/// line to put under `[auth]`.
-pub fn run_keygen(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
-    let out = match parsed.value("out") {
-        Some(out) => out.into(),
-        None => {
-            let out = files::in_home(SIGNING_KEY_FILE, env)?;
-            if out.symlink_metadata().is_ok() {
-                return Err(format!(
-                    "{} exists, and `wye token issue` signs with it; for another key, \
-                     as when rotating, pass --out <path>",
-                    files::tilde(&out, env)
-                )
-                .into());
-            }
-            out
-        }
+/// `wye token <name>`: adds the entry, then prints the token, which is all
+/// that goes to stdout.
+pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
+    let name = parsed.positional.first().copied().unwrap_or_default();
+    let path = match parsed.value("config") {
+        Some(path) => PathBuf::from(path),
+        None => files::in_home(CONFIG_FILE, env)?,
     };
-    let key = new_key(&out)?;
-    super::tell(&format!(
-        "Wrote {} (keep it secret, outside the gateway); add its public half to \
-         wye.toml, under [auth] (when rotating, after the keys already in \
-         signing_keys, until their tokens expire):\n",
-        files::tilde(&out, env),
+    let shown = files::tilde(&path, env);
+    let text = std::fs::read_to_string(&path).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => {
+            if parsed.value("config").is_none() {
+                files::mention_local_config();
+            }
+            format!("no config at {shown}: `wye init --shared` writes one, and -c names another")
+        }
+        _ => format!("cannot read {shown}: {e}"),
+    })?;
+    let token = new_token()?;
+    let entry = entry(&text, name, &token);
+    // The config is checked with the entry in it, since one that is open to
+    // other machines isn't valid before its first token.
+    let config = files::named(&path, Config::from_toml_str(&format!("{text}{entry}")))?;
+    OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .and_then(|mut file| file.write_all(entry.as_bytes()))
+        .map_err(|e| format!("cannot write {shown}: {e}"))?;
+    tell(&format!(
+        "Added {name} to {shown}.{}\n",
+        notes(&config, name)
     ));
-    emit(&format!("signing_keys = [\"{}\"]\n", public_key(&key)));
+    emit(&format!("{token}\n"));
     Ok(Exit::Done)
 }
 
-/// `wye token issue`: a token, printed or written to `--out`.
-pub fn run_issue(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
-    let ttl_secs = parsed
-        .value("ttl")
-        .map(|ttl| {
-            super::duration_secs(ttl).ok_or_else(|| {
-                Error::Usage(format!(
-                    concat!("--ttl {}: write it as ", duration_syntax!()),
-                    ttl
-                ))
-            })
-        })
-        .transpose()?;
-    let models = parsed
-        .value("models")
-        .map(models)
-        .transpose()
-        .map_err(Error::Usage)?;
-    let max_output_tokens = parsed
-        .value("max-output-tokens")
-        .map(ceiling)
-        .transpose()
-        .map_err(Error::Usage)?;
-    // The config first: one that takes no tokens of Wye's needs no key.
-    let found = Found::new(parsed, env)?.only_written(env)?;
-    found.named(issuer(&found.config))?;
-    let key = match parsed.value("signing-key") {
-        Some(key) => key.into(),
-        None => {
-            let key = files::in_home(SIGNING_KEY_FILE, env)?;
-            if key.symlink_metadata().is_err() {
-                return Err(format!(
-                    "no signing key at {}: pass --signing-key <path>, or make one with \
-                     `wye token keygen` and add its public half to [auth] signing_keys",
-                    files::tilde(&key, env)
-                )
-                .into());
-            }
-            key
-        }
+/// What to know about the token that `config` just got for `name`.
+fn notes(config: &Config, name: &str) -> String {
+    let mut notes = String::new();
+    let Some(auth) = &config.auth else {
+        return notes;
     };
-    let request = Issue {
-        subject: parsed.positional.first().copied().unwrap_or_default(),
-        ttl_secs,
-        models,
-        max_output_tokens,
-    };
-    let key = read_key(&key)?;
-    let issued = found.named(issue(&request, &key, &found.config, crate::utc::now()))?;
-    match parsed.value("out") {
-        Some(out) => {
-            let line = format!("{issued}\n");
-            super::write_new(Path::new(out), &line, true, "--out", &|p| {
-                p.display().to_string()
-            })?;
-            super::tell(&format!("Wrote {out}, readable only by you\n"));
-        }
-        None => emit(&format!("{issued}\n")),
-    }
-    Ok(Exit::Done)
-}
-
-/// `--models`: comma-separated model names or prefixes ending in `*`.
-fn models(list: &str) -> Result<Vec<&str>, String> {
-    let models: Vec<&str> = list.split(',').map(str::trim).collect();
-    match models.iter().find(|p| ModelPattern::parse(p).is_none()) {
-        Some(bad) => Err(format!(
-            "--models: {bad:?} is not a model name or a prefix ending in *"
-        )),
-        None => Ok(models),
-    }
-}
-
-/// `--max-output-tokens`: a positive number.
-fn ceiling(n: &str) -> Result<u64, String> {
-    match n.parse::<u64>() {
-        Ok(n) if n > 0 => Ok(n),
-        _ => Err("--max-output-tokens must be a positive number".into()),
-    }
-}
-
-/// What `wye token issue` was asked for.
-#[derive(Debug, Default)]
-pub struct Issue<'a> {
-    /// Who the token is for: its `sub`.
-    pub subject: &'a str,
-    /// Its lifetime, in seconds; `None` for the config's longest.
-    pub ttl_secs: Option<u64>,
-    /// Model names or prefixes ending in `*`.
-    pub models: Option<Vec<&'a str>>,
-    /// An output-token ceiling lower than the config's.
-    pub max_output_tokens: Option<u64>,
-}
-
-/// A token for `issue.subject`, signed with `key`. The audience and longest
-/// lifetime are the config's, and the key must be among its signing keys,
-/// so the gateway that reads this config accepts it. Errors from here are
-/// about the config.
-pub fn issue(
-    issue: &Issue<'_>,
-    key: &Ed25519KeyPair,
-    config: &Config,
-    now: u64,
-) -> Result<String, String> {
-    let (auth, own) = issuer(config)?;
-    let public = key.public_key().as_ref();
-    if !own
-        .keys
-        .iter()
-        .any(|k| k.ed25519_public_key.as_slice() == public)
+    if auth.tokens.len() == 1
+        && auth.identity_providers.is_empty()
+        && config.server.listen.ip().is_loopback()
     {
-        return Err(format!(
-            "the signing key is not among its [auth] signing_keys; add its public half: {}",
-            public_key(key)
+        notes.push_str(" From now on, the gateway refuses a request without a token.");
+    }
+    let has = auth
+        .tokens
+        .iter()
+        .filter(|token| token.name == name)
+        .count();
+    if has > 1 {
+        notes.push_str(&format!(
+            " {name} has {has} tokens now, and each works until you delete its entry."
         ));
     }
-    let longest = auth.max_gateway_token_ttl;
-    let ttl = issue.ttl_secs.unwrap_or(longest.as_secs());
-    if ttl > longest.as_secs() {
-        return Err(format!(
-            "--ttl {} is longer than it accepts ({}, max_gateway_token_ttl)",
-            show(std::time::Duration::from_secs(ttl)),
-            show(longest)
-        ));
-    }
-    Ok(token::issue(
-        key,
-        &NewToken {
-            sub: issue.subject,
-            aud: &own.audience,
-            iat: now,
-            exp: now.checked_add(ttl).ok_or("--ttl too large")?,
-            models: issue.models.as_deref(),
-            max_output_tokens: issue.max_output_tokens,
-        },
-    ))
+    notes.push_str(" The token itself isn't in there, so copy it now:");
+    notes
 }
 
-/// The config's `[auth]` and its own issuer, which signs Wye tokens; errors
-/// say why the config takes none.
-fn issuer(config: &Config) -> Result<(&Auth, &OwnIssuer), &'static str> {
-    let auth = config.auth.as_ref().ok_or(
-        "it has no [auth], so its gateway takes no gateway tokens; name another config \
-         with -c, or write one with `wye init --shared --provider-key <provider>`",
-    )?;
-    let own = auth.own.as_ref().ok_or(
-        "its [auth] trusts only identity providers, so it takes no Wye tokens; name \
-         another config with -c",
-    )?;
-    Ok((auth, own))
+/// A new token: 160 random bits, which nobody can guess, not from the hash
+/// either.
+fn new_token() -> Result<String, &'static str> {
+    let mut random = [0; 20];
+    SystemRandom::new()
+        .fill(&mut random)
+        .map_err(|_| "this system gives no random numbers")?;
+    Ok(format!("{PREFIX}{}", token::hex(&random)))
+}
+
+/// The entry for `name`'s `token`, as it continues the config `text`.
+fn entry(text: &str, name: &str, token: &str) -> String {
+    let gap = match text {
+        "" => "",
+        _ if text.ends_with('\n') => "\n",
+        _ => "\n\n",
+    };
+    // A string is written the same way in JSON and in TOML.
+    let name = serde_json::Value::from(name);
+    let hash = token::hash(token);
+    format!("{gap}[[auth.tokens]]\nname = {name}\nsha256 = \"{hash}\"\n")
 }
 
 #[cfg(test)]
@@ -248,75 +111,40 @@ mod tests {
 
     use super::*;
 
-    /// The public key of RFC 8037, appendix A.
-    const OTHER_KEY: &str = "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo";
-
-    fn config(extra: &str, public: &str) -> Config {
-        Config::from_toml_str(&format!(
-            "[server]\nlisten = \"0.0.0.0:8080\"\n\
-             [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nprovider_key = {{ env = \"K\" }}\n\
-             [auth]\naudience = \"team\"\n{extra}\nsigning_keys = [\"{OTHER_KEY}\", \"{public}\"]\n",
-        ))
-        .unwrap()
+    #[test]
+    fn a_token_is_long_random_and_one_word() {
+        let (a, b) = (new_token().unwrap(), new_token().unwrap());
+        assert_ne!(a, b);
+        assert_eq!(a.len(), PREFIX.len() + 40);
+        assert!(
+            a.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+            "{a}"
+        );
     }
 
+    /// Whatever the name is and the config ends with, the entry is one of the
+    /// config's own.
     #[test]
-    fn issue_takes_claims_from_the_config_and_names_the_key_by_its_thumbprint() {
-        let dir = wye_testkit::TempDir::new("token");
-        // keygen's default path sits in a home that may not exist yet.
-        let path = dir.join("new-home/issuer.key");
-        let (key, created) = signing_key(&path).unwrap();
-        assert!(created);
-        assert!(!signing_key(&path).unwrap().1, "an existing key is reused");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-            assert_eq!(mode & 0o077, 0, "{mode:o}");
+    fn an_entry_continues_the_config() {
+        let config = "[[upstreams]]\nprovider = \"anthropic\"\nprovider_key = { env = \"K\" }";
+        for (text, name) in [
+            (config.to_owned(), "alice"),
+            (format!("{config}\n"), "\"Zoë\\ O'Neil\"\n"),
+            (format!("{config}\n[auth]\nmodels = [\"claude-*\"]\n"), "a"),
+            (
+                format!("{config}\n[upgrade_check]\ntargets = [\"claude-opus-5-5\"] # the end"),
+                "b",
+            ),
+        ] {
+            let text = format!("{text}{}", entry(&text, name, "wye_1"));
+            let auth = Config::from_toml_str(&text).unwrap().auth.unwrap();
+            assert_eq!(auth.tokens[0].name, name);
+            assert_eq!(auth.tokens[0].sha256, token::hash("wye_1"));
+            assert!(text.contains("\n\n[[auth.tokens]]\n"), "{text}");
+            // And another after it.
+            let text = format!("{text}{}", entry(&text, name, "wye_2"));
+            let auth = Config::from_toml_str(&text).unwrap().auth.unwrap();
+            assert_eq!(auth.tokens.len(), 2);
         }
-        let config = config("max_gateway_token_ttl = \"1h\"", &public_key(&key));
-        let alice = Issue {
-            subject: "alice",
-            ..Issue::default()
-        };
-        let token = issue(&alice, &key, &config, 1000).unwrap();
-        let header = B64.decode(token.split('.').next().unwrap()).unwrap();
-        let kid = token::thumbprint(key.public_key().as_ref().try_into().unwrap());
-        assert!(
-            String::from_utf8_lossy(&header).contains(&format!("\"kid\":\"{kid}\"")),
-            "{kid}"
-        );
-        let claims = B64.decode(token.split('.').nth(1).unwrap()).unwrap();
-        let claims = String::from_utf8_lossy(&claims);
-        assert!(claims.contains("\"aud\":\"team\""), "{claims}");
-        assert!(
-            claims.contains("\"exp\":4600"),
-            "the config's longest: {claims}"
-        );
-
-        let long = Issue {
-            ttl_secs: Some(7200),
-            ..alice
-        };
-        assert_eq!(
-            issue(&long, &key, &config, 0).unwrap_err(),
-            "--ttl 2h is longer than it accepts (1h, max_gateway_token_ttl)"
-        );
-        assert!(models("claude-*,a*b").unwrap_err().contains("a*b"));
-        assert_eq!(models("claude-*, m").unwrap(), ["claude-*", "m"]);
-        assert!(ceiling("0").is_err() && ceiling("8000") == Ok(8000));
-        let (other, _) = signing_key(&dir.join("other.key")).unwrap();
-        let unknown = issue(&Issue::default(), &other, &config, 0).unwrap_err();
-        assert!(unknown.contains(&public_key(&other)), "{unknown}");
-        let no_auth = Config::from_toml_str(
-            "[server]\nlisten = \"127.0.0.1:8080\"\n\
-             [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nprovider_key = \"caller\"\n",
-        )
-        .unwrap();
-        assert!(
-            issue(&Issue::default(), &key, &no_auth, 0)
-                .unwrap_err()
-                .contains("no [auth]")
-        );
     }
 }

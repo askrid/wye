@@ -8,8 +8,6 @@ use super::{Env, args::Parsed};
 
 /// The config, in the home directory.
 pub const CONFIG_FILE: &str = "wye.toml";
-/// The key `wye token issue` signs with, in the home directory.
-pub const SIGNING_KEY_FILE: &str = "signing.key";
 /// The usage log: where `wye serve` keeps usage records and `wye report`
 /// reads them.
 pub const USAGE_LOG_FILE: &str = "usage.jsonl";
@@ -51,8 +49,8 @@ impl Found {
             });
         }
         let found = Self::home(env)?;
-        if !found.written && Path::new(CONFIG_FILE).exists() {
-            super::tell("wye: ./wye.toml is read only when you name it: -c wye.toml\n");
+        if !found.written {
+            mention_local_config();
         }
         Ok(found)
     }
@@ -74,18 +72,6 @@ impl Found {
         })
     }
 
-    /// The config, if it is written: some commands have no use for the
-    /// defaults.
-    pub fn only_written(self, env: &impl Env) -> Result<Self, String> {
-        if self.written {
-            return Ok(self);
-        }
-        Err(format!(
-            "no config at {}: write one with `wye init`, or pass -c <path>",
-            tilde(&self.path, env)
-        ))
-    }
-
     /// The directory its relative paths start from.
     pub fn dir(&self) -> &Path {
         config_dir(&self.path)
@@ -104,6 +90,14 @@ impl Found {
         } else {
             format!("config: none at {path}, so the defaults")
         }
+    }
+}
+
+/// Says that the config in the working directory has to be named, if there is
+/// one.
+pub fn mention_local_config() {
+    if Path::new(CONFIG_FILE).exists() {
+        super::tell("wye: ./wye.toml is read only when you name it: -c wye.toml\n");
     }
 }
 
@@ -198,11 +192,6 @@ mod tests {
         assert_eq!(
             none.shown(&user),
             "config: none at ~/.wye/wye.toml, so the defaults"
-        );
-        let required = none.only_written(&user).err().unwrap();
-        assert_eq!(
-            required,
-            "no config at ~/.wye/wye.toml: write one with `wye init`, or pass -c <path>"
         );
 
         let listen = |port: u16| format!("[server]\nlisten = \"127.0.0.1:{port}\"\n");

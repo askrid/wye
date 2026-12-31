@@ -25,7 +25,7 @@ use super::{
     args::Parsed,
     client::Checker,
     emit,
-    files::{self, Found, POLICY_TESTS_DIR, SIGNING_KEY_FILE},
+    files::{Found, POLICY_TESTS_DIR},
     paint::{Paint, verdict},
     text::plural,
 };
@@ -52,10 +52,6 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
     let mut checks = vec![Ok(found.shown(env))];
     checks.extend(key_sets(config, dir));
     if !parsed.flag("offline") {
-        // The key `wye token issue` signs with by default, if this machine
-        // has one: anyone who can read it can sign tokens.
-        let signing_key = files::in_home(SIGNING_KEY_FILE, env)?;
-        checks.extend(open_to_others(&signing_key).map(|why| Err(format!("signing key {why}"))));
         let runtime = super::current_thread().map_err(|e| e.to_string())?;
         checks.extend(runtime.block_on(services(config, dir)));
     }

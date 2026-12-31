@@ -399,8 +399,8 @@ mod tests {
             let text = format!(
                 "[server]\n{server}\n[[upstreams]]\nprovider = \"anthropic\"\n{upstream}\n\
                  [telemetry]\notlp_endpoint = \"http://127.0.0.1:4318\"\n{telemetry}\n\
-                 [auth]\naudience = \"wye\"\n\
-                 signing_keys = [\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"]\n"
+                 [[auth.tokens]]\nname = \"alice\"\nsha256 = \"{:01$}\"\n",
+                0, 64
             );
             std::fs::write(dir.join("wye.toml"), text).unwrap();
             let home = dir.display().to_string();

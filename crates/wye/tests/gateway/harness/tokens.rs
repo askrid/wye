@@ -1,8 +1,6 @@
-//! Gateway tokens and the `[auth]` section that trusts their key.
+//! Gateway tokens, and the `[auth]` section that lists them.
 
-use super::*;
-
-/// Unix time in seconds, for gateway-token claims.
+/// Unix time in seconds, for the claims of an identity provider's token.
 pub(crate) fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -10,40 +8,20 @@ pub(crate) fn now() -> u64 {
         .as_secs()
 }
 
-/// Claims the tests' gateway tokens share: audience `wye-prod`, valid for
-/// ten minutes, no model list or ceiling.
-pub(crate) fn claims(sub: &str) -> NewToken<'_> {
-    NewToken {
-        sub,
-        aud: "wye-prod",
-        iat: now(),
-        exp: now() + 600,
-        models: None,
-        max_output_tokens: None,
-    }
+/// The token of `name`, which the gateway takes if its config has their
+/// [`entry`].
+pub(crate) fn token(name: &str) -> String {
+    format!("wye_{name}")
 }
 
-/// A gateway token for `sub` with its own model list and output ceiling, if any.
-pub(crate) fn token(
-    key: &Ed25519KeyPair,
-    sub: &str,
-    models: Option<&[&str]>,
-    max_output_tokens: Option<u64>,
-) -> String {
-    token::issue(
-        key,
-        &NewToken {
-            models,
-            max_output_tokens,
-            ..claims(sub)
-        },
-    )
+/// The `[[auth.tokens]]` entry of `name`, with these `limits`, if any.
+pub(crate) fn entry(name: &str, limits: &str) -> String {
+    let hash = gateway_core::token::hash(&token(name));
+    format!("[[auth.tokens]]\nname = \"{name}\"\nsha256 = \"{hash}\"\n{limits}\n")
 }
 
-/// An `[auth]` section trusting `key`, with `extra` lines.
-pub(crate) fn auth_section(key: &Ed25519KeyPair, extra: &str) -> String {
-    format!(
-        "\n[auth]\naudience = \"wye-prod\"\nsigning_keys = [\"{}\"]\n{extra}",
-        token::encode_public_key(key.public_key().as_ref())
-    )
+/// An `[auth]` section with `lines`, which may be more entries, and one for
+/// `alice` without limits of its own.
+pub(crate) fn auth_section(lines: &str) -> String {
+    format!("\n[auth]\n{lines}\n{}", entry("alice", ""))
 }

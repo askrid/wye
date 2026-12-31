@@ -1,5 +1,4 @@
 # Its canary gets the newer one.
 decision = "forward"
 model = "claude-sonnet-5-5"
-[token]
-subject = "support-bot-canary"
+token = "support-bot-canary"

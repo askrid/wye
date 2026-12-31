@@ -1,5 +1,6 @@
 # A job on GitHub Actions may use Sonnet.
 decision = "forward"
 [token]
-subject = "acme/payments"
-models = ["claude-sonnet-*", "claude-haiku-*"]
+iss = "https://token.actions.githubusercontent.com"
+repository = "acme/payments"
+repository_owner = "acme"

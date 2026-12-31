@@ -32,14 +32,32 @@ provider = "openai"
 provider_key = { env = "OPENAI_API_KEY" }
 
 [auth]
-audience = "acme-app"
-# Put your own here, which `wye token keygen` prints. The private half of this
-# one was thrown away, so it lets nobody in.
-signing_keys = ["aQ9XgUgWKBcTnh-PPc3eqIbxm_QjQY9G86jKJCHrgDM"]
 models = ["claude-sonnet-*", "claude-haiku-*", "gpt-5.5*"]
 # No answer in this product needs more, and a loop that has gone wrong costs
 # less.
 max_output_tokens = 8192
+
+# One token per service. Nobody has these four, so replace them with your own,
+# which `wye token <name>` makes.
+[[auth.tokens]]
+name = "support-bot"
+sha256 = "80d13e83e6ae9e99c68645c55f0a5ad110df1e938e55fb1aa9bf83a4d9bebced"
+models = ["claude-sonnet-*"]
+
+[[auth.tokens]]
+name = "support-bot-canary"
+sha256 = "fdb0679e4483c9bd9be02e40011db967d36eb0239afa2611ddeee8eb7ebabbe5"
+models = ["claude-sonnet-*"]
+
+[[auth.tokens]]
+name = "ticket-summarizer"
+sha256 = "0a9aa530ffe63eb4c34054dd156b84f72c42923e4597b6cceeeb33bbf2baa6b0"
+models = ["claude-haiku-*"]
+
+[[auth.tokens]]
+name = "search"
+sha256 = "0f59e8dbf55f298352e925bac490841830a888b1b1b055611676d188206b1240"
+models = ["gpt-5.5*"]
 
 # The support bot runs on Sonnet 5. Its canary is trying Sonnet 5.5.
 [[aliases]]

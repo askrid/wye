@@ -51,22 +51,22 @@ fn mistakes_are_named() {
     assert_eq!(usage("init", &["--shared=yes"]), "--shared takes no value");
     // A repeated option would leave one of its values unused.
     assert_eq!(
-        usage("token issue", &["a", "--models", "x", "--models=y"]),
-        "--models given more than once"
+        usage("check", &["--against", "x", "--against=y"]),
+        "--against given more than once"
     );
     assert_eq!(
         command("serve").parse(&["-c", "x", "--help"]),
         Err(ArgsError::Help)
     );
-    // As in `wye token issue "$NAME"` without a NAME: nobody's token.
+    // As in `wye token "$NAME"` without a NAME: nobody's token.
     for args in [&[""][..], &[" "], &["--", ""]] {
         assert_eq!(
-            usage("token issue", args),
+            usage("token", args),
             "an argument is empty (a variable that isn't set?)"
         );
     }
-    for args in [&["a", "--models", ""][..], &["a", "--models="]] {
-        assert_eq!(usage("token issue", args), "--models needs a <list>");
+    for args in [&["--against", ""][..], &["--against="]] {
+        assert_eq!(usage("check", args), "--against needs a <config>");
     }
 }
 
@@ -97,32 +97,21 @@ fn every_command_is_listed_once_and_help_fits_80_columns() {
         .flat_map(|(_, names)| names.iter().copied())
         .collect();
     for command in COMMANDS {
-        let top = command.name.split(' ').next().unwrap();
         assert_eq!(
-            listed.iter().filter(|n| **n == top).count(),
+            listed.iter().filter(|n| **n == command.name).count(),
             1,
             "{}",
             command.name
         );
-        assert_eq!(
-            Command::find(&command.name.split(' ').collect::<Vec<_>>())
-                .unwrap()
-                .0
-                .name,
-            command.name
-        );
+        assert_eq!(Command::find(&[command.name]).unwrap().0.id, command.id);
         for line in command.help().lines() {
             assert!(line.len() <= WIDTH, "{}: {line}", command.name);
         }
     }
-    let mut pages = vec![overview()];
-    pages.extend(FAMILIES.iter().map(|(f, _)| family_help(f).unwrap()));
-    for page in pages {
-        for line in page.lines() {
-            assert!(line.len() <= WIDTH, "{line}");
-        }
+    assert_eq!(listed.len(), COMMANDS.len());
+    for line in overview().lines() {
+        assert!(line.len() <= WIDTH, "{line}");
     }
-    assert!(!summary("token").is_empty());
 }
 
 #[test]
@@ -146,12 +135,7 @@ fn a_shared_flag_reads_the_same_in_every_command() {
     for (i, a) in COMMANDS.iter().enumerate() {
         for b in COMMANDS.iter().skip(i + 1) {
             for x in a.options {
-                // `--out` names the secret each command makes, and its default.
-                let Some(y) = b
-                    .options
-                    .iter()
-                    .find(|y| y.long == x.long && x.long != "out")
-                else {
+                let Some(y) = b.options.iter().find(|y| y.long == x.long) else {
                     continue;
                 };
                 assert_eq!(
@@ -178,36 +162,43 @@ fn a_shared_flag_reads_the_same_in_every_command() {
 #[test]
 fn a_typo_gets_the_closest_command() {
     assert_eq!(
-        unknown_command("srve"),
+        unknown_command(&["srve"]),
         "unknown command `srve`; did you mean `serve`?"
     );
     assert_eq!(
-        unknown_command("frobnicate"),
+        unknown_command(&["frobnicate"]),
         "unknown command `frobnicate`; see `wye --help`"
     );
     assert_eq!(
-        unknown_command("-c"),
+        unknown_command(&["-c", "x"]),
         "options go after the command: `wye <command> -c`"
     );
     assert_eq!(
-        unknown_command("--version"),
+        unknown_command(&["--version", "x"]),
         "`wye --version` takes no arguments"
     );
     assert_eq!(
-        unknown_command("claude"),
+        unknown_command(&["claude"]),
         "`wye claude` is now `wye run claude`, and everything after the name goes to claude, \
          without `--`"
     );
+    // 0.2's subcommands of `token` aren't names.
+    for args in [&["token", "issue", "alice"][..], &["token", "keygen"]] {
+        assert!(Command::find(args).is_none());
+        assert_eq!(
+            unknown_command(args),
+            "`wye token` takes the name of whoever gets the token, as in `wye token alice`, and \
+             needs no signing key"
+        );
+    }
 }
 
 #[test]
 fn a_missing_argument_is_one_line_that_says_what_to_run() {
     assert_eq!(
-        command("token issue").parse(&[]),
+        command("token").parse(&[]),
         Err(ArgsError::Missing(
-            "missing <subject>: who the token is for, as in \
-             `wye token issue alice --out alice.token`"
-                .into()
+            "missing <name>: who gets the token, as in `wye token alice`".into()
         ))
     );
     assert_eq!(

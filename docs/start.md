@@ -28,15 +28,13 @@ The API key or Claude login your agent uses goes on to the provider, and Wye kee
 
 ## Choosing a setup
 
-`wye init` writes one of three configs. They differ in who can reach the gateway and whose key pays.
+On your own machine, Wye needs no config. To change something, such as the port, let `wye init` write one. It says what Wye does by itself, and `wye start` starts the gateway with your changes.
 
-- `wye init` is for your own machine. The API key or Claude login your agent sends goes through, and the gateway holds no key.
-- `wye init --provider-key anthropic` is for your own machine too, but the gateway sends an API key it reads from `~/.wye/anthropic.key`, whatever the caller sends.
-- `wye init --shared --provider-key anthropic` is for a server that [a team](teams.md) or [your apps](apps.md) use. Every caller needs a [gateway token](tokens.md), and the gateway takes the API key from its environment. It can't pass callers' own logins through.
+The gateway can also hold an API key and send that for every program, whatever the program sends itself. For this, take the `#` from the line `provider_key` in the config and put the key into the file that the line names. Everyone who has an account on the machine could then spend it. If you share the machine, run `wye token <your name>`, and from then on the gateway refuses a request without [a token](tokens.md).
 
-For OpenAI's key, write `--provider-key openai`, and for both keys give the option twice. In Wye 0.2, `--provider-key` takes no name and stands for Anthropic's key, `--shared` works without it, and `--openai` adds OpenAI.
+For a server that [a team](teams.md) or [your apps](apps.md) use, `wye init --shared` writes the config. Every caller needs a token there, and the gateway takes the API keys from its environment. It can't pass on the callers' own logins.
 
-The first two setups ask nobody for a token. In the second, everyone who has an account on the machine could spend your API key. On a machine you share, use the third, and change `listen` in its config to `127.0.0.1:9930` so that no other machine can reach it.
+In Wye 0.2, `wye init` has to write a config in every case. With `--provider-key`, it's one for a gateway that holds Anthropic's key, and `--openai` adds OpenAI.
 
 ## Other ways to install
 

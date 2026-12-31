@@ -14,35 +14,31 @@ fn config(listen: &str, auth: Option<&str>, rest: &str) -> Config {
     .unwrap()
 }
 
-fn own(models: &str, extra: &str) -> String {
-    own_keys(models, extra, &[[7; 32]])
+/// `limits` for every caller, and these tokens: a name, and limits of its own.
+/// Whoever has the token is known by it, so it's made from the name's first
+/// letter.
+fn tokens(limits: &str, tokens: &[(&str, &str)]) -> String {
+    let mut auth = format!("{limits}\n");
+    for (name, limits) in tokens {
+        let hash = token::hash(&name[..1]);
+        auth.push_str(&format!(
+            "[[auth.tokens]]\nname = \"{name}\"\nsha256 = \"{hash}\"\n{limits}\n"
+        ));
+    }
+    auth
 }
 
-/// Wye's own tokens, signed by `keys`.
-fn own_keys(models: &str, extra: &str, keys: &[[u8; 32]]) -> String {
-    let keys: Vec<String> = keys
-        .iter()
-        .map(|key| format!("\"{}\"", token::encode_public_key(key)))
-        .collect();
-    format!(
-        "audience = \"wye-prod\"\n{models}\n{extra}\nsigning_keys = [{}]\n",
-        keys.join(", ")
-    )
+/// `limits`, and one token without its own.
+fn own(limits: &str) -> String {
+    tokens(limits, &[("alice", "")])
 }
 
 #[test]
 fn narrowing_a_model_list_is_not_widening_and_a_new_model_is() {
-    let old = config(
-        "127.0.0.1:8080",
-        Some(&own(r#"models = ["claude-*"]"#, "")),
-        "",
-    );
+    let old = config("127.0.0.1:8080", Some(&own(r#"models = ["claude-*"]"#)), "");
     let narrower = config(
         "127.0.0.1:8080",
-        Some(&own(
-            r#"models = ["claude-opus-*", "claude-haiku-5-5"]"#,
-            "",
-        )),
+        Some(&own(r#"models = ["claude-opus-*", "claude-haiku-5-5"]"#)),
         "",
     );
     let diff = compare(&old, &narrower);
@@ -63,7 +59,7 @@ fn narrowing_a_model_list_is_not_widening_and_a_new_model_is() {
         diff.report()
     );
 
-    let unlimited = config("127.0.0.1:8080", Some(&own("", "")), "");
+    let unlimited = config("127.0.0.1:8080", Some(&own("")), "");
     let report = compare(&old, &unlimited).report();
     assert!(
         report.contains("widens: [auth] models: every model allowed"),
@@ -75,56 +71,60 @@ fn narrowing_a_model_list_is_not_widening_and_a_new_model_is() {
     assert_eq!(diff.report(), "result: no access widened\n");
 }
 
+/// The lines about a change from one `[auth]` to another, and the result.
+fn between_auths(old: &str, new: &str) -> String {
+    let config = |auth| config("127.0.0.1:8080", Some(auth), "");
+    compare(&config(old), &config(new)).report()
+}
+
 #[test]
-fn ceilings_signers_and_exposure_widen() {
-    let old = config(
-        "127.0.0.1:8080",
-        Some(&own(
-            "",
-            "max_output_tokens = 32000\nmax_gateway_token_ttl = \"1d\"",
-        )),
-        "",
+fn tokens_compare_by_their_hash() {
+    let old = tokens(
+        "max_output_tokens = 32000",
+        &[
+            ("alice", ""),
+            ("bob", "models = [\"claude-*\"]\nmax_output_tokens = 100"),
+            ("carol", ""),
+        ],
     );
-    let new = config(
-        "0.0.0.0:8080",
-        Some(&own_keys(
-            "",
-            "max_output_tokens = 64000\nmax_gateway_token_ttl = \"7d\"",
-            &[[7; 32], [8; 32]],
-        )),
-        "",
+    let new = tokens(
+        "max_output_tokens = 64000",
+        &[
+            ("dave", ""),
+            ("bob", "models = [\"claude-haiku-*\"]"),
+            ("anna", "max_output_tokens = 5"),
+        ],
     );
+    assert_eq!(
+        between_auths(&old, &new),
+        "widens: [auth] max_output_tokens: 32000 -> 64000\n\
+         widens: [[auth.tokens]] dave: a new token\n\
+         widens: [[auth.tokens]] bob max_output_tokens: 100 -> no limit\n\
+         narrows: [[auth.tokens]] bob models: claude-* no longer allowed\n\
+         narrows: [[auth.tokens]] anna max_output_tokens: no limit -> 5\n\
+         narrows: [[auth.tokens]] carol: token deleted\n\
+         changes: [[auth.tokens]] anna: the token was alice's\n\
+         result: access widened (3)\n"
+    );
+    // Their order means nothing.
+    let same = |names: [&str; 2]| tokens("", &names.map(|name| (name, "")));
+    assert_eq!(
+        between_auths(&same(["alice", "bob"]), &same(["bob", "alice"])),
+        "result: no access widened\n"
+    );
+}
+
+#[test]
+fn more_exposure_and_no_tokens_widen() {
+    let old = config("127.0.0.1:8080", Some(&own("")), "");
+    let new = config("0.0.0.0:8080", Some(&own("")), "");
     let report = compare(&old, &new).report();
-    let added = token::thumbprint(&[8; 32]);
-    for line in [
-        "widens: server.listen: 127.0.0.1:8080 -> 0.0.0.0:8080, reachable beyond this machine",
-        "widens: [auth] max_output_tokens: 32000 -> 64000",
-        "widens: [auth] max_gateway_token_ttl: 1d -> 7d",
-        &format!("widens: [auth] signing_keys {added}: a new signing key is trusted"),
-        "result: access widened (4)",
-    ] {
-        assert!(report.contains(line), "{line}\n{report}");
-    }
-    let report = compare(&new, &old).report();
     assert!(
-        report.contains(&format!(
-            "narrows: [auth] signing_keys {added}: no longer trusted"
-        )),
+        report.contains(
+            "widens: server.listen: 127.0.0.1:8080 -> 0.0.0.0:8080, reachable beyond this machine"
+        ),
         "{report}"
     );
-    // The same keys in another order change nothing.
-    let reordered = config(
-        "0.0.0.0:8080",
-        Some(&own_keys(
-            "",
-            "max_output_tokens = 64000\nmax_gateway_token_ttl = \"7d\"",
-            &[[8; 32], [7; 32]],
-        )),
-        "",
-    );
-    let diff = compare(&new, &reordered);
-    assert_eq!(diff.report(), "result: no access widened\n");
-    assert!(report.contains("result: no access widened"), "{report}");
 
     let open = config("127.0.0.1:8080", None, "");
     let report = compare(&old, &open).report();
@@ -422,7 +422,7 @@ fn a_model_that_no_upstream_served_widens() {
 
 #[test]
 fn exposure_and_new_routes_widen() {
-    let auth = own("", "");
+    let auth = own("");
     let inside = config("10.0.0.5:8080", Some(&auth), "");
     let everywhere = config("0.0.0.0:8080", Some(&auth), "");
     assert!(

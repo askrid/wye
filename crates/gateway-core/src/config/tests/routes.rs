@@ -455,8 +455,7 @@ fn a_provider_on_this_machine_needs_no_key() {
     );
     // Beside another, and with gateway tokens, unlike the caller's own.
     let shared = Config::from_toml_str(&format!(
-        "[server]\nlisten = \"0.0.0.0:8080\"\n[auth]\naudience = \"wye\"\n\
-         signing_keys = [\"{PUBLIC_KEY}\"]\n[[upstreams]]\nid = \"openai\"\n{OPENAI}\
+        "[server]\nlisten = \"0.0.0.0:8080\"\n{TOKEN}[[upstreams]]\nid = \"openai\"\n{OPENAI}\
          [[upstreams]]\nid = \"ollama\"\nprovider = \"openai\"\nstandby = true\n\
          base_url = \"http://localhost:11434/v1\"\n"
     ));

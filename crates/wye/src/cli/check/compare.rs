@@ -7,11 +7,11 @@
 //! Model patterns compare by coverage: `claude-*` covers `claude-opus-*`
 //! and `claude-opus-5-5`, so narrowing a list never reads as widening.
 
-use std::{fmt::Debug, path::Path};
+use std::{cmp::Ordering, fmt::Debug, path::Path};
 
 use gateway_core::{
     config::{
-        Auth, Config, IdentityProvider, OwnIssuer, ProviderKey, Routes, Server, Upstream,
+        Auth, Config, IdentityProvider, ProviderKey, Routes, Server, Token, Upstream,
         UpstreamHttpVersion,
     },
     duration::show,
@@ -237,62 +237,31 @@ fn limits(server: &Server) -> Settings<4> {
     ]
 }
 
-/// Who may send requests: the models, ceilings, token lifetimes, Wye's own
-/// tokens, and the identity providers of two `[auth]` tables.
+/// Who may send requests, and for what: the tokens and identity providers of
+/// two `[auth]` tables, and the limits for all of them.
 fn auth(diff: &mut Comparison, old: &Auth, new: &Auth) {
-    models(
-        diff,
-        "[auth] models",
-        old.models.as_deref(),
-        new.models.as_deref(),
-    );
-    match (old.max_output_tokens, new.max_output_tokens) {
-        (Some(a), None) => diff.widen(format!("[auth] max_output_tokens: {a} -> no ceiling")),
-        (Some(a), Some(b)) if b > a => diff.widen(format!("[auth] max_output_tokens: {a} -> {b}")),
-        (Some(a), Some(b)) if b < a => diff.narrow(format!("[auth] max_output_tokens: {a} -> {b}")),
-        (None, Some(b)) => diff.narrow(format!("[auth] max_output_tokens: no ceiling -> {b}")),
-        _ => {}
+    let limits = |auth: &Auth| (auth.models.clone(), auth.max_output_tokens);
+    allowed(diff, "[auth]", limits(old), limits(new));
+    // A token is known by its hash, and its name may change.
+    let limits = |token: &Token| (token.models.clone(), token.max_output_tokens);
+    fn known<'a>(list: &'a [Token], token: &Token) -> Option<&'a Token> {
+        list.iter().find(|other| other.sha256 == token.sha256)
     }
-    let (a, b) = (old.max_gateway_token_ttl, new.max_gateway_token_ttl);
-    let ttl = || format!("[auth] max_gateway_token_ttl: {} -> {}", show(a), show(b));
-    if b > a {
-        diff.widen(ttl());
-    } else if b < a {
-        diff.narrow(ttl());
-    }
-    match (&old.own, &new.own) {
-        (None, Some(_)) => diff.widen("[auth] Wye tokens accepted"),
-        (Some(_), None) => diff.narrow("[auth] Wye tokens no longer accepted"),
-        (Some(old), Some(new)) => {
-            if old.audience != new.audience {
-                diff.widen(format!(
-                    "[auth] audience: {} -> {}",
-                    old.audience, new.audience
-                ));
-            }
-            // Keys compare by thumbprint, which names a key in tokens and
-            // in `wye explain`.
-            let trusts = |issuer: &OwnIssuer, thumbprint: &str| {
-                issuer.keys.iter().any(|k| k.thumbprint == thumbprint)
-            };
-            for key in &new.keys {
-                if !trusts(old, &key.thumbprint) {
-                    diff.widen(format!(
-                        "[auth] signing_keys {}: a new signing key is trusted",
-                        key.thumbprint
-                    ));
-                }
-            }
-            for key in &old.keys {
-                if !trusts(new, &key.thumbprint) {
-                    diff.narrow(format!(
-                        "[auth] signing_keys {}: no longer trusted",
-                        key.thumbprint
-                    ));
-                }
-            }
+    for token in &new.tokens {
+        let at = format!("[[auth.tokens]] {}", token.name);
+        let Some(was) = known(&old.tokens, token) else {
+            diff.widen(format!("{at}: a new token"));
+            continue;
+        };
+        allowed(diff, &at, limits(was), limits(token));
+        if was.name != token.name {
+            diff.change(format!("{at}: the token was {}'s", was.name));
         }
-        (None, None) => {}
+    }
+    for token in &old.tokens {
+        if known(&new.tokens, token).is_none() {
+            diff.narrow(format!("[[auth.tokens]] {}: token deleted", token.name));
+        }
     }
     for issuer in &new.identity_providers {
         match same(&old.identity_providers, issuer) {
@@ -310,6 +279,26 @@ fn auth(diff: &mut Comparison, old: &Auth, new: &Auth) {
                 issuer.issuer
             ));
         }
+    }
+}
+
+/// What the tokens at `at` may use: models, and output tokens per request.
+/// `None` stands for no limit of either.
+fn allowed(
+    diff: &mut Comparison,
+    at: &str,
+    old: (Option<Vec<ModelPattern>>, Option<u64>),
+    new: (Option<Vec<ModelPattern>>, Option<u64>),
+) {
+    let what = format!("{at} models");
+    models(diff, &what, old.0.as_deref(), new.0.as_deref());
+    let show = |limit: Option<u64>| limit.map_or("no limit".to_owned(), |n| n.to_string());
+    let line = format!("{at} max_output_tokens: {} -> {}", show(old.1), show(new.1));
+    let most = |limit: Option<u64>| limit.unwrap_or(u64::MAX);
+    match most(new.1).cmp(&most(old.1)) {
+        Ordering::Greater => diff.widen(line),
+        Ordering::Less => diff.narrow(line),
+        Ordering::Equal => {}
     }
 }
 

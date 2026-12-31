@@ -2,5 +2,4 @@
 decision = "refuse"
 status = 403
 error = "permission_error"
-[token]
-subject = "ticket-summarizer"
+token = "ticket-summarizer"

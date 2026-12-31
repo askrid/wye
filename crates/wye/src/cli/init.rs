@@ -1,502 +1,194 @@
-//! `wye init`: writes a minimal working config, so a first change to the
-//! defaults needs no example files and no reading.
+//! `wye init`: writes a config to start from.
 //!
-//! The config is validated before it is written, an existing file is never
-//! overwritten, and the next commands are printed.
+//! On your own machine Wye needs none, and the file shows what there is to
+//! change. With `--shared` it's the config of a gateway that others use, which
+//! [`super::token`] then adds to.
 
-use std::path::{Path, PathBuf};
-
-use gateway_core::config::Config;
+use std::{io::Write, path::Path};
 
 use super::{
-    AGENTS_PAGE, Env, Error, Exit, REPO_AT_RELEASE,
+    Env, Error, Exit,
     args::Parsed,
-    files::{self, CONFIG_FILE, SIGNING_KEY_FILE},
-    token, write_new,
+    files::{self, CONFIG_FILE},
+    text::wrap,
 };
 
-/// A provider `wye init` writes an upstream for.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Provider {
-    /// Its name in the config, and after `--provider-key`.
-    name: &'static str,
-    /// Its name in a sentence.
-    label: &'static str,
-    /// The variable a shared gateway reads its API key from.
-    key_variable: &'static str,
-    /// The file a gateway on one machine reads its API key from, next to the
-    /// config, so the gateway in the background finds it too.
-    key_file: &'static str,
-    /// An agent that calls it, for the next steps.
-    agent: &'static str,
+/// The first lines of either config.
+macro_rules! head {
+    () => {
+        concat!(
+            "# Every setting, with its default:\n# ",
+            env!("CARGO_PKG_REPOSITORY"),
+            "/blob/v",
+            env!("CARGO_PKG_VERSION"),
+            "/examples/wye.toml\n\n"
+        )
+    };
 }
 
-static PROVIDERS: [Provider; 2] = [
-    Provider {
-        name: "anthropic",
-        label: "Anthropic",
-        key_variable: "ANTHROPIC_API_KEY",
-        key_file: "anthropic.key",
-        agent: "claude",
-    },
-    Provider {
-        name: "openai",
-        label: "OpenAI",
-        key_variable: "OPENAI_API_KEY",
-        key_file: "openai.key",
-        agent: "codex",
-    },
-];
+/// What `wye init` writes: the defaults.
+const OWN: &str = concat!(
+    head!(),
+    r#"#[server]
+#listen = "127.0.0.1:9930"
 
-/// What `wye init` writes, and where.
-#[derive(Debug, PartialEq, Eq)]
-pub struct InitOptions {
-    /// Other machines can reach the gateway: it listens on all interfaces,
-    /// asks for gateway tokens (`[auth]`), and reads the provider keys from
-    /// its environment.
-    pub shared: bool,
-    /// The providers whose API keys the gateway holds, the only ones in the
-    /// config. Without any, it has them all, and each caller's own login or
-    /// API key goes through.
-    pub keys: Vec<&'static Provider>,
-    /// The config to create (`-c`).
-    pub config: PathBuf,
-    /// Wye's home directory, where commands find a config without `-c`, and
-    /// where `--shared` keeps the signing key.
-    pub home: Option<PathBuf>,
-}
+# The login or API key of your agent goes on to the provider. If the gateway
+# should send a key of its own instead, put it into a file next to this one.
+[[upstreams]]
+provider = "anthropic"
+#provider_key = { file = "anthropic.key" }
 
-impl InitOptions {
-    /// The providers the config gets an upstream for.
-    fn providers(&self) -> impl Iterator<Item = &'static Provider> {
-        PROVIDERS
-            .iter()
-            .filter(|p| self.keys.is_empty() || self.keys.contains(p))
-    }
+[[upstreams]]
+provider = "openai"
+#provider_key = { file = "openai.key" }
+"#
+);
 
-    /// The config text, validated; `public_key` is the signing key's public
-    /// half, for `--shared`.
-    pub fn config(&self, public_key: &str) -> Result<String, String> {
-        let mut text = format!(
-            "# Written by `wye init`. Every field, with its default and limits:\n\
-             # {REPO_AT_RELEASE}/examples/wye.toml\n\n"
-        );
-        // A gateway for one machine listens where it does by default, and
-        // each upstream is at its provider's own API by default.
-        text.push_str(if self.shared {
-            "[server]\nlisten = \"0.0.0.0:8080\"\n"
-        } else if self.keys.is_empty() {
-            "# Each caller's own login or API key goes on to the provider. That works\n\
-             # on one machine only, without [auth].\n"
-        } else {
-            "# Each API key is read at startup from a file next to this config.\n"
-        });
-        for provider in self.providers() {
-            text.push_str(&format!(
-                "\n[[upstreams]]\nprovider = \"{}\"\n",
-                provider.name
-            ));
-            if self.shared {
-                let variable = provider.key_variable;
-                text.push_str(&format!("provider_key = {{ env = \"{variable}\" }}\n"));
-            } else if !self.keys.is_empty() {
-                let file = provider.key_file;
-                text.push_str(&format!("provider_key = {{ file = \"{file}\" }}\n"));
-            }
-        }
-        if self.shared {
-            text.push_str(&format!(
-                "\n# Gateway tokens: `wye token issue <name>` signs one with the key whose\n\
-                 # public half is below. Give each gateway its own audience.\n\
-                 [auth]\naudience = \"wye\"\nsigning_keys = [\"{public_key}\"]\n"
-            ));
-        }
-        Config::from_toml_str(&text).map_err(|e| e.to_string())?;
-        Ok(text)
-    }
+/// What `wye init --shared` writes. It lacks the tokens, without which no
+/// gateway opens to other machines.
+const SHARED: &str = concat!(
+    head!(),
+    r#"[server]
+listen = "0.0.0.0:8080"
 
-    /// Where `--shared` keeps the signing key.
-    fn key_path(&self) -> Result<PathBuf, String> {
-        self.home
-            .as_ref()
-            .map(|home| home.join(SIGNING_KEY_FILE))
-            .ok_or_else(|| "no home directory for the signing key: set WYE_HOME".to_owned())
-    }
+# The API keys come from the environment of the gateway. Delete the provider
+# that you don't use.
+[[upstreams]]
+provider = "anthropic"
+provider_key = { env = "ANTHROPIC_API_KEY" }
 
-    /// ` -c <config>` when the default lookup would not find the config.
-    fn config_flag(&self) -> String {
-        let found = self.home.as_ref().map(|home| home.join(CONFIG_FILE));
-        if found.as_ref() == Some(&self.config) {
-            String::new()
-        } else {
-            format!(" -c {}", self.config.display())
-        }
-    }
+[[upstreams]]
+provider = "openai"
+provider_key = { env = "OPENAI_API_KEY" }
 
-    /// What to run next: each step's words, and its command, if any.
-    pub fn next_steps(&self, show: impl Fn(&Path) -> String) -> String {
-        let c = self.config_flag();
-        let dir = files::config_dir(&self.config);
-        // One phrase for each key the gateway holds, in a sentence.
-        let keys = |phrase: &dyn Fn(&Provider) -> String| {
-            let phrases: Vec<_> = self.providers().map(phrase).collect();
-            phrases.join(" and ")
-        };
-        let mut steps: Vec<(String, Option<String>)> = vec![];
-        if self.shared {
-            let keys = keys(&|p| p.key_variable.to_owned());
-            steps.push((format!("Set {keys} where the gateway runs."), None));
-            steps.push((
-                "Check the config's secrets, files, and upstreams:".to_owned(),
-                Some(format!("wye check{c}")),
-            ));
-            steps.push((
-                "Issue a gateway token for each person or service:".to_owned(),
-                Some(format!("wye token issue alice{c} --out alice.token")),
-            ));
-            // Whoever holds the key mints tokens, which cannot be revoked
-            // one by one.
-            let key = self.key_path().map_or_else(
-                |_| "The signing key".to_owned(),
-                |key| format!("The signing key, {},", show(&key)),
-            );
-            steps.push((
-                format!(
-                    "{key} issues gateway tokens, and `wye serve` never reads it: keep it \
-                     off the hosts that serve (move it, if this is one), with whoever \
-                     issues tokens."
-                ),
-                None,
-            ));
-            steps.push((
-                "Deploy it:".to_owned(),
-                Some("https://askrid.github.io/wye/docs/server/".to_owned()),
-            ));
-        } else {
-            if !self.keys.is_empty() {
-                let keys = keys(&|p| {
-                    format!(
-                        "your {} API key in {}",
-                        p.label,
-                        show(&dir.join(p.key_file))
-                    )
-                });
-                steps.push((
-                    format!("Put {keys}, readable only by you (chmod 600)."),
-                    None,
-                ));
-            }
-            // Both check the config first.
-            steps.push(if c.is_empty() {
-                (
-                    "Run the gateway in the background, now and at every login (or \
-                     `wye serve` in a terminal):"
-                        .to_owned(),
-                    Some("wye start".to_owned()),
-                )
-            } else {
-                (
-                    "Run the gateway with this config:".to_owned(),
-                    Some(format!("wye serve{c}")),
-                )
-            });
-            let start = if self.keys.is_empty() {
-                "Start your agent through it. Its own login or API key goes through, but \
-                 an exported ANTHROPIC_API_KEY takes over from a Claude login and bills \
-                 the API, and Codex needs OPENAI_API_KEY in place of a ChatGPT login:"
-            } else {
-                "Start your agent through it:"
-            };
-            let agent = self
-                .providers()
-                .next()
-                .map(|p| format!("wye run {}", p.agent));
-            steps.push((start.to_owned(), agent));
-            steps.push((
-                "For other agents, or to send every session through it:".to_owned(),
-                Some(AGENTS_PAGE.to_owned()),
-            ));
-            steps.push((
-                "See what it recorded:".to_owned(),
-                Some("wye report".to_owned()),
-            ));
-        }
-        let mut out = "Next:\n".to_owned();
-        for (i, (words, command)) in steps.iter().enumerate() {
-            // Words wrap under themselves; a command stays on one line, so
-            // it can be copied.
-            let wrapped = super::text::wrap(words, 5);
-            out.push_str(&format!("  {}. {}", i + 1, wrapped.trim_start()));
-            if let Some(command) = command {
-                out.push_str(&format!("     {command}\n"));
-            }
-        }
-        out
-    }
-}
+# Who may use the gateway. `wye token <name>` adds an entry here.
+"#
+);
 
-/// `wye init`: what the options ask for, written; what it wrote, and what
-/// to run next, are messages: its result is the files.
+/// `wye init`: the config, written where there is none. What to do next is a
+/// message, since the result is the file.
 pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
-    let shared = parsed.flag("shared");
-    let keys: Vec<_> = parsed
-        .values("provider-key")
-        .into_iter()
-        .map(provider)
-        .collect::<Result<_, _>>()
-        .map_err(Error::Usage)?;
-    if shared && keys.is_empty() {
-        return Err(Error::Usage(
-            "--shared needs --provider-key anthropic, --provider-key openai or both, since \
-             a shared gateway sends an API key of its own to the provider"
-                .to_owned(),
-        ));
-    }
-    let config = match parsed.value("config") {
-        Some(config) => config.into(),
+    let path = match parsed.value("config") {
+        Some(path) => path.into(),
         None => files::in_home(CONFIG_FILE, env)?,
     };
-    super::tell(&init(
-        &InitOptions {
-            shared,
-            keys,
-            config,
-            home: files::home(env),
-        },
-        env,
-    )?);
+    let shared = parsed.flag("shared");
+    let shown = files::tilde(&path, env);
+    write_new(&path, if shared { SHARED } else { OWN }).map_err(|why| format!("{shown}: {why}"))?;
+    // Commands find the config in the home directory by themselves.
+    let flag = match parsed.value("config") {
+        Some(path) => format!(" -c {path}"),
+        None => String::new(),
+    };
+    super::tell(&format!("Wrote {shown}\n{}", next(shared, &flag)));
     Ok(Exit::Done)
 }
 
-/// The provider `--provider-key` names.
-fn provider(name: &str) -> Result<&'static Provider, String> {
-    PROVIDERS.iter().find(|p| p.name == name).ok_or_else(|| {
-        format!(
-            "--provider-key takes anthropic or openai, not {name}; how to add another \
-             provider to the config: https://askrid.github.io/wye/docs/providers/"
-        )
-    })
+/// What to do with the config; `flag` names it to a command.
+fn next(shared: bool, flag: &str) -> String {
+    if !shared {
+        let start = match flag {
+            "" => "`wye start` starts the gateway with it, or restarts it".to_owned(),
+            _ => format!("`wye serve{flag}` runs the gateway with it"),
+        };
+        return wrap(
+            &format!(
+                "It says what Wye does without a config, so nothing is different yet. When \
+                 you have changed it, {start}."
+            ),
+            0,
+        );
+    }
+    let mut out = "Next:\n".to_owned();
+    for (i, (words, command)) in [
+        (
+            "Make a token for each person or service that may use the gateway:",
+            format!("wye token alice{flag}"),
+        ),
+        (
+            "Set ANTHROPIC_API_KEY and OPENAI_API_KEY where the gateway runs, or delete the \
+             provider you don't use from the config. Then see whether it works:",
+            format!("wye check{flag}"),
+        ),
+        (
+            "Run it on a server:",
+            "https://askrid.github.io/wye/docs/server/".to_owned(),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // Words wrap under themselves. A command stays on one line, so that
+        // it can be copied.
+        let words = wrap(words, 5);
+        out.push_str(&format!(
+            "  {}. {}     {command}\n",
+            i + 1,
+            words.trim_start()
+        ));
+    }
+    out
 }
 
-/// Writes the starter config to `options.config`, never over an existing file
-/// (or through a symlink); with `--shared`, also the signing key, unless one is
-/// there to reuse.
-pub fn init(options: &InitOptions, env: &impl Env) -> Result<String, String> {
-    let show = |path: &Path| files::tilde(path, env);
-    let path = &options.config;
-    // Checked first so a refused run creates no key; `create_new` below
-    // still refuses a file that appears in between.
-    if path.symlink_metadata().is_ok() {
-        return Err(format!(
-            "{} exists; choose another path with -c",
-            show(path)
-        ));
+/// Writes `text` to the new file `path`, and makes its directory if that is
+/// missing. A file that exists, or a link, stays as it is.
+fn write_new(path: &Path, text: &str) -> Result<(), String> {
+    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        super::create_private_dir(dir)?;
     }
-    let mut wrote_key = None;
-    let public_key = if options.shared {
-        let path = options.key_path()?;
-        let (key, created) = token::signing_key(&path)?;
-        if created {
-            wrote_key = Some(path);
-        }
-        token::public_key(&key)
-    } else {
-        String::new()
-    };
-    let text = options.config(&public_key)?;
-    write_new(path, &text, false, "-c", &show)?;
-    let mut done = format!("Wrote {}", show(path));
-    if let Some(key) = wrote_key {
-        done.push_str(&format!(
-            ", and the signing key {} (keep it out of Git)",
-            show(&key)
-        ));
-    }
-    Ok(format!("{done}\n{}", options.next_steps(show)))
+    let mut file = std::fs::File::create_new(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => "it exists already; -c names another".to_owned(),
+        _ => e.to_string(),
+    })?;
+    file.write_all(text.as_bytes()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use gateway_core::config::{ProviderKey, Secret};
+    use gateway_core::config::Config;
 
     use super::*;
 
-    /// The public key of RFC 8037, appendix A.
-    const KEY: &str = "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo";
-
-    fn options(shared: bool, keys: &[&str], config: &Path) -> InitOptions {
-        InitOptions {
-            shared,
-            keys: keys.iter().map(|name| provider(name).unwrap()).collect(),
-            config: config.to_owned(),
-            home: Some(config.parent().unwrap().to_owned()),
-        }
-    }
-
-    /// Everything the options can ask for: `--shared`, and `--provider-key`.
-    const CHOICES: [(bool, &[&str]); 7] = [
-        (false, &[]),
-        (false, &["anthropic"]),
-        (false, &["openai"]),
-        (false, &["openai", "anthropic"]),
-        (true, &["anthropic"]),
-        (true, &["openai"]),
-        (true, &["openai", "anthropic"]),
-    ];
-
-    /// The next steps, on one line.
-    fn steps(options: &InitOptions) -> String {
-        let steps = options.next_steps(|p| p.display().to_string());
-        steps.split_whitespace().collect::<Vec<_>>().join(" ")
+    /// The file for one machine changes nothing. With all that it offers
+    /// turned on, it's a config with the gateway's own keys.
+    #[test]
+    fn the_config_for_one_machine_is_the_defaults() {
+        let parsed = |text: &str| format!("{:?}", Config::from_toml_str(text).unwrap());
+        assert_eq!(parsed(OWN), parsed(""));
+        let on = OWN.replace("\n#[", "\n[").replace("\n#listen", "\nlisten");
+        assert_eq!(parsed(&on), parsed(""));
+        let on = on.replace("\n#provider_key", "\nprovider_key");
+        let config = Config::from_toml_str(&on).unwrap();
+        let keys = config
+            .routes
+            .upstreams()
+            .map(|u| u.provider_key.to_string());
+        assert_eq!(keys.collect::<Vec<_>>(), ["anthropic.key", "openai.key"]);
     }
 
     #[test]
-    fn every_config_holds_the_keys_asked_for_and_nothing_a_default_gives() {
-        for (shared, keys) in CHOICES {
-            let text = options(shared, keys, Path::new("/h/wye.toml"))
-                .config(KEY)
-                .unwrap();
-            let config = Config::from_toml_str(&text).unwrap();
-            for (name, route) in [
-                ("anthropic", &config.routes.anthropic),
-                ("openai", &config.routes.openai),
-            ] {
-                let key = route
-                    .as_ref()
-                    .map(|r| r.upstreams()[0].provider_key.clone());
-                let expected = if keys.is_empty() {
-                    Some(ProviderKey::ForwardCaller)
-                } else if !keys.contains(&name) {
-                    None
-                } else if shared {
-                    let variable = format!("{}_API_KEY", name.to_uppercase());
-                    Some(ProviderKey::Secret(Secret::Env(variable)))
-                } else {
-                    let file = format!("{name}.key");
-                    Some(ProviderKey::Secret(Secret::File(file.into())))
-                };
-                assert_eq!(key, expected, "{text}");
-                assert_eq!(
-                    text.contains(&format!("[[upstreams]]\nprovider = \"{name}\"\n")),
-                    route.is_some(),
-                    "{text}"
-                );
-            }
-            // The providers' own URLs, the upstreams' ids, and a listen
-            // address on this machine only.
-            for line in ["base_url", "id =", "[routes", "standby"] {
-                assert!(!text.contains(line), "{text}");
-            }
-            assert_eq!(
-                text.contains("[server]\nlisten = \"0.0.0.0:8080\"\n"),
-                shared,
-                "{text}"
-            );
-            assert_eq!(config.server.listen.ip().is_loopback(), !shared, "{text}");
-            // Wye's own tokens: an audience and the key, nothing else.
-            let auth = format!("\n[auth]\naudience = \"wye\"\nsigning_keys = [\"{KEY}\"]\n");
-            assert_eq!(text.contains(&auth), shared, "{text}");
-            assert_eq!(config.auth.is_some(), shared, "{text}");
-            assert!(
-                text.contains(&format!("\n# {REPO_AT_RELEASE}/examples/wye.toml\n")),
-                "{text}"
-            );
-        }
+    fn a_shared_config_needs_only_its_tokens() {
+        let error = Config::from_toml_str(SHARED).unwrap_err().to_string();
+        assert!(error.contains("`wye token <name>`"), "{error}");
+        let hash = gateway_core::token::hash("wye_1");
+        let config = Config::from_toml_str(&format!(
+            "{SHARED}\n[[auth.tokens]]\nname = \"alice\"\nsha256 = \"{hash}\"\n"
+        ))
+        .unwrap();
+        let keys = config
+            .routes
+            .upstreams()
+            .map(|u| u.provider_key.to_string());
         assert_eq!(
-            REPO_AT_RELEASE,
-            format!(
-                "https://github.com/askrid/wye/blob/v{}",
-                env!("CARGO_PKG_VERSION")
-            )
+            keys.collect::<Vec<_>>(),
+            ["$ANTHROPIC_API_KEY", "$OPENAI_API_KEY"]
         );
-    }
-
-    #[test]
-    fn a_second_shared_config_reuses_the_key() {
-        let dir = wye_testkit::TempDir::new("init");
-        let env = |_: &str| None;
-        let shared = options(true, &["anthropic"], &dir.join("home/wye.toml"));
-        let printed = init(&shared, &env).unwrap();
-        assert!(printed.contains("signing key"), "{printed}");
-        assert!(
-            printed.contains("\n     wye token issue alice --out alice.token\n"),
-            "{printed}"
-        );
-        // Never overwritten.
-        assert!(init(&shared, &env).unwrap_err().contains("exists"));
-        let again = options(true, &["anthropic"], &dir.join("home/other.toml"));
-        let printed = init(&again, &env).unwrap();
-        assert!(!printed.contains(", and the signing key"), "{printed}");
-        assert!(printed.contains("\n     wye check -c "), "{printed}");
-    }
-
-    #[test]
-    fn the_next_steps_name_a_config_the_lookup_would_not_find() {
-        let steps = |config: &str| {
-            InitOptions {
-                home: Some("/h".into()),
-                ..options(true, &["anthropic"], Path::new(config))
-            }
-            .next_steps(|p| p.display().to_string())
-        };
-        assert!(steps("/h/wye.toml").contains("\n     wye check\n"));
-        let repo = steps("wye.toml");
-        assert!(repo.contains("\n     wye check -c wye.toml\n"), "{repo}");
-        assert!(
-            repo.contains("\n     wye token issue alice -c wye.toml --out alice.token\n"),
-            "{repo}"
-        );
-        let flat = repo.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(
-            flat.contains(
-                "The signing key, /h/signing.key, issues gateway tokens, and `wye serve` \
-                 never reads it: keep it off the hosts that serve"
-            ),
-            "{repo}"
-        );
-    }
-
-    #[test]
-    fn the_next_steps_say_where_each_key_goes_and_what_to_start() {
-        let config = Path::new("/h/wye.toml");
-        let own = steps(&options(false, &[], config));
-        assert!(!own.contains(".key"), "{own}");
-        // `wye start` checks the config itself: no `wye check` first.
-        assert!(
-            own.contains("1. Run the gateway in the background"),
-            "{own}"
-        );
-        assert!(!own.contains("wye check"), "{own}");
-        assert!(
-            own.contains("an exported ANTHROPIC_API_KEY takes over"),
-            "{own}"
-        );
-        assert!(own.contains("Codex needs OPENAI_API_KEY"), "{own}");
-        assert!(own.contains("ChatGPT login: wye run claude 3."), "{own}");
-
-        let both = steps(&options(false, &["anthropic", "openai"], config));
-        assert!(
-            both.contains(
-                "1. Put your Anthropic API key in /h/anthropic.key and your OpenAI API key \
-                 in /h/openai.key, readable only by you (chmod 600). 2. Run the gateway"
-            ),
-            "{both}"
-        );
-        assert!(
-            !both.contains("wye check") && !both.contains(" -c "),
-            "{both}"
-        );
-        // An agent that has a provider in this config.
-        let openai = steps(&options(false, &["openai"], config));
-        assert!(openai.contains("through it: wye run codex"), "{openai}");
-        assert!(!openai.contains("anthropic"), "{openai}");
-
-        let shared = steps(&options(true, &["anthropic", "openai"], config));
-        assert!(
-            shared.contains("1. Set ANTHROPIC_API_KEY and OPENAI_API_KEY where the gateway runs."),
-            "{shared}"
-        );
+        // What it links to is this version's, not the newest.
+        assert!(SHARED.contains(&format!(
+            "{}/examples/wye.toml\n",
+            super::super::REPO_AT_RELEASE
+        )));
     }
 }

@@ -7,18 +7,18 @@ use super::harness::*;
 
 #[tokio::test]
 async fn explain_and_the_server_answer_alike() {
-    let key = keypair();
-    let auth = auth_section(
-        &key,
-        "models = [\"claude-sonnet-*\", \"claude-haiku-*\"]\nmax_output_tokens = 1000",
-    );
-    let aliases = "[[aliases]]\nname = \"coding\"\nmodel = \"claude-opus-5-5\"";
-    let h = Harness::keyed(ok(), &format!("{auth}\n{aliases}")).await;
+    let config = [
+        auth_section(
+            "models = [\"claude-sonnet-*\", \"claude-haiku-*\"]\nmax_output_tokens = 1000",
+        ),
+        entry("haiku", "models = [\"claude-haiku-*\"]"),
+        entry("capped", "max_output_tokens = 10"),
+        "[[aliases]]\nname = \"coding\"\nmodel = \"claude-opus-5-5\"".to_owned(),
+    ];
+    let h = Harness::keyed(ok(), &config.concat()).await;
     let verifier = wye::verifier(&h.config, Path::new("/")).unwrap().unwrap();
 
-    let open = token(&key, "alice", None, None);
-    let haiku_only = token(&key, "alice", Some(&["claude-haiku-*"]), None);
-    let capped = token(&key, "alice", None, Some(10));
+    let (open, haiku_only, capped) = (token("alice"), token("haiku"), token("capped"));
     let cases: [(&str, &str, &str); 9] = [
         (
             "allowed",
@@ -77,11 +77,10 @@ async fn explain_and_the_server_answer_alike() {
 /// The headers can say that Wye would not read the body as the provider does.
 #[tokio::test]
 async fn explain_and_the_server_refuse_the_same_headers() {
-    let key = keypair();
-    let auth = auth_section(&key, "models = [\"claude-haiku-*\"]");
+    let auth = auth_section("models = [\"claude-haiku-*\"]");
     let h = Harness::keyed(ok(), &auth).await;
     let verifier = wye::verifier(&h.config, Path::new("/")).unwrap().unwrap();
-    let token = token(&key, "alice", None, None);
+    let token = token("alice");
     let body = r#"{"model":"claude-haiku-4-5","max_tokens":5}"#;
     for (name, value) in [
         ("content-encoding", "identity"),
@@ -109,15 +108,14 @@ async fn explain_and_the_server_refuse_the_same_headers() {
 /// `code`, and for an API no route serves.
 #[tokio::test]
 async fn explain_and_the_server_answer_alike_on_responses() {
-    let key = keypair();
-    let auth = auth_section(&key, "models = [\"gpt-5*\"]\nmax_output_tokens = 1000");
+    let auth = auth_section("models = [\"gpt-5*\"]\nmax_output_tokens = 1000");
     let h = Harness::keyed(
         ok(),
         &format!("provider = \"openai\"\nid = \"openai\"\n{auth}"),
     )
     .await;
     let verifier = wye::verifier(&h.config, Path::new("/")).unwrap().unwrap();
-    let open = token(&key, "alice", None, None);
+    let open = token("alice");
     let cases: [(&str, &str, &str); 6] = [
         (
             "allowed",

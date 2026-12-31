@@ -22,7 +22,7 @@ mod secret;
 mod upstream;
 mod validate;
 
-pub use auth::{Algorithm, Auth, Grant, IdentityProvider, OWN_ISSUER, OwnIssuer, PublicKey};
+pub use auth::{Algorithm, Auth, Grant, IdentityProvider, Token};
 pub use secret::Secret;
 pub use upstream::{ModelPrefix, Provider, ProviderKey, Upstream, UpstreamHttpVersion};
 
@@ -51,10 +51,6 @@ const DEFAULT_STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 /// Local use needs no drain; behind a load balancer, set it above the
 /// health-check interval.
 const DEFAULT_DRAIN_DELAY: Duration = Duration::ZERO;
-const DEFAULT_MAX_GATEWAY_TOKEN_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
-/// The longest `max_gateway_token_ttl`, 30 days: tokens cannot be revoked
-/// one by one, so a stolen one is good until it expires.
-pub(crate) const MAX_GATEWAY_TOKEN_TTL: Duration = Duration::from_secs(30 * 24 * 3600);
 /// The most open client connections, about a million: Linux's default
 /// ceiling on one process's open files (`fs.nr_open`).
 pub const MAX_CONNECTIONS: usize = 1 << 20;
@@ -307,7 +303,8 @@ impl fmt::Display for ConfigError {
             ),
             Self::NonLoopbackListen(addr) => write!(
                 f,
-                "server.listen: {addr} is not a loopback address; network exposure requires an [auth] section"
+                "server.listen: {addr} is not a loopback address, so callers need tokens; make one \
+                 with `wye token <name>`"
             ),
             Self::Auth(msg) => write!(f, "auth: {msg}"),
             Self::InvalidUrl { field, reason } => write!(f, "{field}: {reason}"),

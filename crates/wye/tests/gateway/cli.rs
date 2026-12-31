@@ -746,10 +746,6 @@ fn checks_exit_1_on_problems_and_3_on_what_to_act_on() {
         status(&["explain", "-c", &keyed, "-H", "no colon", &request]),
         Some(2)
     );
-    assert_eq!(
-        status(&["token", "issue", "a", "-c", &keyed, "--ttl", "1w"]),
-        Some(2)
-    );
 }
 
 /// The commands that need no argument, on a fresh home.
@@ -765,42 +761,19 @@ fn the_defaults_work_on_a_fresh_home() {
         printed.borrow_mut().push_str(&err(&output));
         output
     };
-    // keygen's default path is in a home nothing has made yet.
-    let keygen = run(&["token", "keygen"]);
-    assert!(keygen.status.success(), "{}", err(&keygen));
-    assert!(
-        err(&keygen).starts_with("Wrote ~/.wye/signing.key "),
-        "{}",
-        err(&keygen)
-    );
-    // The result is the line to add to the config, and only that.
-    let line = out(&keygen);
-    assert!(
-        line.starts_with("signing_keys = [\"") && line.ends_with("\"]\n") && line.len() == 63,
-        "{line}"
-    );
-    // A second would replace the key `token issue` signs with.
-    let again = err(&run(&["token", "keygen"]));
-    assert_eq!(
-        again,
-        "wye: ~/.wye/signing.key exists, and `wye token issue` signs with it; for another \
-         key, as when rotating, pass --out <path>\n"
-    );
-    std::fs::remove_file(setup.home.join(".wye/signing.key")).unwrap();
-
-    // `init` is for you on this machine, and needs no key. What it wrote,
-    // and the next steps, are messages: its result is the files.
+    // `init` is for you on this machine, and needs no key. What it says is a
+    // message, since its result is the file.
     let init = run(&["init"]);
     assert!(init.status.success(), "{}", err(&init));
     assert!(
-        err(&init).starts_with("Wrote ~/.wye/wye.toml\nNext:\n"),
+        err(&init).starts_with("Wrote ~/.wye/wye.toml\n"),
         "{}",
         err(&init)
     );
+    assert!(err(&init).contains("`wye start`"), "{}", err(&init));
     assert!(out(&init).is_empty(), "{}", out(&init));
-    let config = std::fs::read_to_string(setup.home.join(".wye/wye.toml")).unwrap();
-    // What the defaults give isn't written.
-    assert!(!config.contains("\nprovider_key"), "{config}");
+    let home_config = setup.home.join(".wye/wye.toml");
+    let config = std::fs::read_to_string(&home_config).unwrap();
     assert!(
         config.contains(&format!(
             "# {}/examples/wye.toml\n",
@@ -809,124 +782,136 @@ fn the_defaults_work_on_a_fresh_home() {
         "{config}"
     );
     printed.borrow_mut().push_str(&config);
-    // The next steps' `wye report` has nothing yet.
+    // A config stays as it is, whichever of the two would replace it.
+    for args in [&["init"][..], &["init", "--shared"]] {
+        let again = run(args);
+        assert_eq!(again.status.code(), Some(1));
+        assert_eq!(
+            err(&again),
+            "wye: ~/.wye/wye.toml: it exists already; -c names another\n"
+        );
+    }
+    assert_eq!(std::fs::read_to_string(&home_config).unwrap(), config);
+    // `wye report` has nothing yet.
     let report = err(&run(&["report"]));
     assert!(
         report.starts_with("wye: no usage log at ~/.wye/usage.jsonl yet"),
         "{report}"
     );
-    // A config without [auth] takes no tokens, whatever the key.
-    let issue = err(&run(&["token", "issue", "alice"]));
-    assert!(issue.contains("it has no [auth]"), "{issue}");
-    assert!(issue.contains("`wye init --shared "), "{issue}");
-
-    // A shared gateway holds a key, and only a provider `init` knows.
-    for (args, why) in [
-        (&["--shared"][..], "--shared needs --provider-key anthropic"),
-        (&["--provider-key", "bedrock"], "not bedrock; "),
-    ] {
-        let refused = run(&[&["init"], args].concat());
-        assert_eq!(refused.status.code(), Some(2), "{args:?}");
-        assert!(err(&refused).contains(why), "{}", err(&refused));
-    }
-    // `init --shared` takes -c as every command does: here, a config
-    // repository's wye.toml, where its reviewers see it; the key stays out.
-    const SHARED: [&str; 4] = ["init", "--shared", "--provider-key", "anthropic"];
-    let home_taken = run(&SHARED);
-    assert_eq!(home_taken.status.code(), Some(1));
+    // -c names another config, and the next step passes it on.
+    let named = run(&["init", "-c", "other/wye.toml"]);
+    assert!(named.status.success(), "{}", err(&named));
     assert!(
-        err(&home_taken).starts_with("wye: ~/.wye/wye.toml exists"),
+        err(&named).contains("`wye serve -c other/wye.toml`"),
         "{}",
-        err(&home_taken)
+        err(&named)
     );
+    let printed = printed.into_inner();
+    assert!(!printed.contains("/blob/main/"), "{printed}");
+}
+
+/// A gateway for others, from its first config to a request with a token.
+#[test]
+fn a_shared_gateway_starts_with_two_commands() {
+    let setup = Setup::new();
     std::fs::remove_file(setup.repo.join("wye.toml")).unwrap();
-    let shared = run(&[&SHARED[..], &["-c", "wye.toml"]].concat());
-    assert!(shared.status.success(), "{}", err(&shared));
-    assert!(setup.repo.join("wye.toml").exists());
-    assert!(setup.home.join(".wye/signing.key").exists());
+    let run = |args: &[&str]| setup.run(args);
+    let read = || std::fs::read_to_string(setup.repo.join("wye.toml")).unwrap();
+
+    // Not before there is a config.
+    let none = run(&["token", "alice", "-c", "wye.toml"]);
+    assert_eq!(none.status.code(), Some(1));
+    assert_eq!(
+        err(&none),
+        "wye: no config at wye.toml: `wye init --shared` writes one, and -c names another\n"
+    );
+    let init = run(&["init", "--shared", "-c", "wye.toml"]);
+    assert!(init.status.success(), "{}", err(&init));
+    let next = err(&init);
+    assert!(
+        next.contains("     wye token alice -c wye.toml\n"),
+        "{next}"
+    );
+    assert!(next.contains("     wye check -c wye.toml\n"), "{next}");
+    let checked = err(&run(&["check", "--offline", "-c", "wye.toml"]));
+    assert!(checked.contains("`wye token <name>`"), "{checked}");
+
+    let before = read();
+    let alice = run(&["token", "alice", "-c", "wye.toml"]);
+    let token = out(&alice);
+    assert!(
+        token.starts_with("wye_") && token.len() == 45 && token.lines().count() == 1,
+        "{token}"
+    );
+    assert_eq!(
+        err(&alice),
+        "Added alice to wye.toml. The token itself isn't in there, so copy it now:\n"
+    );
+    assert!(read().starts_with(&before) && !read().contains(token.trim()));
     let checked = run(&["check", "--offline", "-c", "wye.toml"]);
     assert_eq!(out(&checked), "ok    config: wye.toml\n1 check passed\n");
+
+    // explain presents $WYE_TOKEN, as `wye run` does.
     std::fs::write(setup.repo.join("request.json"), r#"{"model":"m"}"#).unwrap();
-    let issued = run(&["token", "issue", "alice", "-c", "wye.toml"]);
-    assert!(out(&issued).starts_with("eyJ"), "{}", err(&issued));
-    // explain presents $WYE_TOKEN, as the agent wrappers do.
-    let mut explain = setup.wye(&["explain", "-c", "wye.toml", "request.json"]);
-    explain.env("WYE_TOKEN", out(&issued).trim());
-    let explained = explain.output().unwrap();
+    const EXPLAIN: [&str; 4] = ["explain", "-c", "wye.toml", "request.json"];
+    let mut explain = setup.wye(&EXPLAIN);
+    let explained = explain.env("WYE_TOKEN", token.trim()).output().unwrap();
     assert_eq!(explained.status.code(), Some(0), "{}", err(&explained));
-    assert!(
-        out(&explained).contains(" UTC; subject alice, "),
-        "{}",
-        out(&explained)
-    );
-    let without = run(&["explain", "-c", "wye.toml", "request.json"]);
+    const WHOSE: &str = "\ngateway token: alice, from [[auth.tokens]]\n";
+    assert!(out(&explained).contains(WHOSE), "{}", out(&explained));
+    let without = run(&EXPLAIN);
     assert_eq!(without.status.code(), Some(3), "refused: {}", out(&without));
     assert!(err(&without).contains("$WYE_TOKEN"), "{}", err(&without));
     // Or the token in the headers of a request, copied as the client sent it.
     for header in ["Authorization: Bearer", "x-api-key:"] {
-        let header = format!("{header} {}", out(&issued).trim());
-        let mut explain = setup.wye(&["explain", "-c", "wye.toml", "-H", &header]);
-        explain.arg("request.json");
-        let explained = out(&explain.output().unwrap());
-        assert!(explained.contains(" UTC; subject alice, "), "{explained}");
+        let header = format!("{header} {}", token.trim());
+        let explained = out(&setup.wye(&EXPLAIN).args(["-H", &header]).output().unwrap());
+        assert!(explained.contains(WHOSE), "{explained}");
     }
-    // init -c names the config, and the next steps pass it on.
-    let named = run(&["init", "-c", "other/wye.toml"]);
-    assert!(named.status.success(), "{}", err(&named));
+
+    // A second token for the same name, and what stops the first.
+    let second = run(&["token", "alice", "-c", "wye.toml"]);
+    assert_ne!(out(&second), token);
     assert!(
-        err(&named).contains("\n     wye serve -c other/wye.toml\n"),
+        err(&second)
+            .contains(" alice has 2 tokens now, and each works until you delete its entry."),
         "{}",
-        err(&named)
+        err(&second)
     );
-    // Only the config: whoever wants policy tests writes them.
-    assert_eq!(
-        std::fs::read_dir(setup.repo.join("other")).unwrap().count(),
-        1
-    );
-    let written = run(&[
-        "token",
-        "issue",
-        "bob",
-        "-c",
-        "wye.toml",
-        "--out",
-        "bob.token",
-    ]);
-    assert!(written.status.success(), "{}", err(&written));
+    // Nothing is written that the gateway wouldn't start with.
+    let broken = format!("{}[server]\n", read());
+    std::fs::write(setup.repo.join("wye.toml"), &broken).unwrap();
+    let refused = run(&["token", "bob", "-c", "wye.toml"]);
+    assert_eq!(refused.status.code(), Some(1));
     assert!(
-        out(&written).is_empty(),
-        "a token file, not a token on screen"
+        err(&refused).starts_with("wye: wye.toml: "),
+        "{}",
+        err(&refused)
     );
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(setup.repo.join("bob.token"))
-            .unwrap()
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o077, 0, "{mode:o}");
-    }
-    // A bad signing key is not the config's fault.
-    let no_key = err(&run(&[
-        "token",
-        "issue",
-        "a",
-        "-c",
-        "wye.toml",
-        "--signing-key",
-        "nokey",
-    ]));
-    assert!(no_key.starts_with("wye: cannot read nokey"), "{no_key}");
-    // Without the default key, how to get one.
-    std::fs::remove_file(setup.home.join(".wye/signing.key")).unwrap();
-    let no_key = err(&run(&["token", "issue", "a", "-c", "wye.toml"]));
+    assert!(out(&refused).is_empty(), "{}", out(&refused));
+    assert_eq!(read(), broken);
+}
+
+/// On your own machine, the first token changes who may use the gateway.
+#[test]
+fn the_first_token_closes_a_gateway_that_was_open() {
+    let setup = Setup::new();
+    std::fs::write(
+        setup.home.join(".wye/wye.toml"),
+        "[[upstreams]]\nprovider = \"anthropic\"",
+    )
+    .unwrap();
+    let first = setup.run(&["token", "alice"]);
     assert_eq!(
-        no_key,
-        "wye: no signing key at ~/.wye/signing.key: pass --signing-key <path>, or make one \
-         with `wye token keygen` and add its public half to [auth] signing_keys\n"
+        err(&first),
+        "Added alice to ~/.wye/wye.toml. From now on, the gateway refuses a request without a \
+         token. The token itself isn't in there, so copy it now:\n"
     );
-    let printed = printed.into_inner();
-    assert!(!printed.contains("/blob/main/"), "{printed}");
+    let second = setup.run(&["token", "bob"]);
+    assert_eq!(
+        err(&second),
+        "Added bob to ~/.wye/wye.toml. The token itself isn't in there, so copy it now:\n"
+    );
 }
 
 /// Run with no argument, a command either does what its name says or fails
@@ -949,9 +934,8 @@ fn a_command_without_its_arguments_says_what_to_run() {
     };
     let line = |args: &[&str]| exits(2, args);
     assert_eq!(
-        line(&["token", "issue"]),
-        "wye: missing <subject>: who the token is for, as in \
-         `wye token issue alice --out alice.token`\n"
+        line(&["token"]),
+        "wye: missing <name>: who gets the token, as in `wye token alice`\n"
     );
     // explain names a sample next to the config, when there is one.
     assert_eq!(
@@ -1014,15 +998,6 @@ fn help_answers_the_usual_ways_of_asking() {
     ] {
         assert!(
             out(&setup.run(args)).starts_with("Check a config, its keys, and its policy tests"),
-            "{args:?}"
-        );
-    }
-    for args in [
-        &["token", "help", "issue"][..],
-        &["help", "token", "issue"][..],
-    ] {
-        assert!(
-            out(&setup.run(args)).starts_with("Issue a gateway token"),
             "{args:?}"
         );
     }

@@ -23,10 +23,7 @@ pub(crate) use std::{
 };
 
 pub(crate) use bytes::Bytes;
-pub(crate) use gateway_core::{
-    config::Config,
-    token::{self, NewToken},
-};
+pub(crate) use gateway_core::config::Config;
 pub(crate) use http::{HeaderMap, Method, Request, Response, StatusCode, Uri, Version};
 pub(crate) use http_body_util::{BodyExt, Either, Full};
 pub(crate) use hyper::body::{Body, Frame, Incoming};
@@ -34,7 +31,6 @@ pub(crate) use hyper_util::{
     client::legacy::{Client, connect::HttpConnector},
     rt::TokioExecutor,
 };
-pub(crate) use ring::signature::{Ed25519KeyPair, KeyPair};
 pub(crate) use tokio::{
     io::{AsyncBufReadExt, BufReader, DuplexStream, Lines},
     net::TcpListener,
@@ -42,7 +38,7 @@ pub(crate) use tokio::{
     task::JoinHandle,
 };
 pub(crate) use wye::{Gateway, Resources, UpstreamAuth, UpstreamResources, UsageOut};
-pub(crate) use wye_testkit::{TestCa, ed25519_keypair as keypair};
+pub(crate) use wye_testkit::TestCa;
 
 /// The provider key of the harness's provider-key gateways.
 pub(crate) const PROVIDER_KEY: &str = "sk-test-provider-key";

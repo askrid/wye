@@ -7,8 +7,9 @@ fn anthropic(config: &Config) -> &Route {
 
 /// An upstream that needs no key of its own.
 const FORWARDING: &str = "provider = \"anthropic\"\nprovider_key = \"caller\"\n";
-/// A valid 32-byte key, base64url without padding.
-const PUBLIC_KEY: &str = "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo";
+/// The entry of alice's token, `wye_a`.
+const TOKEN: &str = "[[auth.tokens]]\nname = \"alice\"\n\
+     sha256 = \"af51bdb2629cd43623d80da34ac57d5c64d37821a7d3158b3d29404e23a54e03\"\n";
 
 fn parse(upstream: &str) -> Result<Config, ConfigError> {
     Config::from_toml_str(&format!("[[upstreams]]\n{upstream}"))
@@ -169,11 +170,11 @@ fn an_error_does_not_repeat_what_may_be_a_secret() {
             "line 6: invalid type: string",
         ),
         (
-            section("[auth]\naudience = \"a\"\nsigning_keys = [\"MC4SECRET\"]"),
-            "auth: signing_keys[0] is not an Ed25519 public key",
+            section("[[auth.tokens]]\nname = \"a\"\nsha256 = \"wye_SECRET\""),
+            "auth: token \"a\": sha256 must be",
         ),
         (
-            section("[auth]\nsigning_keys = \"MC4SECRET\""),
+            section("[auth]\ntokens = \"wye_SECRET\""),
             "line 5: invalid type: string",
         ),
     ] {

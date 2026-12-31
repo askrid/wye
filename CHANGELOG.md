@@ -3,7 +3,9 @@
 ## Unreleased
 
 - Breaking, CLI: `wye run <program>` takes the place of `wye claude` and `wye codex`, and starts any program with the gateway's address. Claude Code, Codex, Goose, Kilo Code and OpenCode each get it in their own way, any other program in `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL`. Everything after the program's name goes to it, so `wye claude -- --resume` is `wye run claude --resume`. The name can be a path, so `WYE_CLAUDE_BIN` and `WYE_CODEX_BIN` are gone.
-- Breaking, CLI: `wye init` writes a config for Anthropic and OpenAI, so `--openai` is gone. `--provider-key` takes the name of the provider whose key the gateway holds, `anthropic` or `openai`. It can be given twice, and leaves a provider you don't name out of the config. `--shared` needs at least one. The sample policy tests cover each API, Chat Completions too.
+- Breaking: `wye token alice` makes a token, and takes the place of `wye token keygen` and `wye token issue`. It prints a random token and adds an entry with the token's SHA-256 to the config, as `[[auth.tokens]]`. The token is valid until you delete the entry. It used to be signed and to end after 7 to 30 days, and nothing could end it sooner. Tokens of Wye 0.2 don't work any more, and a config with `signing_keys`, `audience` or `max_gateway_token_ttl` under `[auth]` doesn't start. A service of yours that signs tokens becomes an `[[auth.identity_providers]]` entry.
+- Breaking, CLI: `wye init` writes a config that you can start with and then edit. For your own machine it has the defaults, and `--shared` writes the one for a server. Each has Anthropic and OpenAI, so `--openai` is gone, and so is `--provider-key`, since the config has a line for each key. `wye init` writes no signing key and no sample policy tests any more.
+- Breaking: a policy test names a token of the config, as in `token = "alice"`. For a token of an identity provider, `[token]` has its claims in place of `subject` and `models`, so the test covers the grants too.
 - Breaking, config: each `[[upstreams]]` entry has to name its `provider`. An entry without one used to be `anthropic`. The entries that `wye init` wrote for your own login can go, since Wye now does the same without them. To any other, add its `provider`. Until then the new version doesn't start, and says what is wrong.
 - Breaking, config: `base_url` is the address that the provider gives for its SDK, for `openai` with the version. OpenRouter's is now `https://openrouter.ai/api/v1`, which Wye used to refuse, and no longer `https://openrouter.ai/api`. Addresses with another version work too, such as `https://api.z.ai/api/paas/v4` and Google's `https://generativelanguage.googleapis.com/v1beta/openai`. For the Anthropic API nothing changes, only that a `/v1` at the end does no harm. An entry without `base_url` stays as it is.
 - Breaking, config: the prices `cache_write_5m` and `cache_write_1h` are now called `cache_write` and `cache_write_long`, since they are for OpenAI too, where a write lasts 30 minutes or 12 hours.
@@ -23,7 +25,6 @@
 - `wye run` offers to start the gateway when none runs.
 - Breaking, CLI: `--url` and `--token-file` are gone. The variables `WYE_URL` and `WYE_TOKEN` hold the address of another gateway and the token for it.
 - Breaking, CLI: `wye check` takes the place of `wye doctor`, `wye policy-test` and `wye policy-diff`. It checks the config, its keys and providers, and runs the policy tests in the folder next to it. `--offline` leaves out the keys and the providers, for CI, and `--against <old config>` lists what a change allows or forbids.
-- Breaking, CLI: `wye init` writes the config alone, and no longer sample policy tests.
 - Breaking, CLI: `wye explain` has no `--session` any more. Give it the header that your client sends, as in `-H 'x-session-id: 7f2c4a10'`.
 - The gateway's messages begin with the time, except on a terminal.
 - `wye check` finds a wrong `base_url`, unlike `wye doctor` before it, if the provider answers 404 there. It sends an empty request without a key to the API itself, no longer to the start of the address. No model runs.
@@ -34,8 +35,7 @@
 - `wye check --against` lists every setting that differs. `wye policy-diff` left out `[[aliases]]`, `[pricing]`, `[telemetry]`, `workspace_id`, weights, time limits and more. It also exits with 3 now if requests or usage records go to an address that got none before, or if an entry with another `id` starts to use the gateway's key where callers brought their own.
 - A policy test fails when one of its two files is missing. It used to be skipped if only the request was gone. A `status` or `error` that you expect of a request that goes through fails the test too, no longer ignored.
 - `wye check` accepts a collector whose certificate comes from an upstream's `ca_file`, as the gateway does. `wye doctor` called such a collector unreachable.
-- An empty argument is refused, such as in `wye token issue "$NAME"` when `NAME` isn't set. That used to issue a token for nobody.
-- `wye token issue --models 'claude-sonnet-*, claude-haiku-*'` allows both. The space used to become part of the second name, which then matched nothing. Tokens that were issued that way work now too.
+- An empty argument is refused, such as in `wye token "$NAME"` when `NAME` isn't set. In Wye 0.2 that made a token for nobody.
 - `wye explain` reads the gateway token from a header given with `-H`, as the gateway does. It used to say that the request had no token.
 - `wye run` and `wye status` notice if another program answers at the gateway's address, such as a development server on port 8080. An agent could send its login there.
 - Breaking, OpenTelemetry: `gen_ai.usage.input_tokens` counts the whole prompt, as OpenTelemetry defines it. Until now it left out what was read from the cache or written to it. `gen_ai.usage.cache_creation.input_tokens` is `gen_ai.usage.cache_write.input_tokens` now, which is the name OpenTelemetry has today.
@@ -52,7 +52,7 @@
 - An HTTP/1.1 answer that ends in trailers is recorded as `completed`. It was `cancelled`, though the client had got all of it.
 - An upstream error over HTTP/2 that Wye has no name for is written out among the gateway's messages, as it is over HTTP/1.1. Broken chunks and broken TLS records are now `protocol`, and a connection whose local address is gone is `lost`. All of them were `other`.
 - A second Ctrl-C stops `wye serve` at once. The first one says how long open requests have to finish. Until now it said nothing, and the second did nothing.
-- A signing key that anyone can sign for, such as one of only zeros, is an error.
+- A key of an identity provider that anyone can sign for, such as one of only zeros, is an error.
 - A port in an address that isn't 1 to 65535 is an error. Wye took `https://example.com:99999` for port 443.
 - An error at the start always names the upstream it is about.
 - A collector that hangs no longer makes a clean stop look like a crash to launchd or systemd, and the records it didn't take are counted.

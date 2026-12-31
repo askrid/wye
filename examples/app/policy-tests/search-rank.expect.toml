@@ -2,5 +2,4 @@
 decision = "forward"
 endpoint = "/v1/responses"
 upstream = "openai"
-[token]
-subject = "search"
+token = "search"

@@ -9,19 +9,19 @@ I use Wye alone and on a subscription. The setup on this page has only run again
 1. On your own machine, write the config and make a token for the first developer.
 
    ```bash
-   wye init --shared --provider-key anthropic -c wye.toml
-   wye token issue alice -c wye.toml --out alice.token
+   wye init --shared -c wye.toml
+   wye token alice -c wye.toml
    ```
 
-   In Wye 0.2, leave out `--provider-key anthropic`. The first command also writes two sample policy tests, and `~/.wye/signing.key`, which signs the tokens. The gateway needs only the public half of that key, which is in the config. Keep `signing.key` with whoever issues tokens, because anyone who has it can make more.
+   The config has an entry for Anthropic and one for OpenAI. If you use only one of them, delete the other. The second command prints Alice's token, and [the config keeps only its hash](tokens.md#making-a-token). In Wye 0.2 it's `wye token issue alice -c wye.toml --out alice.token`, and the first command writes no entry for OpenAI unless you add `--openai`.
 
-2. On the server, next to `wye.toml` and with your API key in `ANTHROPIC_API_KEY`, start the gateway.
+2. On the server, next to `wye.toml` and with your API keys in `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`, start the gateway.
 
    ```bash
    docker run -d --name wye --restart unless-stopped \
      -p 127.0.0.1:8080:8080 \
      -v ./wye.toml:/etc/wye/wye.toml:ro \
-     -e ANTHROPIC_API_KEY \
+     -e ANTHROPIC_API_KEY -e OPENAI_API_KEY \
      ghcr.io/askrid/wye:0.2
    ```
 
@@ -50,11 +50,11 @@ That needs Wye on the developer's machine (in Wye 0.2 the command is `wye claude
 
 The third line lets Claude Code say which requests are subagents, compactions or side work. The last one shows a long file write as it's written, which Claude Code otherwise does only without a gateway.
 
-`wye run` starts [other agents](coding-agents.md#for-one-session) the same way. In an agent's own settings, the server's address goes in place of `http://127.0.0.1:9930`, and the token in place of the API key. For OpenAI's models, add `--provider-key openai` (`--openai` in Wye 0.2) to the `wye init` at the top of this page and give the container `OPENAI_API_KEY` as well.
+`wye run` starts [other agents](coding-agents.md#for-one-session) the same way. In an agent's own settings, the server's address goes in place of `http://127.0.0.1:9930`, and the token in place of the API key.
 
 ## Signing in with company accounts
 
-Tokens from `wye token issue` last a week unless you say otherwise, and handing out new ones gets old. Claude Code 2.1.347 and newer can use your company's single sign-on (SSO) instead, which is Okta, Entra ID or another OpenID Connect service. It sends the gateway the ID token it gets, and Wye checks that token itself.
+In a large team, somebody would have to make a token for everyone who joins and delete it when they leave. Claude Code 2.1.347 and newer can use your company's single sign-on (SSO) instead, which is Okta, Entra ID or another OpenID Connect service. It sends the gateway the ID token it gets, and Wye checks that token itself.
 
 Register Claude Code with the service as [Anthropic's guide](https://code.claude.com/docs/en/llm-gateway-rollout#set-up-sign-in-with-company-accounts) describes. Then tell the gateway whose tokens to trust:
 
@@ -142,9 +142,11 @@ curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
 
 A token can allow less than the config does, but never more. Bob's leaves out Opus:
 
-```bash
-wye token issue bob -c wye.toml \
-  --models 'claude-sonnet-*,claude-haiku-*'
+```toml wye.toml
+[[auth.tokens]]
+name = "bob"
+sha256 = "0c651aa63a9c0d1ecd69f20d9c957ef561c801b4c636720ad96b5c48d5d881e4"
+models = ["claude-sonnet-*", "claude-haiku-*"]
 ```
 
 People who sign in with company accounts get their models from `grants`, for example by group ([the rules](tokens.md#tokens-from-somebody-else)).
@@ -171,9 +173,9 @@ A container's output is a poor place to keep these lines. Send them to [OpenTele
 
 ## When someone leaves
 
-A token works until it runs out, and nothing ends a single token early. Keep their lifetimes short, with `--ttl 1d` for one token or `max_gateway_token_ttl = "1d"` in the config for all of them. Once the gateway restarts with that line, it also refuses longer tokens that people already have.
+Delete their entry from the config and restart the gateway. Someone who signs in with a company account needs nothing more than [the end of that account](#signing-in-with-company-accounts).
 
-If the signing key leaks, [replace it](tokens.md#revoking-a-token). No token that the old key signed works after that.
+Wye 0.2 can't end a single token early, so give it short lifetimes, with `--ttl 1d` for one token or `max_gateway_token_ttl = "1d"` in the config for all of them.
 
 ## Changing the config
 

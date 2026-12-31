@@ -116,79 +116,27 @@ pub const COMMANDS: &[Command] = &[
         summary: "Write a config to start from",
         options: &[
             CONFIG,
-            Opt {
-                repeats: true,
-                ..Opt::value(
-                    "provider-key",
-                    "provider",
-                    "The gateway holds an API key for anthropic or openai, in a file next to \
-                     the config; repeat it for both",
-                )
-            },
             Opt::flag(
                 "shared",
-                "Reachable from other machines: gateway tokens, a signing key, and the keys of \
-                 --provider-key from the environment",
+                "For a gateway on a server: open to other machines, each caller with a token, \
+                 and the providers' API keys from the environment",
             ),
         ],
-        notes: "By default the config is for you on this machine. It has Anthropic and OpenAI \
-                in it, the login or API key a caller sends goes through, and the gateway \
-                holds none. With --provider-key it has only the providers named. A shared \
-                gateway's config belongs in the repository it is reviewed in: -c wye.toml \
-                there. Never overwrites a file.",
+        notes: "On your own machine Wye needs no config, and this one says what it does \
+                without, for you to change. It never overwrites a file.",
         ..BASE
     },
     Command {
-        id: Id::TokenKeygen,
-        name: "token keygen",
-        summary: "Make a signing key for gateway tokens",
-        options: &[Opt::value(
-            "out",
-            "path",
-            "Write the key to this new file, readable only by you (default: \
-             $WYE_HOME/signing.key)",
-        )],
-        notes: "Prints the line to put under [auth]: signing_keys with its public half. \
-                `wye init --shared` makes the first key; this one is for rotation.",
-        ..BASE
-    },
-    Command {
-        id: Id::TokenIssue,
-        name: "token issue",
-        summary: "Issue a gateway token",
-        args: "<subject>",
+        id: Id::Token,
+        name: "token",
+        summary: "Make a token for a person or a service",
+        args: "<name>",
         arity: (1, 1),
-        options: &[
-            CONFIG,
-            Opt::value(
-                "signing-key",
-                "path",
-                "The signing key (default: $WYE_HOME/signing.key)",
-            ),
-            Opt::value(
-                "ttl",
-                "duration",
-                concat!(
-                    "Lifetime: ",
-                    gateway_core::duration_syntax!(),
-                    " (default: the config's longest)"
-                ),
-            ),
-            Opt::value(
-                "models",
-                "list",
-                "Models it may use: names, or prefixes ending in *",
-            ),
-            Opt::value("max-output-tokens", "n", "A lower output-token ceiling"),
-            Opt::value(
-                "out",
-                "path",
-                "Write the token to this new file, readable only by you (default: stdout)",
-            ),
-        ],
-        notes: "The audience and the longest lifetime come from the config's [auth]. The \
-                issuer is always `wye`, and the key is named by its thumbprint.",
-        missing: "who the token is for, as in `wye token issue alice --out alice.token`",
+        options: &[CONFIG],
+        notes: "Prints the token, and adds its hash to the config, as [[auth.tokens]] with \
+                the name. The gateway takes the token until you delete that entry. An entry \
+                can have models and max_output_tokens of its own.",
+        missing: "who gets the token, as in `wye token alice`",
         ..BASE
     },
     Command {
@@ -247,9 +195,6 @@ pub const COMMANDS: &[Command] = &[
         ..BASE
     },
 ];
-
-/// Commands with subcommands, as the command list shows them.
-pub(super) const FAMILIES: &[(&str, &str)] = &[("token", "Make signing keys and gateway tokens")];
 
 /// The command list, grouped by who runs them.
 pub(super) const GROUPS: &[(&str, &[&str])] = &[

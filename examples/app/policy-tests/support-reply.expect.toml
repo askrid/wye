@@ -2,5 +2,4 @@
 decision = "forward"
 model = "claude-sonnet-5"
 upstream = "anthropic"
-[token]
-subject = "support-bot"
+token = "support-bot"

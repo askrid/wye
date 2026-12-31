@@ -1,10 +1,9 @@
-//! Verification keys: Wye's own Ed25519 keys and identity providers' keys
-//! from a JSON Web Key Set (RFC 7517), parsed once at startup.
+//! Identity providers' keys, from a JSON Web Key Set (RFC 7517), parsed once at
+//! startup.
 //!
-//! An identity provider's key set is read for the one algorithm its issuer is
-//! pinned to. Keys of another type, curve, or `alg`, and keys marked for
-//! encryption, are skipped, so an identity provider's full published set can be
-//! committed as is.
+//! A key set is read for the one algorithm its issuer is pinned to. Keys of
+//! another type, curve, or `alg`, and keys marked for encryption, are skipped,
+//! so an identity provider's full published set can be committed as is.
 
 use std::fmt;
 
@@ -40,7 +39,7 @@ impl VerifyKey {
         }
     }
 
-    pub(super) fn ed25519(public: [u8; 32]) -> Self {
+    fn ed25519(public: [u8; 32]) -> Self {
         Self::Ed25519(UnparsedPublicKey::new(&ED25519, public))
     }
 
@@ -214,9 +213,23 @@ fn key(jwk: &Jwk, algorithm: Algorithm) -> Result<VerifyKey, &'static str> {
             let x: [u8; 32] = member(&jwk.x, "missing x")?
                 .try_into()
                 .map_err(|_| "x must be 32 bytes")?;
-            Ok(VerifyKey::ed25519(x))
+            let key = VerifyKey::ed25519(x);
+            if anyone_can_sign(&key) {
+                return Err("it is no real key, anyone can sign for it");
+            }
+            Ok(key)
         }
     }
+}
+
+/// Whether anyone can sign for an Ed25519 `key`. There are a few such keys, and
+/// 32 zero bytes, which someone may write for the time being, are one. A
+/// signature made without a private key is valid for at least every eighth
+/// message there, and never for a real key.
+fn anyone_can_sign(key: &VerifyKey) -> bool {
+    let mut forged = [0; 64];
+    forged[0] = 1;
+    (0..64).any(|message: u8| key.verify(&[message], &forged))
 }
 
 /// ring reads `n` and `e` as minimal big-endian integers.

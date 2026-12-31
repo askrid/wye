@@ -1110,7 +1110,6 @@ checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 name = "wye"
 version = "0.2.0"
 dependencies = [
- "base64",
  "bytes",
  "gateway-core",
  "h2",
@@ -1143,7 +1142,6 @@ dependencies = [
  "hyper",
  "hyper-rustls",
  "hyper-util",
- "ring",
  "rustls",
  "serde_json",
  "tokio",
