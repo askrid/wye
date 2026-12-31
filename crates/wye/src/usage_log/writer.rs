@@ -29,6 +29,10 @@ const WRITE_BATCH: usize = 256;
 const OTLP_FLUSH_INTERVAL: Duration = Duration::from_secs(1);
 /// Cumulative OTLP metrics are exported this often.
 const OTLP_METRICS_INTERVAL: Duration = Duration::from_secs(10);
+/// How long the last exports may take when the gateway stops. `serve` waits
+/// longer for the writer, so that what a hanging collector costs is still
+/// written to the log.
+const OTLP_LAST_EXPORTS: Duration = Duration::from_secs(2);
 
 pub(super) async fn write_records<W>(
     mut rx: mpsc::Receiver<Record>,
@@ -186,10 +190,15 @@ pub(super) async fn write_records<W>(
         export_metrics(&batch, &metrics);
         let otlp_lost = Arc::clone(&batch.dropped);
         drop(batch);
-        if let Some(exporter) = exporter {
+        if let Some(mut exporter) = exporter
+            && tokio::time::timeout(OTLP_LAST_EXPORTS, &mut exporter)
+                .await
+                .is_err()
+        {
+            exporter.abort();
             let _ = exporter.await;
         }
-        // After the exporter: the last exports' failures count too.
+        // After the exporter: what it could not send counts too.
         let otlp_dropped = otlp_lost.load(Ordering::Relaxed);
         if otlp_dropped > 0 && log_open {
             let line = format!(

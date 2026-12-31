@@ -530,6 +530,35 @@ async fn a_failing_export_says_why_once() {
     );
 }
 
+/// A collector that takes a connection and never answers costs two seconds at
+/// the end. The records it didn't take are counted, and it is a clean stop.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_hanging_collector_doesnt_spoil_a_clean_stop() {
+    let (upstream, _) = spawn_counted(ok()).await;
+    let hang = |_: http::Request<hyper::body::Incoming>| async {
+        std::future::pending::<()>().await;
+        full(StatusCode::OK, "{}")
+    };
+    let collector = wye_testkit::spawn_upstream(hang, None, None).await;
+    let dir = TempDir::new("hanging-collector");
+    let telemetry = format!("[telemetry]\notlp_endpoint = \"http://{collector}\"\n");
+    let mut running = serve_by(wye(), &dir, upstream, &telemetry, &[]);
+    let (said, log) = tokio::task::spawn_blocking(move || {
+        let mut said = running.stderr_lines();
+        let addr = listens_on(&said.next().unwrap());
+        std::io::copy(&mut post(addr), &mut std::io::sink()).unwrap();
+        running.terminate();
+        let log = lines(running.0.stdout.take().unwrap()).last().unwrap();
+        (said.collect::<Vec<_>>(), log)
+    })
+    .await
+    .unwrap();
+    assert_eq!(said, ["wye: stopped"]);
+    // Its log record and its span.
+    assert_eq!(log, r#"{"event":"otlp_dropped","v":3,"records":2}"#);
+}
+
 /// The policy tests of the team and app examples pass against their configs.
 #[test]
 fn example_policy_tests_pass() {

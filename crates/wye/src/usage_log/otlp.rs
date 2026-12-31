@@ -168,7 +168,7 @@ impl Batch {
     pub(super) fn start(target: Arc<OtlpTarget>) -> (Self, JoinHandle<()>) {
         let (queue, rx) = mpsc::channel(EXPORT_QUEUE);
         let dropped = Arc::new(AtomicU64::new(0));
-        let exporter = tokio::spawn(export(Arc::clone(&target), rx, Arc::clone(&dropped)));
+        let exporter = tokio::spawn(export(Arc::clone(&target), rx));
         let batch = Self {
             logs: Buffer::default(),
             spans: Buffer::default(),
@@ -209,19 +209,15 @@ impl Batch {
             }
             buffer.buf.extend_from_slice(b"]}]}]}");
             let body = Bytes::copy_from_slice(&buffer.buf);
-            let records = std::mem::take(&mut buffer.records);
             buffer.buf.clear();
             // Log records and spans are counted alike: a collector can take one
             // signal and refuse the other (one without a traces pipeline).
-            let export = Export {
+            let _ = self.queue.try_send(Export {
                 uri: uri.clone(),
                 body,
-                records,
-            };
-            if self.queue.try_send(export).is_err() {
-                // Statistics counter only.
-                self.dropped.fetch_add(records as u64, Ordering::Relaxed);
-            }
+                records: std::mem::take(&mut buffer.records),
+                dropped: Arc::clone(&self.dropped),
+            });
         }
     }
 
@@ -232,6 +228,7 @@ impl Batch {
             uri: self.target.metrics_uri.clone(),
             body: body.into(),
             records: 0,
+            dropped: Arc::clone(&self.dropped),
         });
     }
 }
@@ -251,26 +248,40 @@ fn append(buffer: &mut Buffer, prefix: &[u8], write: impl FnOnce(&mut Vec<u8>)) 
 struct Export {
     uri: Uri,
     body: Bytes,
-    /// Log records or spans in `body`, counted as lost if it is not delivered.
+    /// Log records or spans in `body` that the collector doesn't have.
     records: usize,
+    /// Counts them when this is dropped: by a full queue, a failed export or
+    /// a gateway that stops.
+    dropped: Arc<AtomicU64>,
+}
+
+impl Drop for Export {
+    fn drop(&mut self) {
+        // Statistics counter only.
+        self.dropped
+            .fetch_add(self.records as u64, Ordering::Relaxed);
+    }
 }
 
 /// Sends queued batches one at a time until the writer drops its sender.
 /// The first failure at an address goes to the message log, and so does the
 /// first after a success there.
-async fn export(target: Arc<OtlpTarget>, mut rx: mpsc::Receiver<Export>, dropped: Arc<AtomicU64>) {
+async fn export(target: Arc<OtlpTarget>, mut rx: mpsc::Receiver<Export>) {
     // A collector can take one signal and refuse another for good.
     let mut failing = Vec::new();
-    while let Some(Export { uri, body, records }) = rx.recv().await {
-        let sent = tokio::time::timeout(EXPORT_TIMEOUT, target.send(&uri, body)).await;
-        let Err(why) = sent.unwrap_or_else(|_| Err("no answer in time".to_owned())) else {
-            failing.retain(|other| *other != uri);
-            continue;
-        };
-        dropped.fetch_add(records as u64, Ordering::Relaxed);
-        if !failing.contains(&uri) {
-            message(format_args!("cannot export to {uri}: {why}"));
-            failing.push(uri);
+    while let Some(mut export) = rx.recv().await {
+        let sent = target.send(&export.uri, export.body.clone());
+        let sent = tokio::time::timeout(EXPORT_TIMEOUT, sent).await;
+        match sent.unwrap_or_else(|_| Err("no answer in time".to_owned())) {
+            Ok(()) => {
+                export.records = 0;
+                failing.retain(|uri| *uri != export.uri);
+            }
+            Err(_) if failing.contains(&export.uri) => {}
+            Err(why) => {
+                message(format_args!("cannot export to {}: {why}", export.uri));
+                failing.push(export.uri.clone());
+            }
         }
     }
 }

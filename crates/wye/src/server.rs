@@ -65,8 +65,9 @@ const CLIENT_SEND_BUFFER: usize = 128 * 1024;
 /// What an idle connection costs is bounded by `max_connections`.
 const CLIENT_IDLE_TIMEOUT: Duration = Duration::from_secs(620);
 
-/// How long `serve` waits for the usage log to be written after connections close.
-const LOG_FLUSH_TIMEOUT: Duration = Duration::from_secs(1);
+/// How long `serve` waits for the last usage records after connections close:
+/// two seconds for a collector, and one to write the log.
+const LOG_FLUSH_TIMEOUT: Duration = Duration::from_secs(3);
 /// The pause after an accept error that is not one connection's (out of file
 /// descriptors, say): the listener stays ready, so retrying at once spins a core.
 const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
@@ -86,10 +87,9 @@ const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
 /// 2. Grace: the listener closes and active requests get the shutdown grace
 ///    period to finish; the rest are cancelled.
 ///
-/// Returns whether the usage log was written out within a second after
-/// that. If not, `usage_out` is not draining (a log reader that stopped):
-/// a write to it may block a thread for good, so the caller should not wait
-/// on one.
+/// Returns whether the usage log was written out soon after that. If not,
+/// `usage_out` is not draining (a log reader that stopped): a write to it may
+/// block a thread for good, so the caller should not wait on one.
 pub async fn serve(
     listener: TcpListener,
     gateway: Arc<Gateway>,

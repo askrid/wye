@@ -34,6 +34,7 @@
 - A trace shows a tool call once, also if its request is tried again.
 - Metrics of several gateways no longer mix. Each sends a `service.instance.id` of its own.
 - If a collector doesn't take the records, the gateway's messages say why. Until now they were only counted.
+- A collector that hangs no longer makes a clean stop look like a crash in `wye service status`, and the records it didn't take are counted.
 - `wye explain` shows the date until which a token is valid, no longer a number of seconds. It refuses `--target-model` for a request to OpenAI's API, which it used to ignore.
 - If `listen` isn't an IP address and a port, as in `localhost:8080`, the error shows what it should look like.
 - Errors and `wye policy-diff` speak of the Anthropic API and the OpenAI API instead of the Claude route and the OpenAI route.

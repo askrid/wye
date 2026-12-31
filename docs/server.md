@@ -56,7 +56,7 @@ listen = "0.0.0.0:8080"
 drain_delay = "10s"
 ```
 
-With this, a gateway that is told to stop keeps working for ten seconds while `/readyz` already fails, so the load balancer turns away first. Requests still running after that get 30 seconds to finish, which `shutdown_grace` changes. Give your platform a stop timeout longer than the two together. I haven't run several in production yet.
+With this, a gateway that is told to stop keeps working for ten seconds while `/readyz` already fails, so the load balancer turns away first. Requests still running after that get 30 seconds to finish, which `shutdown_grace` changes. Give your platform a stop timeout five seconds longer than the two together, because the last records are written after them. I haven't run several in production yet.
 
 ## Sizing
 

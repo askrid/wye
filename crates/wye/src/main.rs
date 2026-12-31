@@ -160,9 +160,10 @@ fn serve(config: Config, path: &Path, usage_log: Option<&Path>) -> Result<(), Bo
     // A write to a stdout nobody reads blocks its thread for good: dropping the
     // runtime would wait on it.
     runtime.shutdown_timeout(STOP_WAIT);
-    if flushed {
-        wye::message(wye::STOPPED);
+    if !flushed {
+        wye::message("the end of the usage log is missing: nothing reads it, or the disk hangs");
     }
+    wye::message(wye::STOPPED);
     Ok(())
 }
 
