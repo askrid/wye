@@ -1,5 +1,4 @@
-//! The commands besides `wye serve`. Each runs once and exits; none runs
-//! inside the server.
+//! The commands.
 
 use std::path::Path;
 
@@ -14,6 +13,7 @@ pub mod init;
 pub mod paint;
 pub mod report;
 pub mod run;
+pub mod serve;
 pub mod service;
 mod text;
 pub mod token;

@@ -313,7 +313,7 @@ pub(crate) fn open_to_others(path: &Path) -> Option<String> {
 }
 
 /// Why the gateway can't listen on `listen`, an address or its IP.
-pub fn cannot_listen(listen: impl fmt::Display, e: &std::io::Error) -> String {
+pub(crate) fn cannot_listen(listen: impl fmt::Display, e: &std::io::Error) -> String {
     let why = match e.kind() {
         std::io::ErrorKind::AddrInUse => {
             "the port is in use. `wye status` shows whether another wye has it. If not, set \
@@ -328,7 +328,7 @@ pub fn cannot_listen(listen: impl fmt::Display, e: &std::io::Error) -> String {
 /// Each secret file (relative to `config_dir`) that group or others may
 /// open, and the command that closes it: `serve` warns of each, and `wye
 /// check` fails on it.
-pub fn key_file_warnings(config: &Config, config_dir: &Path) -> Vec<String> {
+pub(crate) fn key_file_warnings(config: &Config, config_dir: &Path) -> Vec<String> {
     secrets(config)
         .into_iter()
         .filter_map(|(what, secret)| match secret {

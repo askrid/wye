@@ -25,14 +25,14 @@ mod utc;
 /// What the gateway says when it listens, and last of all when it has
 /// stopped. `wye start` and `wye status` look for both in the message log, to
 /// learn since when the gateway runs, and which version it is.
-pub const LISTENING: &str = "listening on ";
-pub const STOPPED: &str = "stopped";
+const LISTENING: &str = "listening on ";
+const STOPPED: &str = "stopped";
 
 /// Writes a line to the message log, the gateway's standard error. It begins
 /// with the time, unless it goes to a terminal. If it can't be written, it's
 /// lost: `eprintln!` panics then, which on a full disk would end the task that
 /// had something to say.
-pub fn message(text: impl std::fmt::Display) {
+pub(crate) fn message(text: impl std::fmt::Display) {
     use std::io::{IsTerminal, Write};
     let mut log = std::io::stderr().lock();
     let _ = if log.is_terminal() {
@@ -59,10 +59,8 @@ pub use cli::{CallerToken, explain, request_headers};
 pub use gateway::Gateway;
 pub use server::serve;
 pub(crate) use startup::StartupError;
-pub use startup::{
-    Resources, UpstreamAuth, UpstreamResources, cannot_listen, key_file_warnings, verifier,
-};
-pub use usage_log::{UsageFile, UsageOut};
+pub use startup::{Resources, UpstreamAuth, UpstreamResources, verifier};
+pub use usage_log::UsageOut;
 
 /// An error from a request body or the connection under it.
 pub(crate) type BoxError = Box<dyn std::error::Error + Send + Sync>;

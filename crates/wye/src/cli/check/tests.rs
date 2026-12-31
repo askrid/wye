@@ -203,7 +203,7 @@ async fn a_key_file_open_to_others_is_a_problem() {
             "{report}"
         );
         assert_eq!(
-            crate::key_file_warnings(&config, &dir),
+            crate::startup::key_file_warnings(&config, &dir),
             [
                 format!(
                     "provider_key {key} is open to group or others (mode {mode:o}): \
@@ -228,7 +228,7 @@ async fn a_key_file_open_to_others_is_a_problem() {
             report.contains("ok    telemetry: OTLP headers otlp.headers read"),
             "{report}"
         );
-        assert!(crate::key_file_warnings(&config, &dir).is_empty());
+        assert!(crate::startup::key_file_warnings(&config, &dir).is_empty());
     }
 }
 

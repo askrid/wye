@@ -21,7 +21,11 @@ use super::{
     say,
     text::{file_size, lasting},
 };
-use crate::{Gateway, Resources, startup::env_secrets, utc};
+use crate::{
+    Gateway, Resources,
+    startup::{cannot_listen, env_secrets},
+    utc,
+};
 
 mod definition;
 mod messages;
@@ -148,7 +152,7 @@ impl<'a, E: Env> Start<'a, E> {
             // Another program may have the port.
             None => {
                 let listen = server.listen;
-                TcpListener::bind(listen).map_err(|e| crate::cannot_listen(listen, &e))?;
+                TcpListener::bind(listen).map_err(|e| cannot_listen(listen, &e))?;
                 (false, None)
             }
         };
@@ -226,7 +230,7 @@ fn check(found: &Found) -> Result<(), String> {
     found.named(Gateway::new(config, resources))?;
     // On any port, since a gateway that runs has the config's.
     let ip = config.server.listen.ip();
-    found.named(TcpListener::bind((ip, 0)).map_err(|e| crate::cannot_listen(ip, &e)))?;
+    found.named(TcpListener::bind((ip, 0)).map_err(|e| cannot_listen(ip, &e)))?;
     Ok(())
 }
 
