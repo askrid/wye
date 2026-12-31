@@ -78,10 +78,15 @@ case $command in
     gate "$2" target/bench "${@:3}"
     ;;
   ci)
-    out=target/ci-bench gated='alloc_*,*_failed_requests,*_failed_streams' status=0
+    out=target/ci-bench gated='alloc_*,*_failed_requests,*_failed_streams'
     summary=${3:-/dev/null}
-    # In a subshell: a failing gate exits, and the summary is written anyway.
-    ( gate "$2" "$out" --only "$gated" --allow-new ) || status=$?
+    rm -f "$out/compare.txt"
+    # The summary is written whatever fails. With `( gate ... ) || status=$?`
+    # bash would ignore `set -e` in there and go on after a failed build.
+    set +e
+    ( set -e; gate "$2" "$out" --only "$gated" --allow-new )
+    status=$?
+    set -e
     {
       echo "## Benchmark against \`$2\`"
       echo
