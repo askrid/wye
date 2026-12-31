@@ -14,7 +14,8 @@ use std::{
     process::Command,
 };
 
-use gateway_core::config::is_cleartext_remote;
+use gateway_core::config::{is_cleartext_remote, is_loopback_host};
+use http::Uri;
 use serde_json::json;
 
 use super::{
@@ -86,7 +87,7 @@ impl<'a> Launch<'a> {
         let gateway = gateway_url(env);
         // Plain http beyond this machine would carry the gateway token, or
         // the program's own key, in the clear.
-        if let Ok(uri) = gateway.parse::<http::Uri>()
+        if let Ok(uri) = gateway.parse::<Uri>()
             && is_cleartext_remote(&uri)
         {
             return Err(format!(
@@ -108,6 +109,7 @@ impl<'a> Launch<'a> {
         // The program gets the token its own way below; every tool it runs
         // would inherit this one.
         command.env_remove("WYE_TOKEN");
+        command.envs(self.no_proxy(env));
         match self.way {
             Way::Claude => self.claude(&mut command, env),
             Way::Codex => self.codex(&mut command, env),
@@ -130,6 +132,44 @@ impl<'a> Launch<'a> {
         format!("{}/v1", self.gateway)
     }
 
+    /// `NO_PROXY` with the gateway's host, if the environment names a proxy.
+    /// Claude Code, Codex and most others would send the proxy even what is
+    /// for this machine, with their login or key in it.
+    fn no_proxy(&self, env: &impl Env) -> Vec<(&'static str, String)> {
+        // Programs read these in capitals or not.
+        const PROXIES: [&str; 6] = [
+            "HTTPS_PROXY",
+            "https_proxy",
+            "HTTP_PROXY",
+            "http_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+        ];
+        let gateway = self.gateway.parse::<Uri>().ok();
+        let host = gateway.as_ref().and_then(Uri::host).unwrap_or_default();
+        if !is_loopback_host(host) || PROXIES.iter().all(|name| env.var(name).is_none()) {
+            return Vec::new();
+        }
+        let host = host.trim_matches(['[', ']']);
+        [("NO_PROXY", "no_proxy"), ("no_proxy", "NO_PROXY")]
+            .into_iter()
+            .map(|(name, other)| {
+                let own = env.var(name).or_else(|| env.var(other));
+                let mut hosts: Vec<&str> = own
+                    .iter()
+                    .flat_map(|own| own.split([',', ' ']))
+                    .filter(|host| !host.is_empty())
+                    .collect();
+                // `*` means every host, but not to all programs if another
+                // name stands beside it.
+                if !hosts.contains(&"*") && !hosts.contains(&host) {
+                    hosts.push(host);
+                }
+                (name, hosts.join(","))
+            })
+            .collect()
+    }
+
     /// Claude Code reads the address from its environment. Its daemon starts
     /// background sessions (`--bg`) without this environment but with
     /// `--settings`, so they have the address too. The token stays out of
@@ -139,6 +179,7 @@ impl<'a> Launch<'a> {
         for switch in CLAUDE_SWITCHES {
             settings.insert(switch, env(switch).unwrap_or_else(|| "1".to_owned()));
         }
+        settings.extend(self.no_proxy(env));
         command
             .arg("--settings")
             .arg(json!({ "env": settings }).to_string())
@@ -462,6 +503,57 @@ mod tests {
         assert_eq!(var(&own, "CLAUDE_CODE_GATEWAY_HINT_HEADERS").unwrap(), "0");
         assert!(own.args[1].contains(r#""CLAUDE_CODE_GATEWAY_HINT_HEADERS":"0""#));
         assert!(!own.vars.contains_key("ANTHROPIC_API_KEY"));
+    }
+
+    /// They would get what is for the gateway, with the caller's key in it.
+    #[test]
+    fn a_company_proxy_is_kept_out_of_the_way_to_the_gateway() {
+        let proxy = ("HTTPS_PROXY", "http://proxy.example:3128");
+        let lists = |vars: &[(&str, &str)]| {
+            let app = start(&["app"], env(vars)).unwrap();
+            (var(&app, "NO_PROXY"), var(&app, "no_proxy"))
+        };
+        let both = |upper: &str, lower: &str| (Some(upper.to_owned()), Some(lower.to_owned()));
+        for (vars, expected) in [
+            (vec![proxy], both("127.0.0.1", "127.0.0.1")),
+            (
+                vec![("http_proxy", "http://proxy.example:3128")],
+                both("127.0.0.1", "127.0.0.1"),
+            ),
+            // One of the two may be all there is, and each may differ.
+            (
+                vec![proxy, ("no_proxy", ".corp.example, 10.0.0.0/8")],
+                both(
+                    ".corp.example,10.0.0.0/8,127.0.0.1",
+                    ".corp.example,10.0.0.0/8,127.0.0.1",
+                ),
+            ),
+            (
+                vec![
+                    proxy,
+                    ("NO_PROXY", "*"),
+                    ("no_proxy", "127.0.0.1,a.example"),
+                ],
+                both("*", "127.0.0.1,a.example"),
+            ),
+            (
+                vec![proxy, ("WYE_URL", "http://[::1]:9930")],
+                both("::1", "::1"),
+            ),
+            // Nothing changes without a proxy, or for a gateway that may be
+            // behind one.
+            (vec![("NO_PROXY", ".corp.example")], (None, None)),
+            (vec![proxy, ("WYE_URL", "https://gw.example")], (None, None)),
+        ] {
+            assert_eq!(lists(&vars), expected, "{vars:?}");
+        }
+        // Claude Code's background sessions have only its settings.
+        let claude = start(&["claude"], env(&[proxy])).unwrap();
+        assert!(
+            claude.args[1].contains(r#""NO_PROXY":"127.0.0.1","no_proxy":"127.0.0.1""#),
+            "{}",
+            claude.args[1]
+        );
     }
 
     #[test]
