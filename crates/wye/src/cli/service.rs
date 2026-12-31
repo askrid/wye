@@ -226,6 +226,18 @@ fn confirm(
             verb.to_lowercase()
         )));
     }
+    ask(&mut std::io::stdin().lock(), verb, file, show)
+}
+
+/// [`confirm`]'s question, asked until `input` has an answer. Another line,
+/// such as a command pasted along with this one, is none; the end of the
+/// input is a no.
+fn ask(
+    input: &mut impl BufRead,
+    verb: &str,
+    file: Option<(&Path, &str)>,
+    show: &dyn Fn(&Path) -> String,
+) -> Result<bool, Error> {
     let choices = if file.is_some() {
         "[y]es, [n]o, [s]how the file"
     } else {
@@ -234,16 +246,18 @@ fn confirm(
     loop {
         eprint!("{verb}? {choices}: ");
         let mut answer = String::new();
-        std::io::stdin()
-            .lock()
-            .read_line(&mut answer)
-            .map_err(|e| e.to_string())?;
+        let read = input.read_line(&mut answer).map_err(|e| e.to_string())?;
+        if read == 0 {
+            eprintln!();
+            return Ok(false);
+        }
         match (answer.trim().to_ascii_lowercase().as_str(), file) {
             ("y" | "yes", _) => return Ok(true),
+            ("n" | "no", _) => return Ok(false),
             ("s" | "show", Some((file, definition))) => {
                 say!("\n{}:\n\n{definition}", show(file));
             }
-            _ => return Ok(false),
+            _ => {}
         }
     }
 }

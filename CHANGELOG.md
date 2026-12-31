@@ -18,6 +18,7 @@
 - `/v1/models` can be read by clients of OpenAI's API too, and each model has a `display_name`.
 - Breaking: `[upgrade_check]` and `wye explain --target-model` refuse a model that Wye has no rules for, and say which it knows. Such a model used to look as if it took every request, a mistyped name too.
 - The upgrade check knows Opus 5.6, Sonnet 5.6, Fable 5.2 and Mythos 5.2, and finds the thinking type `between_tools`, which only Sonnet 5.5 takes.
+- `wye service install` and `uninstall` ask again if the answer is neither yes nor no. A command pasted along with them used to count as a no.
 - Errors and `wye policy-diff` speak of the Anthropic API and the OpenAI API instead of the Claude route and the OpenAI route.
 - `wye run claude` turns on Claude Code's streaming of tool input, which it leaves off at any address but Anthropic's own. Without it, a long file write looks like a hang.
 - The gateway's address works with and without `/v1` at its end, for every API and for the model list. Some clients add the `/v1` themselves and others expect it in the address, and the wrong one of the two used to answer every request with a 404.

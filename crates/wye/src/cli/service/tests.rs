@@ -159,6 +159,33 @@ fn the_plan_says_what_changes_and_how_to_undo_it() {
 }
 
 #[test]
+fn a_question_is_asked_until_it_is_answered() {
+    let answer = |lines: &str, file| {
+        let mut lines = lines.as_bytes();
+        let yes = ask(&mut lines, "Install", file, &|p| p.display().to_string());
+        (yes.unwrap(), String::from_utf8(lines.to_vec()).unwrap())
+    };
+    let file = Some((Path::new("wye.plist"), "<plist/>"));
+    for (lines, yes) in [
+        ("y\n", true),
+        ("Yes\n", true),
+        ("n\n", false),
+        (" NO \n", false),
+        // A pasted command and an empty line are no answer.
+        ("wye run claude\n\ny\n", true),
+        ("s\nshow\nn\n", false),
+        // Ctrl-D.
+        ("", false),
+        ("wye run claude", false),
+    ] {
+        assert_eq!(answer(lines, file), (yes, String::new()), "{lines:?}");
+    }
+    // Nothing to show, so `s` is no answer either, and what follows the
+    // answer is left alone.
+    assert_eq!(answer("s\ny\nn\n", None), (true, "n\n".to_owned()));
+}
+
+#[test]
 fn the_uninstall_plan_says_what_stops_goes_and_stays() {
     let show = |p: &Path| p.display().to_string().replace("/home/a", "~");
     let file = Manager::Systemd.file(Path::new("/home/a"));
