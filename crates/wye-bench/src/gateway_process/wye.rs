@@ -93,6 +93,8 @@ impl Launch {
                 "serve".into(),
                 "--config".into(),
                 setup.config(Gateway::Wye(program, variant), "toml", config),
+                "--usage-log".into(),
+                "-".into(),
             ],
             env,
             health: "/healthz",

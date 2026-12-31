@@ -11,7 +11,7 @@ fn a_config_in_the_working_directory_applies_only_when_named() {
     // Every command reads the user's own, which asks for no key.
     let line = Running::spawn(setup.wye(&["serve"])).stderr_line();
     assert!(line.starts_with("wye: listening on"), "{line}");
-    assert!(line.contains(".wye/wye.toml)"), "{line}");
+    assert!(line.contains(", config ~/.wye/wye.toml, "), "{line}");
     // Its policy tests are looked for next to it.
     let tested = err(&setup.run(&["policy-test"]));
     assert!(tested.contains("/.wye/policy-tests: "), "{tested}");
@@ -135,7 +135,8 @@ fn without_a_config_the_defaults_apply_and_the_commands_say_so() {
     // The default port may be taken on the machine that runs the tests.
     let line = Running::spawn(setup.wye(&["serve"])).stderr_line();
     assert!(
-        line.starts_with("wye: listening on http://127.0.0.1:9930 (no config at ")
+        line.starts_with("wye: listening on http://127.0.0.1:9930 (")
+            && line.contains(", no config at ~/.wye/wye.toml, ")
             || line.starts_with("wye: cannot listen on 127.0.0.1:9930"),
         "{line}"
     );

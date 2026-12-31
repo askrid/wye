@@ -2,16 +2,16 @@
 #[global_allocator]
 static ALLOCATOR: wye::alloc_stats::Counting = wye::alloc_stats::Counting;
 
-use std::{error::Error, ffi::OsString, path::Path, process::ExitCode, sync::Arc, time::Duration};
+use std::{error::Error, ffi::OsString, process::ExitCode, sync::Arc, time::Duration};
 
 use gateway_core::duration::show;
 use wye::{
     Gateway, Resources, UsageFile, UsageOut,
     cli::{
-        self, Exit,
+        self, Env, Exit,
         args::{self, ArgsError, Command, Id},
         emit,
-        files::Found,
+        files::{self, Found},
         paint::Paint,
         service, token,
     },
@@ -78,8 +78,7 @@ fn run(args: Vec<OsString>) -> Result<Exit, Box<dyn Error>> {
     let env = |name: &str| std::env::var(name).ok();
     let exit = match command.id {
         Id::Serve => {
-            let found = Found::new(&parsed, &env)?;
-            serve(&found, parsed.value("usage-log").map(Path::new))?;
+            serve(&Found::new(&parsed, &env)?, parsed.value("usage-log"), &env)?;
             Exit::Done
         }
         Id::ServiceInstall => service::install(&parsed, &env)?,
@@ -124,7 +123,7 @@ fn unknown(args: &[&str]) -> String {
     }
 }
 
-fn serve(found: &Found, usage_log: Option<&Path>) -> Result<(), Box<dyn Error>> {
+fn serve(found: &Found, usage_log: Option<&str>, env: &impl Env) -> Result<(), Box<dyn Error>> {
     let config = &found.config;
     let resources = found.named(Resources::resolve(config, found.dir()))?;
     for warning in wye::key_file_warnings(config, found.dir()) {
@@ -132,15 +131,18 @@ fn serve(found: &Found, usage_log: Option<&Path>) -> Result<(), Box<dyn Error>> 
     }
     let gateway = Arc::new(found.named(Gateway::new(config, resources))?);
     let (usage_out, usage_shown) = match usage_log {
-        Some(log) => {
-            let file = UsageFile::open(log)
-                .map_err(|e| format!("cannot open the usage log {}: {e}", log.display()))?;
-            (
-                UsageOut::File(file),
-                format!(", usage log {}", log.display()),
-            )
+        Some("-") => (UsageOut::Stream(tokio::io::stdout()), "stdout".to_owned()),
+        path => {
+            let log = path.map_or_else(|| files::usage_log(env), |path| Ok(path.into()))?;
+            let shown = files::tilde(&log, env);
+            let file = UsageFile::open(&log).map_err(|e| {
+                format!(
+                    "cannot open the usage log {shown}: {e}; --usage-log names another file, \
+                     or - for stdout"
+                )
+            })?;
+            (UsageOut::File(file), shown)
         }
-        None => (UsageOut::Stream(tokio::io::stdout()), String::new()),
     };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -151,14 +153,15 @@ fn serve(found: &Found, usage_log: Option<&Path>) -> Result<(), Box<dyn Error>> 
             .await
             .map_err(|e| wye::cannot_listen(listen, &e))?;
         wye::message(format_args!(
-            "listening on http://{} ({} {}{usage_shown})",
+            "listening on http://{} (version {}, {} {}, usage log {usage_shown})",
             listener.local_addr()?,
+            env!("CARGO_PKG_VERSION"),
             if found.written {
                 "config"
             } else {
                 "no config at"
             },
-            found.path.display()
+            files::tilde(&found.path, env),
         ));
         let longest = config.server.drain_delay + config.server.shutdown_grace;
         let shutdown = async {

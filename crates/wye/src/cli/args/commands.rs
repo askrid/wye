@@ -63,13 +63,12 @@ pub const COMMANDS: &[Command] = &[
             Opt::value(
                 "usage-log",
                 "path",
-                "Append usage records to this file, not stdout (default: stdout)",
+                "Where to keep the usage log, or - for stdout (default: $WYE_HOME/usage.jsonl)",
             ),
         ],
-        notes: "One JSON usage record per request on stdout, or in the --usage-log file, \
-                which at 64 MiB is renamed beside itself with the UTC time and never \
-                deleted. Messages go to stderr. `wye service install` passes \
-                --usage-log $WYE_HOME/usage.jsonl.",
+        notes: "Each request adds one line of JSON to the usage log. At 64 MiB the log is \
+                renamed beside itself with the UTC time, and never deleted. Messages go \
+                to stderr.",
         ..BASE
     },
     Command {
@@ -144,7 +143,7 @@ pub const COMMANDS: &[Command] = &[
                 ") or a UTC date (2026-11-01)"
             ),
         )],
-        notes: "Reads $WYE_HOME/usage.jsonl, the usage log `wye service install` keeps, and \
+        notes: "Reads $WYE_HOME/usage.jsonl, the usage log that `wye serve` keeps, and \
                 its rotated files (usage-*.jsonl), unless given others; `-` reads \
                 standard input, as in `cat replica-*.jsonl | wye report -`.",
         ..BASE

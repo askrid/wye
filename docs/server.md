@@ -44,7 +44,7 @@ A load balancer also answers with a 502 of its own [when it reuses a connection]
 
 On Linux, `wye service install` makes a systemd unit for your user and starts it. It stops when you log out, unless you run `loginctl enable-linger` once. The unit doesn't see your shell's variables, so keys go in files next to the config.
 
-To run it under a process manager of your own, start `wye serve -c <config> --usage-log <file>`. Each request in progress takes two open files, so raise the limit to 65536 with `ulimit -n` or its equivalent. `wye service` does that by itself.
+To run it under a process manager of your own, start `wye serve -c <config>`, with `--usage-log <file>` if the log should go elsewhere than `~/.wye/usage.jsonl`. Each request in progress takes two open files, so raise the limit to 65536 with `ulimit -n` or its equivalent. `wye service` does that by itself.
 
 ## More than one
 

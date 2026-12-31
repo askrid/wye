@@ -1,10 +1,9 @@
-//! The usage log as a file of its own (`wye serve --usage-log`): appended,
-//! created readable only by its owner, and rotated by the writer task at
-//! [`ROTATE_BYTES`]. A rotated file is renamed beside the log
-//! ([`log_files::rotated`]) and never deleted: what to keep is the
-//! operator's choice. A log that the operator moves or deletes is followed by
-//! a new one at its path, and one that failed a write is opened again for the
-//! next.
+//! The usage log as a file: appended, created readable only by its owner, and
+//! rotated by the writer task at [`ROTATE_BYTES`]. A rotated file is renamed
+//! beside the log ([`log_files::rotated`]) and never deleted: what to keep is
+//! the operator's choice. A log that the operator moves or deletes is followed
+//! by a new one at its path, and one that failed a write is opened again for
+//! the next. Two gateways can write to the same log.
 
 use std::{
     io::{self, Read, Seek, Write},
@@ -110,12 +109,9 @@ impl UsageFile {
             self.checked = now;
             let path = self.path.clone();
             let held = self.file.is_some().then_some(self.id);
-            let found = blocking(move || {
-                let named = std::fs::metadata(&path).ok().map(|m| FileId::of(&m));
-                match held {
-                    Some(_) if held == named => Ok(None),
-                    _ => open(&path).map(Some),
-                }
+            let found = blocking(move || match held {
+                Some(_) if held == named(&path) => Ok(None),
+                _ => open(&path).map(Some),
             });
             match found.await {
                 Ok(Some(opened)) => self.go_on_in(opened),
@@ -130,24 +126,34 @@ impl UsageFile {
             .ok_or_else(|| io::ErrorKind::NotFound.into())
     }
 
-    /// Renames the log beside itself and opens a new one at its path. On
-    /// failure the current file goes on taking records, and the first
-    /// failure is reported.
+    /// Renames the log beside itself and opens a new one at its path, or only
+    /// opens it if another gateway has renamed the log already. On failure
+    /// the current file goes on taking records, and the first failure is
+    /// reported.
     async fn rotate(&mut self) {
         let at = unix_secs().max(self.last.saturating_add(1));
-        let path = self.path.clone();
+        let (path, held) = (self.path.clone(), self.id);
         let rotated = blocking(move || {
-            // A name already taken, by an earlier run, is never replaced.
+            if named(&path) != Some(held) {
+                return Ok((open(&path)?, at));
+            }
+            // The name is taken before it is used, so that no two rotations,
+            // at the same time or in different runs, use the same one.
             let mut at = at;
             let to = loop {
                 let to = log_files::rotated(&path, at);
-                match std::fs::symlink_metadata(&to) {
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => break to,
+                match std::fs::File::create_new(&to) {
+                    Ok(_) => break to,
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                        at = at.saturating_add(1);
+                    }
                     Err(e) => return Err(e),
-                    Ok(_) => at = at.saturating_add(1),
                 }
             };
-            std::fs::rename(&path, &to)?;
+            if let Err(e) = std::fs::rename(&path, &to) {
+                let _ = std::fs::remove_file(&to);
+                return Err(e);
+            }
             Ok((open(&path)?, at))
         });
         match rotated.await {
@@ -196,6 +202,11 @@ fn open(path: &Path) -> io::Result<Opened> {
         id: FileId::of(&metadata),
         size,
     })
+}
+
+/// The file that `path` names now, if any.
+fn named(path: &Path) -> Option<FileId> {
+    std::fs::metadata(path).ok().map(|m| FileId::of(&m))
 }
 
 /// The last byte of the file at `path`.
@@ -356,6 +367,25 @@ mod tests {
             text,
             ["an old line past the limit\n", "a new line\n", "another\n"]
         );
+    }
+
+    /// The one that is behind goes on in the file that the other began.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn two_gateways_can_share_a_log() {
+        let dir = TempDir::new("rotation-shared");
+        let path = dir.join("usage.jsonl");
+        let mut first = UsageFile::with_max(&path, 10).unwrap();
+        let mut second = UsageFile::with_max(&path, 10).unwrap();
+        first.write_lines(b"a line past the limit\n").await.unwrap();
+        second.rotate().await;
+        assert!(!second.reported);
+        second.write_lines(b"next\n").await.unwrap();
+        let text: Vec<_> = files(&dir)
+            .iter()
+            .map(|file| std::fs::read_to_string(file).unwrap())
+            .collect();
+        assert_eq!(text, ["a line past the limit\n", "next\n"]);
     }
 
     /// A crash or a full disk leaves a line without its end.

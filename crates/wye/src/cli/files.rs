@@ -10,7 +10,7 @@ use super::{Env, args::Parsed};
 pub const CONFIG_FILE: &str = "wye.toml";
 /// The key `wye token issue` signs with, in the home directory.
 pub const SIGNING_KEY_FILE: &str = "signing.key";
-/// The usage log: where `wye service` keeps usage records and `wye report`
+/// The usage log: where `wye serve` keeps usage records and `wye report`
 /// reads them.
 pub const USAGE_LOG_FILE: &str = "usage.jsonl";
 /// The message log: where `wye service` keeps the gateway's own messages.
@@ -114,6 +114,18 @@ pub fn in_home(name: &str, flag: &str, env: &impl Env) -> Result<PathBuf, String
     home(env)
         .map(|home| home.join(name))
         .ok_or_else(|| format!("no home directory: {flag}"))
+}
+
+/// Where the usage log is unless `--usage-log` says otherwise. Its directory
+/// is made if it is missing.
+pub fn usage_log(env: &impl Env) -> Result<PathBuf, String> {
+    let log = in_home(
+        USAGE_LOG_FILE,
+        "pass --usage-log <path>, or - for stdout",
+        env,
+    )?;
+    super::create_private_dir(config_dir(&log))?;
+    Ok(log)
 }
 
 /// The config in the file `path`; errors name the file, which may not be the

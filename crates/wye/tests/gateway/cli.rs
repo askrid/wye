@@ -88,7 +88,7 @@ fn serve(dir: &Path, upstream: SocketAddr, args: &[&str]) -> Running {
 }
 
 /// The same started by `command`, which is `wye` or runs it, with more
-/// `sections` in the config.
+/// `sections` in the config. `dir` is its home, where the usage log goes.
 fn serve_by(
     mut command: Command,
     dir: &Path,
@@ -106,9 +106,7 @@ fn serve_by(
         ),
     )
     .unwrap();
-    command
-        .args(["serve", "-c", config.to_str().unwrap()])
-        .args(args);
+    command.arg("serve").args(args).env("WYE_HOME", dir);
     Running::spawn(command)
 }
 
@@ -357,34 +355,34 @@ async fn wye_run_becomes_the_program() {
     assert!(stderr.contains("`wye serve`"), "{stderr}");
 }
 
-/// The binary's two streams: records are data, for a pipe or a file; messages
-/// are for whoever runs it, and stay out of the data.
+/// For a pipe, or a container's log. Messages stay out of the data.
 #[tokio::test]
-async fn serve_writes_records_to_stdout_and_messages_to_stderr() {
+async fn the_usage_log_can_be_stdout() {
     let (upstream, _) = spawn_counted(ok()).await;
     let dir = TempDir::new("streams");
-    let mut running = serve(&dir, upstream, &[]);
+    let mut running = serve(&dir, upstream, &["--usage-log", "-"]);
     // Off the runtime, which also serves the upstream.
-    let record = tokio::task::spawn_blocking(move || {
-        let (_, addr) = running.listening();
+    let (message, record) = tokio::task::spawn_blocking(move || {
+        let (message, addr) = running.listening();
         let _request = post(addr);
-        running.stdout_line()
+        (message, running.stdout_line())
     })
     .await
     .unwrap();
+    assert!(message.ends_with(", usage log stdout)"), "{message}");
     let record: serde_json::Value = serde_json::from_str(&record).unwrap();
     assert_eq!(record["event"], "request");
     assert_eq!(record["endpoint"], "/v1/messages");
+    assert!(!dir.join("usage.jsonl").exists());
 }
 
-/// With `--usage-log`, records go to that file, created readable only by
-/// its owner, and stdout stays empty.
+/// Where `wye report` looks for it, readable only by its owner.
 #[tokio::test]
-async fn serve_writes_records_to_the_usage_log_it_is_given() {
+async fn serve_keeps_the_usage_log_in_the_home() {
     let (upstream, _) = spawn_counted(ok()).await;
     let dir = TempDir::new("usage-log");
     let log = dir.join("usage.jsonl");
-    let mut running = serve(&dir, upstream, &["--usage-log", log.to_str().unwrap()]);
+    let mut running = serve(&dir, upstream, &[]);
     let file = log.clone();
     let (message, record, stdout) = tokio::task::spawn_blocking(move || {
         let (message, addr) = running.listening();
@@ -417,10 +415,13 @@ async fn serve_writes_records_to_the_usage_log_it_is_given() {
     })
     .await
     .unwrap();
-    assert!(
-        message.contains(&format!(", usage log {})", log.display())),
-        "{message}"
+    let about = format!(
+        "(version {}, config {}, usage log {})",
+        env!("CARGO_PKG_VERSION"),
+        dir.join("wye.toml").display(),
+        log.display()
     );
+    assert!(message.ends_with(&about), "{message}");
     let record: serde_json::Value = serde_json::from_str(&record).unwrap();
     assert_eq!(record["event"], "request");
     assert_eq!(record["v"], 3);
@@ -614,7 +615,8 @@ async fn a_hanging_collector_doesnt_spoil_a_clean_stop() {
     let collector = wye_testkit::spawn_upstream(hang, None, None).await;
     let dir = TempDir::new("hanging-collector");
     let telemetry = format!("[telemetry]\notlp_endpoint = \"http://{collector}\"\n");
-    let mut running = serve_by(wye(), &dir, upstream, &telemetry, &[]);
+    let to_stdout = ["--usage-log", "-"];
+    let mut running = serve_by(wye(), &dir, upstream, &telemetry, &to_stdout);
     let (said, log) = tokio::task::spawn_blocking(move || {
         let mut said = running.stderr_lines();
         let addr = listens_on(&said.next().unwrap());

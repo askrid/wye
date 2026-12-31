@@ -81,4 +81,4 @@ ENTRYPOINT ["/usr/local/bin/wye"]
 # The config is named, so that a missing one is an error. Without it the
 # gateway would serve only the container's own programs.
 ENV WYE_HOME=/etc/wye
-CMD ["serve", "-c", "/etc/wye/wye.toml"]
+CMD ["serve", "-c", "/etc/wye/wye.toml", "--usage-log", "-"]

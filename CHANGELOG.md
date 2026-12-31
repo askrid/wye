@@ -18,6 +18,7 @@
 - Breaking, config: the default address is `127.0.0.1:9930`. Port 8080, the old one, is popular with development servers. If your agents' settings name it, change it there, or keep it with `listen = "127.0.0.1:8080"` under `[server]`. `wye run` reads the address from the config.
 - Breaking, config: `provider_key = "caller"` takes the place of `forward_caller_credential = true`. Only a provider with a `base_url` needs it. Such an entry can now stand beside others for the same API, if they serve other models.
 - Breaking, CLI: the variable `WYE_CONFIG` is gone. Name the config with `-c`, or its folder with `WYE_HOME`.
+- Breaking, CLI: `wye serve` keeps the usage log in `~/.wye/usage.jsonl`, where `wye report` looks for it. `--usage-log -` prints the lines, which used to be the default. The container image still prints them.
 - `wye doctor` finds a wrong `base_url`, if the provider answers 404 there. It sends an empty request without a key to the API itself, no longer to the start of the address. No model runs.
 - `/v1/models` can be read by clients of OpenAI's API too, and each model has a `display_name`.
 - Breaking: `[upgrade_check]` and `wye explain --target-model` refuse a model that Wye has no rules for, and say which it knows. Such a model used to look as if it took every request, a mistyped name too.
