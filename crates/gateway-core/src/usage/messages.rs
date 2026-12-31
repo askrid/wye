@@ -99,6 +99,7 @@ impl MessagesUsageScanner {
                 Ok(delta) => {
                     if let Some(raw) = delta.usage {
                         self.saw_delta = true;
+                        record_model(&mut self.model, raw.fallback_model());
                         raw.merge_into(&mut self.usage);
                     }
                 }

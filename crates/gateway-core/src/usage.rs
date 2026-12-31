@@ -71,9 +71,10 @@ pub struct Usage {
     /// Cache writes for the longer one, an hour at Anthropic and 12 at
     /// OpenAI, when reported.
     pub cache_creation_long_tokens: Option<u64>,
-    /// The response used something billed outside token prices: per-use
-    /// server tools (`server_tool_use`) or OpenAI's hosted tools, or a
-    /// service tier or speed other than standard.
+    /// The response used something that token prices or these counts leave
+    /// out: per-use server tools (`server_tool_use`) or OpenAI's hosted
+    /// tools, a service tier or speed other than standard, US-only inference,
+    /// or model calls that only `usage.iterations` reports.
     pub unpriced: bool,
 }
 

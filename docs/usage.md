@@ -121,13 +121,16 @@ A cost covers tokens at the list prices you entered. When Wye can't price all of
 - cache tokens without a price in the config
 - web search and other tools the provider bills per use
 - fast mode, and any service tier but the standard one
+- US-only inference at Anthropic, which [costs 1.1 times as much](https://platform.claude.com/docs/en/manage-claude/data-residency#pricing)
+- tokens that Anthropic only reports per iteration, which are those of compaction on its side, of the advisor tool, and of a model that refused before another answered
 
-Wye doesn't notice some others, so a cost that looks complete can be too low:
+Wye 0.2 calls a cost complete when one of the last two is missing, or what OpenAI charges for writing to the cache, from GPT-5.6 on.
 
-- US-only inference at Anthropic, which costs 1.1 times as much
-- tokens that Anthropic only reports per iteration, which are those of compaction on its side and of the advisor tool
-- in Wye 0.2, what OpenAI charges for writing to the cache, from GPT-5.6 on
-- OpenAI's regional processing, which [adds 10%](https://developers.openai.com/api/docs/pricing) for models released since March 5, 2026
+Wye can't see these, so a cost that looks complete can still be wrong:
+
+- OpenAI's regional processing [adds 10%](https://developers.openai.com/api/docs/pricing) for models released since March 5, 2026
+- OpenAI bills a shell in its own container by time
+- Anthropic [doesn't bill some refusals](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/pricing) that come before any output, though it reports their tokens
 
 ## The log file
 

@@ -70,6 +70,59 @@ pub(super) struct RawUsage<'a> {
     service_tier: Option<Text<'a>>,
     #[serde(borrow)]
     speed: Option<Text<'a>>,
+    #[serde(borrow)]
+    inference_geo: Option<Text<'a>>,
+    #[serde(borrow)]
+    iterations: Option<Iterations<'a>>,
+}
+
+/// `usage.iterations`, the model calls behind an answer. The counts beside it
+/// leave some of them out.
+#[derive(Default)]
+struct Iterations<'a> {
+    /// There was a call besides the ordinary ones: a compaction, the advisor,
+    /// or another model after a refusal.
+    others: bool,
+    /// The model that answered after a refusal.
+    fallback: Option<Text<'a>>,
+}
+
+#[derive(Deserialize)]
+struct Iteration<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Option<Text<'a>>,
+    #[serde(borrow)]
+    model: Option<Text<'a>>,
+}
+
+impl<'de: 'a, 'a> Deserialize<'de> for Iterations<'a> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_seq(IterationsVisitor)
+    }
+}
+
+/// Reads the list without keeping it: every answer has one.
+struct IterationsVisitor;
+
+impl<'de> Visitor<'de> for IterationsVisitor {
+    type Value = Iterations<'de>;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a list of model calls")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        let mut seen = Iterations::default();
+        while let Some(call) = seq.next_element::<Iteration<'de>>()? {
+            match call.kind.as_deref() {
+                None | Some("message") => continue,
+                Some("fallback_message") => seen.fallback = call.model,
+                Some(_) => {}
+            }
+            seen.others = true;
+        }
+        Ok(seen)
+    }
 }
 
 #[derive(Deserialize)]
@@ -136,6 +189,12 @@ impl<'de> Visitor<'de> for AnyCountVisitor {
 }
 
 impl RawUsage<'_> {
+    /// The model that answered after another had refused partway through a
+    /// stream, whose first event names the one that refused.
+    pub(super) fn fallback_model(&self) -> Option<&str> {
+        self.iterations.as_ref()?.fallback.as_deref()
+    }
+
     /// Later events replace earlier counts; `message_delta` output tokens are
     /// cumulative.
     pub(super) fn merge_into(self, usage: &mut Usage) {
@@ -163,6 +222,8 @@ impl RawUsage<'_> {
         let non_standard = |v: &Option<Text<'_>>| v.as_deref().is_some_and(|v| v != "standard");
         usage.unpriced |= self.server_tool_use.is_some_and(|tools| tools.0)
             || non_standard(&self.service_tier)
-            || non_standard(&self.speed);
+            || non_standard(&self.speed)
+            || self.inference_geo.as_deref() == Some("us")
+            || self.iterations.is_some_and(|calls| calls.others);
     }
 }

@@ -210,6 +210,9 @@ fn reads_cache_write_ttls_and_flags_unpriced_extras() {
         r#""server_tool_use":{"web_search_requests":2,"note":"x","nested":{"a":1}}"#,
         r#""service_tier":"priority""#,
         r#""speed":"fast""#,
+        r#""inference_geo":"us""#,
+        r#""iterations":[{"type":"compaction","input_tokens":180000},{"type":"message"}]"#,
+        r#""iterations":[{"type":"message"},{"type":"advisor_message","model":"claude-opus-5-6"}]"#,
     ] {
         let delta = format!(
             "event: message_delta\ndata: {{\"type\":\"message_delta\",\"usage\":{{\"output_tokens\":5,{extra}}}}}\n\n"
@@ -223,6 +226,28 @@ fn reads_cache_write_ttls_and_flags_unpriced_extras() {
                  \"usage\":{\"output_tokens\":5,\"server_tool_use\":{\"web_search_requests\":0,\"x\":[1]}}}\n\n";
     let usage = scan(&[start.as_bytes(), delta.as_bytes()]).usage();
     assert!(!usage.unpriced);
+    // As most answers have it.
+    let delta = "event: message_delta\ndata: {\"type\":\"message_delta\",\
+                 \"usage\":{\"output_tokens\":5,\"inference_geo\":\"global\",\
+                 \"iterations\":[{\"type\":\"message\",\"input_tokens\":10,\"output_tokens\":5}]}}\n\n";
+    let usage = scan(&[start.as_bytes(), delta.as_bytes()]).usage();
+    assert!(!usage.unpriced);
+}
+
+/// The stream has named the model that refused by the time another answers,
+/// and the counts are the second one's.
+#[test]
+fn after_a_fallback_the_model_is_the_one_that_answered() {
+    let start = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-fable-5\",\
+                 \"usage\":{\"input_tokens\":535,\"output_tokens\":1}}}\n\n";
+    let delta = "event: message_delta\ndata: {\"type\":\"message_delta\",\
+                 \"usage\":{\"input_tokens\":412,\"output_tokens\":264,\"iterations\":[\
+                 {\"type\":\"message\",\"model\":\"claude-fable-5\",\"input_tokens\":535,\"output_tokens\":0},\
+                 {\"type\":\"fallback_message\",\"model\":\"claude-opus-4-8\",\"input_tokens\":412,\"output_tokens\":264}]}}\n\n";
+    let s = scan(&[start.as_bytes(), delta.as_bytes()]);
+    assert_eq!(s.model(), Some("claude-opus-4-8"));
+    assert_eq!(s.usage().input_tokens, Some(412));
+    assert!(s.usage().unpriced, "the refused attempt may be billed too");
 }
 
 #[test]

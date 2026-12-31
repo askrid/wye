@@ -24,6 +24,7 @@
 - `wye report` cuts the ids of sessions and prompts where they differ, no longer always after eight characters.
 - On the OpenAI APIs, a chunked request of exactly `max_request_body_bytes` got around the output limit if it didn't say its own maximum. Now it's refused like any other.
 - An error in the config gives the number of the line and the setting, and no longer the line itself. A key pasted in the wrong place used to end up in the message log that way.
+- A cost is `partial` when it leaves out US-only inference at Anthropic, or the tokens of compaction, the advisor tool or a model that refused before another answered. It used to look complete. After such a refusal, the log has the model that answered.
 - After a failed write to the usage log, such as on a full disk, Wye goes on with the next records, and its messages say what happened. It used to write no more until a restart, and said nothing.
 - If you move or delete the usage log, Wye starts a new one. It used to go on writing to the old file.
 - Breaking: with a provider key, a caller can no longer name the workspace that pays (`anthropic-workspace-id`), and answers don't show it. `workspace_id` sets it, now for `anthropic` and `bedrock` too.
