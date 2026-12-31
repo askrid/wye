@@ -68,7 +68,7 @@ Everything else is passed on byte for byte. Adding to this list is a design deci
 - `model`, for an alias or a provider's `model_prefix`. The new name replaces the old one in place, and `content-length` follows. For Vertex AI, the name moves to the address and `anthropic_version` takes its place.
 - The address, `host`, and headers that concern only one connection.
 - `accept-encoding` becomes `identity`. Anthropic would otherwise answer with Brotli, which hides the token counts. An answer gets 10 to 30 KB larger that way. Unpacking a copy would cost about as much CPU per event as everything else together.
-- The credential. With a provider key, Wye puts it in place of the caller's, and a provider without a key gets no credential. It also drops the headers that choose who pays, adds the config's `workspace_id`, and takes the headers that name your account out of the answer.
+- The credential. With a provider key, Wye puts it in place of the caller's, and a provider without a key gets no credential. It also drops the headers that choose who pays and the beta of a login, adds the config's `workspace_id`, and takes the headers that name your account out of the answer.
 - Cookies, and what a proxy in front of Wye adds about the caller, are dropped too with a provider key. `is_proxys` in `upstream.rs` lists the names.
 
 ### What Wye doesn't read
@@ -168,7 +168,7 @@ If a request used something without a price, such as a tool billed by use, its c
 These come from its [guide for gateways](https://code.claude.com/docs/en/llm-gateway-protocol), which changes with the client. Tests hold them.
 
 - Its URL ends in `?beta=true`, and the query string is passed on.
-- All `anthropic-*` headers and body fields stay as they are. A beta header belongs to a field, and dropping one of the two breaks the next release.
+- All `anthropic-*` headers and body fields stay as they are, except the beta of a login that Wye replaces. Bedrock and Vertex AI refuse that one. The others belong to a field, and dropping one of the two breaks the next release.
 - So do `retry-after`, `x-should-retry` and the rate limit headers in an answer. Claude Code stops trying if `retry-after` is over 60.
 - Every event is passed on, `ping` included. A stream that ends before `message_stop` counts as broken.
 - The first block of `system` names the client, and Anthropic removes it by its position. Nothing may go in front of it.
@@ -187,8 +187,6 @@ From its source, at `970111f`:
 ### Other agents
 
 Most [other agents](coding-agents.md#what-the-log-says) name their session in a header of their own. `usage_log/agent.rs` lists these headers, and Wye looks for all of them on every API. The first that has a value counts. For a subagent of OpenCode or Kilo Code that's `x-parent-session-id`, the session that started it. Copilot CLI has its session only in the body, as `prompt_cache_key`, and Wye would have to hold back a request to find it.
-
-Several agents first ask for paths that Wye doesn't have, such as `/props` or `/api/tags`, and go on after the 404.
 
 ## What differs between providers
 

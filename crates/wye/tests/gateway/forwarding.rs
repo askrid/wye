@@ -77,6 +77,56 @@ async fn the_callers_own_login_goes_on_as_it_came() {
     assert!(headers.get("x-api-key").is_none());
 }
 
+/// Claude Code names the beta of its claude.ai login in every request. Bedrock
+/// and Vertex AI refuse one with it, and Claude Code doesn't leave it out then.
+#[tokio::test]
+async fn the_beta_of_a_login_goes_with_the_login() {
+    let (handler, mut rx) = recording(|seen| seen.headers);
+    let keyed = Harness::provider_key(handler.clone()).await;
+    let passthrough = Harness::passthrough(handler).await;
+    for (sent, left) in [
+        (
+            vec!["one-2025-01-01,oauth-2025-04-20,two"],
+            "one-2025-01-01,two",
+        ),
+        (vec!["one-2025-01-01, oauth-2025-04-20"], "one-2025-01-01"),
+        (
+            vec!["one-2025-01-01", "oauth-2025-04-20, two"],
+            "one-2025-01-01,two",
+        ),
+        (vec!["oauth-2025-04-20"], ""),
+        // These say nothing about a login, and stay as they came.
+        (
+            vec!["one-2025-01-01, not-oauth-2025"],
+            "one-2025-01-01, not-oauth-2025",
+        ),
+    ] {
+        let request = || {
+            let request = Request::post("/v1/messages");
+            let request = request.header("authorization", "Bearer sk-ant-oat01-login");
+            sent.iter().fold(request, |request, betas| {
+                request.header("anthropic-beta", *betas)
+            })
+        };
+        let betas = |headers: &HeaderMap| {
+            let lists = headers.get_all("anthropic-beta").iter();
+            lists
+                .map(|list| list.to_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        read_body(keyed.send(request(), "{}").await).await;
+        let seen = betas(&rx.recv().await.unwrap());
+        let left = [left].into_iter().filter(|left| !left.is_empty());
+        assert_eq!(seen, left.collect::<Vec<_>>(), "{sent:?}");
+        read_body(passthrough.send(request(), "{}").await).await;
+        assert_eq!(
+            betas(&rx.recv().await.unwrap()),
+            sent,
+            "with the login itself"
+        );
+    }
+}
+
 /// A proxy in front of Wye says who the caller is and where they came from,
 /// and one that signs people in adds their tokens.
 #[tokio::test]

@@ -11,9 +11,10 @@
 //! - the URI and `host`, for the upstream's;
 //! - hop-by-hop headers, removed;
 //! - `accept-encoding`, always `identity`;
-//! - the credential headers, and those that choose what a key bills
-//!   (`anthropic-workspace-id`, `openai-organization`, `openai-project`),
-//!   unless the caller's own credential goes on;
+//! - the credential headers, those that choose what a key bills
+//!   (`anthropic-workspace-id`, `openai-organization`, `openai-project`), and
+//!   the beta of a login ([`drop_login_beta`]), unless the caller's own
+//!   credential goes on;
 //! - cookies, and what a proxy in front of Wye added ([`is_proxys`]),
 //!   unless the caller's own credential goes on;
 //! - `anthropic-workspace-id`, for the config's `workspace_id`;
@@ -81,6 +82,7 @@ type UpstreamClient = Client<
 const WORKSPACE_ID: HeaderName = HeaderName::from_static("anthropic-workspace-id");
 const OPENAI_ORGANIZATION: HeaderName = HeaderName::from_static("openai-organization");
 const OPENAI_PROJECT: HeaderName = HeaderName::from_static("openai-project");
+const ANTHROPIC_BETA: HeaderName = HeaderName::from_static("anthropic-beta");
 /// Response headers that name the account of the provider key: the
 /// operator's, which a gateway token's holder has no business knowing. In
 /// passthrough the account is the caller's own, so they stay.
@@ -267,6 +269,7 @@ impl Upstream {
             ] {
                 parts.headers.remove(name);
             }
+            drop_login_beta(&mut parts.headers);
             let names = parts.headers.keys().filter(|name| is_proxys(name.as_str()));
             for name in names.cloned().collect::<Vec<_>>() {
                 parts.headers.remove(name);
@@ -353,6 +356,26 @@ fn mark_credentials_sensitive(headers: &mut HeaderMap) {
             }
         }
     }
+}
+
+/// Takes the beta of a login out of `anthropic-beta`. It means nothing without
+/// the login, and Bedrock and Vertex AI refuse a request that has it. Claude
+/// Code asks again without a beta that a provider refuses, but keeps this one.
+fn drop_login_beta(headers: &mut HeaderMap) {
+    let is_logins = |beta: &&str| beta.starts_with("oauth-");
+    let lists = headers.get_all(ANTHROPIC_BETA);
+    let betas = || {
+        let lists = lists.iter().filter_map(|list| list.to_str().ok());
+        lists.flat_map(|list| list.split(',')).map(str::trim)
+    };
+    if !betas().any(|beta| is_logins(&beta)) {
+        return;
+    }
+    let rest: Vec<_> = betas().filter(|beta| !is_logins(beta)).collect();
+    match HeaderValue::from_str(&rest.join(",")) {
+        Ok(rest) if !rest.is_empty() => headers.insert(ANTHROPIC_BETA, rest),
+        _ => headers.remove(ANTHROPIC_BETA),
+    };
 }
 
 fn strip_hop_by_hop(headers: &mut HeaderMap) {
