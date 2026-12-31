@@ -19,7 +19,6 @@ use hyper_util::{
 use tokio::{
     io::AsyncWrite,
     net::{TcpListener, TcpStream},
-    sync::{OwnedSemaphorePermit, Semaphore},
     task::JoinSet,
 };
 
@@ -109,14 +108,11 @@ pub async fn serve(
     http.max_buf_size(MAX_CONNECTION_BUFFER);
     // Owns every connection task; aborted after the grace period.
     let mut connections = JoinSet::new();
-    // One permit per open connection, released when its task ends.
-    let slots = Arc::new(Semaphore::new(gateway.max_connections));
     // Set once the connections that wait for a request are being closed.
     let stopping = Arc::new(AtomicBool::new(false));
     // `connections` is an argument, not a capture, so `accept_until` can also
     // reap from it. Returns whether to pause.
     let accept = |connections: &mut JoinSet<_>,
-                  slot: OwnedSemaphorePermit,
                   accepted: std::io::Result<(TcpStream, SocketAddr)>| {
         // Accept errors (file descriptor exhaustion, say) are transient: they
         // must not stop the server.
@@ -140,20 +136,16 @@ pub async fn serve(
             async move { Ok::<_, Infallible>(gateway.handle(req, &log).await) }
         });
         // Watched by `graceful` so shutdown can ask it to finish its current request.
-        let connection = graceful.watch(http.serve_connection(io, service));
-        connections.spawn(async move {
-            let served = connection.await;
-            drop(slot);
-            served
-        });
+        connections.spawn(graceful.watch(http.serve_connection(io, service)));
         false
     };
 
-    accept_until(&listener, &slots, &mut connections, &accept, shutdown).await;
+    let most = gateway.max_connections;
+    accept_until(&listener, most, &mut connections, &accept, shutdown).await;
     gateway.start_draining();
     tokio::pin!(stop_now);
     let drain = tokio::time::timeout(gateway.drain_delay, &mut stop_now);
-    let drained = accept_until(&listener, &slots, &mut connections, &accept, drain).await;
+    let drained = accept_until(&listener, most, &mut connections, &accept, drain).await;
 
     drop(listener);
     stopping.store(true, Ordering::Relaxed);
@@ -177,34 +169,22 @@ pub async fn serve(
 }
 
 /// Serves `listener` with `accept` until `stop` resolves, whose output it
-/// returns, reaping finished connections so the set stays as large as the
-/// live ones. A connection is accepted only with one of `slots`, which its
-/// task holds.
+/// returns. It reaps finished connections, so that the set is as large as the
+/// live ones, and accepts none while there are `most` of them.
 async fn accept_until<T: 'static, S>(
     listener: &TcpListener,
-    slots: &Arc<Semaphore>,
+    most: usize,
     connections: &mut JoinSet<T>,
-    accept: &impl Fn(
-        &mut JoinSet<T>,
-        OwnedSemaphorePermit,
-        std::io::Result<(TcpStream, SocketAddr)>,
-    ) -> bool,
+    accept: &impl Fn(&mut JoinSet<T>, std::io::Result<(TcpStream, SocketAddr)>) -> bool,
     stop: impl Future<Output = S>,
 ) -> S {
     tokio::pin!(stop);
-    // Cancel safety: a slot dropped before its accept returns is released,
-    // and `acquire_owned`, `accept`, and `join_next` lose nothing when
-    // another branch wins; a pause delays the other branches by at most
-    // ACCEPT_ERROR_PAUSE.
+    // Cancel safety: `accept` and `join_next` lose nothing when another branch
+    // wins; a pause delays the other branches by at most ACCEPT_ERROR_PAUSE.
     loop {
         tokio::select! {
-            accepted = async {
-                // The semaphore is never closed, so this waits for a slot.
-                let slot = Arc::clone(slots).acquire_owned().await;
-                (slot, listener.accept().await)
-            } => {
-                let (Ok(slot), accepted) = accepted else { return stop.await };
-                if accept(connections, slot, accepted) {
+            accepted = listener.accept(), if connections.len() < most => {
+                if accept(connections, accepted) {
                     tokio::time::sleep(ACCEPT_ERROR_PAUSE).await;
                 }
             },
