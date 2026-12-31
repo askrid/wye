@@ -1,4 +1,4 @@
-# <img src="site/assets/icon-wye.svg" alt="" width="36" align="absmiddle"> Wye
+# <img src="site/assets/icon-pipe.svg" alt="" width="36" align="absmiddle"> Wye
 
 [![ci](https://img.shields.io/github/actions/workflow/status/askrid/wye/ci.yml?branch=main&label=ci)](https://github.com/askrid/wye/actions/workflows/ci.yml) [![release](https://img.shields.io/github/v/release/askrid/wye)](https://github.com/askrid/wye/releases) [![license](https://img.shields.io/github/license/askrid/wye)](LICENSE)
 

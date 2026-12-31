@@ -23,15 +23,16 @@
      there 153 ms after the press and not 253, and nothing is loaded that is
      not opened. On hover it would be 142 ms, and pages nobody opens. -->
 <script type="speculationrules">{"prefetch":[{"where":{"href_matches":"/*"},"eagerness":"conservative"}]}</script>
-<!-- The PNG comes last: browsers take the last icon they can draw, and Safari
-     26 and later did not show an SVG. It is made from the SVG, the joint of a
-     wye that runs off a black tile, with `rsvg-convert -w 32 -h 32`. The one
-     for the home screen of a phone is larger and has more lines, and was drawn
-     once with the shaders of pipes.js. Browsers keep an icon long after it
-     changes, so give a changed one a new name. -->
-<link rel="icon" href="assets/icon-wye.svg" type="image/svg+xml">
-<link rel="icon" href="assets/icon-wye-32.png" sizes="32x32" type="image/png">
-<link rel="apple-touch-icon" href="assets/icon-wye-180.png">
+<!-- The icon is the outline of a wye, as the threads have it at the end of the
+     page. The PNG comes last: browsers take the last icon they can draw, and
+     Safari 26 and later did not show an SVG. It is made from the SVG with
+     `rsvg-convert -w 32 -h 32`, and the one for the home screen of a phone
+     with `rsvg-convert -w 140 -h 140` and a black border of 20 pixels, because
+     a phone cuts the corners. Browsers keep an icon long after it changes, so
+     give a changed one a new name. -->
+<link rel="icon" href="assets/icon-pipe.svg" type="image/svg+xml">
+<link rel="icon" href="assets/icon-pipe-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="assets/icon-pipe-180.png">
 </head>
 <body>
 <header>
