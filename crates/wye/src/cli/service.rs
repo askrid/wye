@@ -24,7 +24,7 @@ use super::{
 };
 use crate::{
     Gateway, Proxy, Resources, proxy,
-    startup::{cannot_listen, env_secrets, runs_a_command},
+    startup::{asks_others, cannot_listen, env_secrets},
     utc,
 };
 
@@ -116,14 +116,14 @@ pub struct Start<'a, E> {
 
 impl<'a, E: Env> Start<'a, E> {
     /// Checks everything that would keep the gateway from starting, while the
-    /// old one still runs. Only looking, it runs no command of the config.
+    /// old one still runs. Only looking, it waits for nobody else.
     pub fn new(env: &'a E, only_look: bool) -> Result<Self, String> {
         let service = Service::new(env)?;
         let installed = service.installed()?;
         let found = Found::home(env)?;
         let begun = Instant::now();
         check(&found, Proxy::from_env(env)?, only_look)?;
-        // The gateway runs the config's commands too before it listens.
+        // Before the gateway listens, it does all of this too.
         let wait = START_WAIT + 2 * begun.elapsed();
         let server = &found.config.server;
         let program = std::env::current_exe()
@@ -218,8 +218,8 @@ impl<'a, E: Env> Start<'a, E> {
 /// Whether the gateway can start in the background with this config, as far
 /// as that can be told before it listens: every file is usable, no secret
 /// comes from the environment, and this machine has the address. With
-/// `only_look`, the files and keys of a config that names a command aren't
-/// tried, since it may take a while, or ask its owner for a password.
+/// `only_look`, the files and keys of a config that depends on more than its
+/// files aren't tried ([`asks_others`]).
 fn check(found: &Found, proxy: Option<Arc<Proxy>>, only_look: bool) -> Result<(), String> {
     let config = &found.config;
     let variables = env_secrets(config);
@@ -232,8 +232,8 @@ fn check(found: &Found, proxy: Option<Arc<Proxy>>, only_look: bool) -> Result<()
             names.join(" and ")
         )));
     }
-    if !(only_look && runs_a_command(config)) {
-        let resources = found.named(Resources::resolve(config, found.dir(), proxy))?;
+    if !(only_look && asks_others(config)) {
+        let resources = found.named(Resources::resolve(config, found.dir(), proxy, None))?;
         found.named(Gateway::new(config, resources))?;
     }
     // On any port, since a gateway that runs has the config's.
@@ -461,18 +461,22 @@ mod tests {
         }
     }
 
-    /// It may ask for a password, or take a while.
+    /// A command may ask for a password, and an identity provider be out of
+    /// reach.
     #[test]
-    fn a_command_runs_before_a_start_and_not_for_a_look() {
-        let dir = wye_testkit::TempDir::new("service-command");
-        let checked = |command: &str, only_look| {
+    fn others_are_asked_before_a_start_and_not_for_a_look() {
+        let dir = wye_testkit::TempDir::new("service-asks");
+        let with_config = |text: &str, only_look| {
             let path = dir.join("wye.toml");
+            std::fs::write(&path, text).unwrap();
+            check(&Found::at(path)?, None, only_look)
+        };
+        let checked = |command: &str, only_look| {
             let text = format!(
                 "[[upstreams]]\nprovider = \"anthropic\"\n\
                  provider_key = {{ command = \"{command}\" }}\n"
             );
-            std::fs::write(&path, text).unwrap();
-            check(&Found::at(path)?, None, only_look)
+            with_config(&text, only_look)
         };
         assert_eq!(checked("touch ran; echo sk-test", true), Ok(()));
         assert!(!dir.join("ran").exists());
@@ -482,5 +486,17 @@ mod tests {
         let expected = "wye.toml: upstreams \"anthropic\": provider_key: the command failed \
                         (exit status: 4)";
         assert!(why.ends_with(expected), "{why}");
+
+        std::fs::write(dir.join("key"), "sk-test").unwrap();
+        let publisher = wye_testkit::jwt::Publisher::of("no keys".to_owned());
+        let text = format!(
+            "[[upstreams]]\nprovider = \"anthropic\"\nprovider_key = {{ file = \"key\" }}\n\
+             [[auth.identity_providers]]\nissuer = \"{}\"\naudience = \"wye\"\n",
+            publisher.issuer
+        );
+        assert_eq!(with_config(&text, true), Ok(()));
+        assert_eq!(publisher.reads(), 0);
+        let why = with_config(&text, false).unwrap_err();
+        assert!(why.contains("/keys: not a JSON Web Key Set: "), "{why}");
     }
 }

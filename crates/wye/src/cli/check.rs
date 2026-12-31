@@ -2,20 +2,20 @@
 //! what to change if it doesn't.
 //!
 //! Each secret it names is checked to be present (never printed) and closed
-//! to other users, each file to parse, and each provider and the OTLP
-//! endpoint to answer over the network. A provider gets one empty `POST`
-//! without a key at the address of its API, so DNS, TCP, TLS (with the
-//! configured extra roots), HTTP, and the path are proven while no model
-//! runs and nothing is billed. With `--offline`, only what a pull request
-//! can break is checked: no secret and no network is needed. The policy
-//! tests next to the config run either way, and `--against` lists what has
-//! changed since another config. Every check runs, so one pass lists every
-//! problem.
+//! to other users, each file to parse, each identity provider to publish its
+//! keys, and each provider and the OTLP endpoint to answer over the network.
+//! A provider gets one empty `POST` without a key at the address of its API,
+//! so DNS, TCP, TLS (with the configured extra roots), HTTP, and the path are
+//! proven while no model runs and nothing is billed. With `--offline`, only
+//! what a pull request can break is checked: no secret and no network is
+//! needed. The policy tests next to the config run either way, and
+//! `--against` lists what has changed since another config. Every check runs,
+//! so one pass lists every problem.
 
 use std::{path::Path, sync::Arc, time::Instant};
 
 use gateway_core::{
-    config::{Config, ProviderKey, Secret, Upstream},
+    config::{Config, KeySource, ProviderKey, Secret, Upstream},
     route::RouteId,
 };
 use http::{Method, Request, StatusCode, Uri};
@@ -23,15 +23,15 @@ use http::{Method, Request, StatusCode, Uri};
 use super::{
     Env, Error, Exit,
     args::Parsed,
-    client::Checker,
     emit,
     files::{Found, POLICY_TESTS_DIR},
     paint::{Paint, verdict},
     text::plural,
 };
 use crate::{
+    fetch::{self, Fetcher},
     proxy::Proxy,
-    startup::{open_to_others, otlp_headers, upstream_auth, upstream_roots, verifier},
+    startup::{issuer_keys, open_to_others, otlp_headers, upstream_auth, upstream_roots},
     utc,
 };
 
@@ -51,14 +51,17 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
     let found = Found::new(parsed, env)?;
     let (config, dir) = (&found.config, found.dir());
     let mut checks = vec![Ok(found.shown(env))];
-    checks.extend(key_sets(config, dir));
-    if !parsed.flag("offline") {
+    if parsed.flag("offline") {
+        let in_files = |keys: &KeySource| matches!(keys, KeySource::File(_));
+        checks.extend(key_sets(config, dir, None, in_files));
+    } else {
         let proxy = Proxy::from_env(env).unwrap_or_else(|why| {
             checks.push(Err(why));
             None
         });
-        let runtime = super::current_thread().map_err(|e| e.to_string())?;
-        checks.extend(runtime.block_on(services(config, dir, proxy.as_ref())));
+        let proxy = proxy.as_ref();
+        checks.extend(key_sets(config, dir, proxy, |_| true));
+        checks.extend(fetch::block_on(services(config, dir, proxy))?);
     }
     let tests = dir.join(POLICY_TESTS_DIR);
     checks.extend(policy_tests::run(config, &tests, utc::now())?);
@@ -101,14 +104,22 @@ fn report(checks: &[Check]) -> (String, bool) {
     (out, failed == 0)
 }
 
-/// The identity providers' key sets can be read, if the config has any.
-fn key_sets(config: &Config, config_dir: &Path) -> Option<Check> {
-    let auth = config.auth.as_ref()?;
-    match verifier(config, config_dir) {
-        Ok(_) if auth.identity_providers.is_empty() => None,
-        Ok(_) => Some(Ok("auth: identity providers' key sets read".to_owned())),
-        Err(e) => Some(Err(format!("auth: {e}"))),
-    }
+/// The keys of each identity provider can be read, or at least of those that
+/// are `wanted`.
+fn key_sets(
+    config: &Config,
+    config_dir: &Path,
+    proxy: Option<&Arc<Proxy>>,
+    wanted: impl Fn(&KeySource) -> bool,
+) -> Vec<Check> {
+    let providers = config.auth.iter().flat_map(|auth| &auth.identity_providers);
+    providers
+        .filter(|provider| wanted(&provider.keys))
+        .map(|provider| match issuer_keys(provider, config_dir, proxy) {
+            Ok(_) => Ok(format!("auth: the keys of {} can be read", provider.issuer)),
+            Err(why) => Err(why.to_string()),
+        })
+        .collect()
 }
 
 /// What the gateway needs from outside, its keys and the services it sends
@@ -177,7 +188,7 @@ async fn reachable(
 ) -> Check {
     let named = |e: String| format!("{name}: {e}");
     let roots = upstream_roots(upstream, config_dir).map_err(|e| named(e.to_string()))?;
-    let checker = Checker::new(&roots, proxy.cloned()).map_err(named)?;
+    let fetcher = Fetcher::new(&roots, proxy.cloned()).map_err(named)?;
     // Some services have only one of the OpenAI API's endpoints.
     let paths: &[&str] = match upstream.provider.route() {
         RouteId::Anthropic => &["/messages"],
@@ -187,7 +198,7 @@ async fn reachable(
     for path in paths {
         url = format!("{}{path}", upstream.api_url());
         let uri = url.parse().map_err(|e| format!("{name}: {url}: {e}"))?;
-        let (status, reached) = answer(&checker, Method::POST, uri).await.map_err(named)?;
+        let (status, reached) = answer(&fetcher, Method::POST, uri).await.map_err(named)?;
         if status != StatusCode::NOT_FOUND {
             return Ok(format!(
                 "{name}: {reached} (answered {}; any status but 404 will do)",
@@ -216,8 +227,8 @@ async fn collector(
         .filter_map(|upstream| upstream_roots(upstream, config_dir).ok())
         .flatten()
         .collect();
-    let checker = Checker::new(&roots, proxy.cloned()).map_err(named)?;
-    let (status, reached) = answer(&checker, Method::HEAD, uri.clone())
+    let fetcher = Fetcher::new(&roots, proxy.cloned()).map_err(named)?;
+    let (status, reached) = answer(&fetcher, Method::HEAD, uri.clone())
         .await
         .map_err(named)?;
     Ok(format!(
@@ -228,18 +239,18 @@ async fn collector(
 
 /// The status of `method uri`, and how it was reached.
 async fn answer(
-    checker: &Checker,
+    fetcher: &Fetcher,
     method: Method,
     uri: Uri,
 ) -> Result<(StatusCode, String), String> {
     let started = Instant::now();
     let request = Request::builder().method(method).uri(uri.clone());
-    let answer = checker
-        .ask(request)
+    let answer = fetcher
+        .fetch(request)
         .await
         .map_err(|why| format!("{uri} unreachable: {why}"))?;
     let ms = started.elapsed().as_millis();
-    let through = checker.proxy_to(&uri);
+    let through = fetcher.proxy_to(&uri);
     let through = through.map_or(String::new(), |proxy| format!(" through {proxy}"));
     Ok((
         answer.status(),

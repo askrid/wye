@@ -7,6 +7,7 @@ mod auth;
 pub mod cli;
 mod discovery;
 mod failover;
+mod fetch;
 mod gateway;
 mod gauge;
 mod idle;

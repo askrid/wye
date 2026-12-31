@@ -41,7 +41,7 @@ fn a_token_of_the_config_is_its_owners_and_has_its_limits() {
     };
     // Two of one name, as while an old one is exchanged for a new one.
     let tokens = vec![entry("alice", "wye_a"), bot, entry("alice", "wye_a2")];
-    let v = Verifier::new(&auth(tokens, Vec::new()), Vec::new()).unwrap();
+    let v = Verifier::new(&auth(tokens, Vec::new()), None);
     for token in ["wye_a", "wye_a2"] {
         let alice = v.verify(token, NOW).unwrap();
         assert_eq!(&*alice.subject, "alice");

@@ -52,8 +52,6 @@ Register Claude Code with the service as [Anthropic's guide](https://code.claude
 [[auth.identity_providers]]
 issuer = "https://acme.okta.com"
 audience = "0oa1b2c3d4"      # the client ID Okta gave Claude Code
-algorithm = "RS256"
-jwks_file = "okta.jwks"      # Okta's public keys, saved next to the config
 subject_claim = "email"      # the name in the log; the default is `sub`
 ```
 
@@ -76,9 +74,11 @@ And put the address and the sign-in into Claude Code's managed settings on every
 
 Everyone then runs plain `claude`. Someone who loses their company account loses the gateway as well, once their last ID token runs out. [Okta](https://developer.okta.com/docs/api/openapi/okta-oauth/guides/overview) and [Entra ID](https://learn.microsoft.com/en-us/entra/identity-platform/configurable-token-lifetimes) make ID tokens for an hour unless you change that.
 
-The address of the public keys is the `jwks_uri` in the service's `/.well-known/openid-configuration`. Save them as `okta.jwks`, next to the config.
+Wye reads the service's public keys at the address in `issuer` when it starts, and again every five minutes, so the service can change its keys without you. If the service doesn't answer later on, the keys that Wye has stay in use. Without any, the gateway doesn't start.
 
-Wye never fetches these keys. When the service signs with a new key, requests get a 401 until you save the file again, so have a scheduled job do that with `curl -fsS -o okta.jwks <jwks_uri>`. (Wye 0.2 also needs a restart then.) I have tested this with keys of my own, but not yet with a real sign-in service.
+If Wye can't reach the service, or if the service's certificate comes from a CA of your company, save the keys in a file next to the config and name it in `jwks_file`. Their address is the `jwks_uri` in the service's `/.well-known/openid-configuration`. When the service signs with a new key, requests get a 401 until you save the file again. Wye 0.2 needs such a file for every service, with `algorithm = "RS256"` next to it, and a restart when the file changes.
+
+I have tested this with keys of my own, but I haven't signed in with a real service yet. I have only checked that Wye can read the keys of Okta, Entra ID, Auth0, Google, GitHub, GitLab.com and Buildkite.
 
 ## GitHub Actions
 
@@ -88,8 +88,6 @@ A workflow can use the token GitHub gives it, so the repository holds no secret:
 [[auth.identity_providers]]
 issuer = "https://token.actions.githubusercontent.com"
 audience = "wye"
-algorithm = "RS256"
-jwks_file = "github.jwks"
 subject_claim = "repository"
 
 [[auth.identity_providers.grants]]
@@ -100,7 +98,7 @@ models = ["claude-sonnet-*", "claude-haiku-*"]
 
 Never leave out the grant. GitHub signs such a token for any workflow in any repository, so without it all of GitHub could use your key. From Wye 0.3 on, the gateway doesn't start without it.
 
-Save GitHub's keys from `https://token.actions.githubusercontent.com/.well-known/jwks` as `github.jwks`. GitHub's own runners reach your gateway over the internet, so if it isn't open to that, use runners of your own.
+GitHub's own runners reach your gateway over the internet, so if it isn't open to that, use runners of your own. Wye 0.2 also needs `algorithm = "RS256"` and [GitHub's keys in a file](#signing-in-with-company-accounts).
 
 In the workflow, Claude Code runs a small script whenever it needs a fresh token:
 
@@ -175,11 +173,11 @@ If the config is in a repository, CI can check a change to it before anyone merg
 
 ```bash
 git fetch origin main
-git worktree add --detach ../main FETCH_HEAD
-wye check --offline -c wye.toml --against ../main/wye.toml
+git show FETCH_HEAD:wye.toml > old.toml
+wye check --offline -c wye.toml --against old.toml
 ```
 
-`wye check` runs the [policy tests](commands.md#wye-check) next to the config, each a request with the answer the gateway should give. `--against` lists every setting that differs from the config on `main`, which needs a checkout of its own because its `.jwks` files are read from the folder it's in. The command exits with 1 if a test fails, and with 3 if the change lets anyone do more, or sends requests or usage records to an address that got none before. Wye 0.2 has `wye policy-test` and `wye policy-diff` for this.
+`wye check` runs the [policy tests](commands.md#wye-check) next to the config, each a request with the answer the gateway should give. `--against` lists every setting that differs from the config on `main`. If the config names a `jwks_file`, compare it with a checkout of `main` in another folder, because Wye looks for that file next to each config. The command exits with 1 if a test fails, and with 3 if the change lets anyone do more, or sends requests or usage records to an address that got none before. Wye 0.2 has `wye policy-test` and `wye policy-diff` for this.
 
 Someone should still read every change to this file. A line that begins with `changes:` can matter too, though the exit status stays 0. Another `provider_key` or `workspace_id` decides who pays, a `provider_key` can be a command that runs on the gateway's machine, and whoever made the certificates in a `ca_file` can read the traffic. For `[[aliases]]`, `[pricing]` and the other optional sections, `wye check` says that they differ, but not how.
 

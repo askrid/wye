@@ -302,3 +302,43 @@ async fn an_endpoint_that_never_answers_is_unreachable() {
         "{report}"
     );
 }
+
+#[test]
+fn the_keys_of_each_identity_provider_are_read() {
+    use wye_testkit::jwt::{IdpKey, Publisher, jwks};
+
+    let key = IdpKey::rs256();
+    let publisher = Publisher::of(jwks(&[(&key, "a")]));
+    let issuer = &publisher.issuer;
+    let dir = wye_testkit::TempDir::new("check-issuer-keys");
+    std::fs::write(dir.join("idp.jwks"), jwks(&[(&key, "a")])).unwrap();
+    let config = Config::from_toml_str(&format!(
+        "[[upstreams]]\nprovider = \"anthropic\"\nprovider_key = {{ env = \"UNUSED\" }}\n\
+         [[auth.identity_providers]]\nissuer = \"{issuer}\"\naudience = \"wye\"\n\
+         [[auth.identity_providers]]\nissuer = \"https://idp.example\"\naudience = \"wye\"\n\
+         jwks_file = \"idp.jwks\"\n"
+    ))
+    .unwrap();
+    let published = Ok(format!("auth: the keys of {issuer} can be read"));
+    let in_file = Ok("auth: the keys of https://idp.example can be read".to_owned());
+    let all = || key_sets(&config, &dir, None, |_| true);
+    assert_eq!(all(), [published, in_file.clone()]);
+    let offline = key_sets(&config, &dir, None, |keys| {
+        matches!(keys, KeySource::File(_))
+    });
+    assert_eq!(offline, [in_file]);
+    assert_eq!(publisher.reads(), 1);
+
+    std::fs::remove_file(dir.join("idp.jwks")).unwrap();
+    publisher.publish(None);
+    let why = [
+        format!("auth: can't read the keys of {issuer}: {issuer}/keys answered 503"),
+        "auth.identity_providers.jwks_file ".to_owned(),
+    ];
+    let all = all();
+    assert_eq!(all.len(), 2, "{all:?}");
+    for (check, why) in all.into_iter().zip(why) {
+        let error = check.unwrap_err();
+        assert!(error.starts_with(&why), "{error}");
+    }
+}

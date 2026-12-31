@@ -2,7 +2,8 @@
 //!
 //! - [`TestCa`]: a throwaway CA and a server certificate for `127.0.0.1` and
 //!   one name.
-//! - [`jwt`]: identity-provider signing keys, JWKS documents, and tokens.
+//! - [`jwt`]: identity-provider signing keys, JWKS documents, tokens, and an
+//!   identity provider that publishes its keys.
 //! - [`spawn_upstream`]: a mock upstream over plain HTTP/1.1, or over TLS with
 //!   HTTP/2 or HTTP/1.1 negotiated by ALPN, like a real provider.
 //! - [`TempDir`]: a fresh directory, removed on drop.

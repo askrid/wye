@@ -16,10 +16,11 @@ use crate::{
     policy::ModelPattern,
 };
 
+mod discovery;
 mod jwt;
 mod keys;
 
-use keys::VerifyKey;
+pub use discovery::{DiscoveryError, keys_address};
 pub use keys::{IssuerKeys, KeySetError};
 
 /// How the tokens that `wye token` makes begin, so that a person or a secret
@@ -58,12 +59,12 @@ pub enum TokenError {
     Malformed,
     /// A header `alg` other than the provider's one algorithm.
     UnsupportedAlgorithm,
-    /// No `kid`, or one that names no configured key.
+    /// `iss` is no issuer of the config.
+    WrongIssuer,
+    /// No `kid`, or one that names no key of the issuer.
     UnknownKey,
     /// The signature does not verify.
     BadSignature,
-    /// `iss` is not the key's issuer.
-    WrongIssuer,
     /// `aud` does not name the issuer's audience.
     WrongAudience,
     /// Past `exp`.
@@ -81,9 +82,9 @@ impl fmt::Display for TokenError {
             Self::Unknown => "token is not in [[auth.tokens]]",
             Self::Malformed => "token is not well formed",
             Self::UnsupportedAlgorithm => "token algorithm is not the one its issuer uses",
+            Self::WrongIssuer => "token issuer is not accepted",
             Self::UnknownKey => "token signed by an unknown key",
             Self::BadSignature => "token signature is invalid",
-            Self::WrongIssuer => "token issuer is not accepted",
             Self::WrongAudience => "token audience does not match",
             Self::Expired => "token has expired",
             Self::NotYetValid => "token is not yet valid",
@@ -137,43 +138,30 @@ pub fn hex(bytes: &[u8]) -> String {
 pub struct Verifier {
     /// Whose the config's tokens are, by their hash.
     tokens: HashMap<TokenHash, Arc<Identity>>,
-    /// Every key by its id, with the index of its provider.
-    keys: HashMap<Box<str>, (VerifyKey, usize)>,
-    providers: Vec<IdentityProvider>,
+    providers: Vec<(IdentityProvider, IssuerKeys)>,
 }
 
 impl fmt::Debug for Verifier {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Verifier")
             .field("tokens", &self.tokens.len())
-            .field("keys", &self.keys.keys().collect::<Vec<_>>())
-            .finish_non_exhaustive()
+            .field("providers", &self.providers)
+            .finish()
     }
 }
 
 impl Verifier {
-    /// `issuer_keys` holds each `auth.identity_providers` entry's parsed key
-    /// set, in order; an issuer without one accepts no token. A key id used
-    /// twice, in any two sets, is an error: a token's `kid` must name one key.
-    pub fn new(auth: &Auth, issuer_keys: Vec<IssuerKeys>) -> Result<Self, KeySetError> {
-        let mut keys = HashMap::new();
-        for (provider, set) in issuer_keys.into_iter().enumerate() {
-            for (kid, key) in set.keys {
-                if keys.contains_key(&kid) {
-                    return Err(KeySetError::DuplicateKid(kid.into()));
-                }
-                keys.insert(kid, (key, provider));
-            }
-        }
-        Ok(Self {
-            tokens: auth
-                .tokens
-                .iter()
+    /// `issuer_keys` are those of each `auth.identity_providers` entry, in
+    /// order. No token of an issuer without any is accepted.
+    pub fn new(auth: &Auth, issuer_keys: impl IntoIterator<Item = IssuerKeys>) -> Self {
+        let providers = auth.identity_providers.iter().cloned();
+        let tokens = auth.tokens.iter();
+        Self {
+            tokens: tokens
                 .map(|token| (token.sha256, Arc::new(token.identity())))
                 .collect(),
-            keys,
-            providers: auth.identity_providers.clone(),
-        })
+            providers: providers.zip(issuer_keys).collect(),
+        }
     }
 
     /// Verifies `token` at Unix time `now`, in seconds.

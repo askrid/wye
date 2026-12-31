@@ -60,13 +60,6 @@ fn tell(text: &str) {
     eprint!("{}", Paint::stderr().style(text));
 }
 
-/// A runtime for a command that makes a request or two.
-fn current_thread() -> std::io::Result<tokio::runtime::Runtime> {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-}
-
 /// A duration that runs, as [`gateway_core::duration::parse`] reads it, in
 /// seconds.
 fn duration_secs(text: &str) -> Option<u64> {

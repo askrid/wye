@@ -4,7 +4,7 @@
 use wye_testkit::jwt::{IdpKey, jwks};
 
 use super::*;
-use crate::config::{Algorithm, Grant};
+use crate::config::{Algorithm, Grant, KeySource};
 
 const ISS: &str = "https://idp.example.com";
 
@@ -13,7 +13,7 @@ fn issuer(algorithm: Algorithm, grants: Vec<Grant>) -> IdentityProvider {
         issuer: ISS.into(),
         audience: "wye-prod".into(),
         algorithm,
-        jwks_file: "idp.jwks".into(),
+        keys: KeySource::File("idp.jwks".into()),
         subject_claim: "sub".into(),
         grants,
     }
@@ -30,7 +30,7 @@ fn grant(claim: &str, value: &str, models: &[&str]) -> Grant {
 /// A verifier trusting `key` (kid `idp-1`) for `issuer`.
 fn verifier_for(key: &IdpKey, issuer: IdentityProvider) -> Verifier {
     let set = IssuerKeys::parse(jwks(&[(key, "idp-1")]).as_bytes(), issuer.algorithm).unwrap();
-    Verifier::new(&auth(Vec::new(), vec![issuer]), vec![set]).unwrap()
+    Verifier::new(&auth(Vec::new(), vec![issuer]), [set])
 }
 
 fn claims(extra: &str) -> String {
@@ -245,11 +245,10 @@ fn provider_tokens_cannot_claim_wye_policy() {
 #[test]
 fn tokens_of_the_config_and_of_providers_can_be_mixed() {
     let key = IdpKey::ed25519();
-    let set =
-        |kid: &str| IssuerKeys::parse(jwks(&[(&key, kid)]).as_bytes(), Algorithm::EdDsa).unwrap();
-    let provider = || issuer(Algorithm::EdDsa, Vec::new());
-    let both = auth(vec![entry("alice", "wye_a")], vec![provider()]);
-    let v = Verifier::new(&both, vec![set("idp-1")]).unwrap();
+    let set = IssuerKeys::parse(jwks(&[(&key, "idp-1")]).as_bytes(), Algorithm::EdDsa).unwrap();
+    let provider = issuer(Algorithm::EdDsa, Vec::new());
+    let both = auth(vec![entry("alice", "wye_a")], vec![provider]);
+    let v = Verifier::new(&both, [set]);
     let subject = |token: &str| v.verify(token, NOW).map(|i| i.subject.to_string());
     assert_eq!(subject("wye_a"), Ok("alice".into()));
     assert_eq!(
@@ -258,27 +257,49 @@ fn tokens_of_the_config_and_of_providers_can_be_mixed() {
     );
     // One that has been deleted is that, and no broken JWT.
     assert_eq!(subject("wye_b"), Err(TokenError::Unknown));
-
-    // A key id must name one key, of whichever provider.
-    let two = auth(Vec::new(), vec![provider(), provider()]);
-    assert_eq!(
-        Verifier::new(&two, vec![set("a"), set("a")]).err(),
-        Some(KeySetError::DuplicateKid("a".into()))
-    );
 }
 
+/// The tenants of Entra ID share their keys, so only `iss` tells them apart.
+/// Others could use the same key id for different keys.
 #[test]
-fn issuers_without_key_sets_accept_nothing() {
-    let key = IdpKey::es256();
+fn a_key_counts_only_for_its_own_provider() {
+    let (one, two) = (IdpKey::ed25519(), IdpKey::ed25519());
+    let set = |keys: &[(&IdpKey, &str)]| {
+        IssuerKeys::parse(jwks(keys).as_bytes(), Algorithm::EdDsa).unwrap()
+    };
+    let provider = |name: &str| IdentityProvider {
+        issuer: name.into(),
+        subject_claim: format!("{name}_user"),
+        ..issuer(Algorithm::EdDsa, Vec::new())
+    };
     let v = Verifier::new(
-        &auth(Vec::new(), vec![issuer(Algorithm::Es256, Vec::new())]),
-        Vec::new(),
-    )
-    .unwrap();
-    assert_eq!(
-        v.verify(&key.token("idp-1", &claims("")), NOW),
-        Err(TokenError::UnknownKey)
+        &auth(Vec::new(), ["a", "b", "c"].map(provider).into()),
+        [
+            set(&[(&one, "shared")]),
+            set(&[(&one, "shared"), (&two, "b-only")]),
+            set(&[(&two, "shared")]),
+        ],
     );
+    let subject = |key: &IdpKey, kid: &str, iss: &str| {
+        let claims = format!(
+            r#"{{"iss":"{iss}","aud":"wye-prod","{iss}_user":"{iss}'s","iat":{NOW},"exp":{}}}"#,
+            NOW + 600
+        );
+        let verified = v.verify(&key.token(kid, &claims), NOW);
+        verified.map(|i| i.subject.to_string())
+    };
+    assert_eq!(subject(&one, "shared", "a"), Ok("a's".into()));
+    assert_eq!(subject(&one, "shared", "b"), Ok("b's".into()));
+    assert_eq!(subject(&two, "shared", "c"), Ok("c's".into()));
+    assert_eq!(subject(&two, "b-only", "b"), Ok("b's".into()));
+    for (key, kid, iss, why) in [
+        (&two, "b-only", "a", TokenError::UnknownKey),
+        (&two, "shared", "a", TokenError::BadSignature),
+        (&one, "shared", "c", TokenError::BadSignature),
+        (&one, "shared", "d", TokenError::WrongIssuer),
+    ] {
+        assert_eq!(subject(key, kid, iss), Err(why), "{kid} for {iss}");
+    }
 }
 
 #[test]

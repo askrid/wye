@@ -502,6 +502,38 @@ fn the_gateways_key_where_callers_brought_their_own_widens() {
     );
 }
 
+/// Whichever way it changes, there may be keys that nobody has looked at.
+#[test]
+fn keys_from_another_place_are_newly_trusted() {
+    let issuer = |more: &str| {
+        let issuer = "[[auth.identity_providers]]\nissuer = \"https://idp.example\"\n\
+                      audience = \"wye\"\n";
+        config("127.0.0.1:8080", Some(&format!("{issuer}{more}")), "")
+    };
+    let in_file = issuer("jwks_file = \"idp.jwks\"\n");
+    let published = issuer("");
+    for (old, new, line) in [
+        (
+            &in_file,
+            &published,
+            "every key it publishes is trusted, not only those in a file",
+        ),
+        (
+            &published,
+            &in_file,
+            "the keys in jwks_file are trusted, not those it publishes",
+        ),
+    ] {
+        let mut diff = compare(old, new);
+        // The file isn't read, since there's nothing to compare it with.
+        let nowhere = Path::new("/nonexistent-wye-dir");
+        diff.key_sets(old, nowhere, new, nowhere).unwrap();
+        let expected = format!("widens: [[auth.identity_providers]] https://idp.example: {line}\n");
+        assert!(diff.report().starts_with(&expected), "{}", diff.report());
+    }
+    assert!(!compare(&published, &published).widens());
+}
+
 #[test]
 fn a_key_set_compares_by_its_keys() {
     use wye_testkit::jwt::{IdpKey, jwks};

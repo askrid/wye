@@ -171,35 +171,39 @@ fn validate_secret(raw: RawSecret, field: &'static str) -> Result<Secret, Config
     }
 }
 
+/// [`split_url`] of the setting `field`.
+fn parse_url(field: &'static str, url: &str) -> Result<(Scheme, Authority, String), ConfigError> {
+    split_url(url).map_err(|reason| ConfigError::InvalidUrl { field, reason })
+}
+
 /// An https URL, or an http one to a loopback host, without credentials or
 /// a query: its scheme, host, and path without a trailing slash. Secrets
 /// come from a [`Secret`], never from a URL in config, and what a
 /// request carries (a key, OTLP headers, prompts) never crosses a network
-/// in the clear. `field` names it in errors.
-fn parse_url(field: &'static str, url: &str) -> Result<(Scheme, Authority, String), ConfigError> {
-    let invalid = |reason| ConfigError::InvalidUrl { field, reason };
+/// in the clear.
+fn split_url(url: &str) -> Result<(Scheme, Authority, String), &'static str> {
     let parts = url
         .parse::<Uri>()
-        .map_err(|_| invalid("not a valid URL"))?
+        .map_err(|_| "not a valid URL")?
         .into_parts();
-    let scheme = parts.scheme.ok_or_else(|| invalid("missing scheme"))?;
+    let scheme = parts.scheme.ok_or("missing scheme")?;
     if scheme != Scheme::HTTP && scheme != Scheme::HTTPS {
-        return Err(invalid("scheme must be http or https"));
+        return Err("scheme must be http or https");
     }
-    let authority = parts.authority.ok_or_else(|| invalid("missing host"))?;
+    let authority = parts.authority.ok_or("missing host")?;
     if authority.as_str().contains('@') {
-        return Err(invalid("credentials in the URL are not allowed"));
+        return Err("credentials in the URL are not allowed");
     }
     // A port that isn't one reads as none, which would be 443.
     let port = authority.port_u16().filter(|port| *port != 0);
     if port.is_none() && authority.as_str() != authority.host() {
-        return Err(invalid("the port must be 1 to 65535"));
+        return Err("the port must be 1 to 65535");
     }
     if scheme == Scheme::HTTP && !is_loopback_host(authority.host()) {
-        return Err(invalid("plain http is allowed only for loopback hosts"));
+        return Err("plain http is allowed only for loopback hosts");
     }
     let path = match parts.path_and_query {
-        Some(pq) if pq.query().is_some() => return Err(invalid("query strings are not allowed")),
+        Some(pq) if pq.query().is_some() => return Err("query strings are not allowed"),
         Some(pq) => pq.path().trim_end_matches('/').to_owned(),
         None => String::new(),
     };

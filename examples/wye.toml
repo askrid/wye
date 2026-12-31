@@ -117,10 +117,10 @@ http_version = "auto"
 # Who makes the tokens and for whom, exactly as they say it in `iss` and `aud`.
 #issuer = "https://token.actions.githubusercontent.com"
 #audience = "wye"
-# How they are signed: `RS256`, `ES256` or `EdDSA`.
+# How they are signed: `RS256`, `ES256` or `EdDSA`. Wye 0.2 has no default.
 #algorithm = "RS256"
-# A copy of the issuer's public keys. Wye doesn't fetch them, so save the file
-# again when the issuer changes its keys.
+# A file with the issuer's public keys. If you leave it out, Wye reads them at
+# the issuer's address, at the start and every five minutes. Wye 0.2 needs it.
 #jwks_file = "github.jwks"
 # Which part of the token names the caller in the usage log. The default is
 # `sub`.

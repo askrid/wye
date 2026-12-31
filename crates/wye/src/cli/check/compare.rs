@@ -11,7 +11,7 @@ use std::{cmp::Ordering, fmt::Debug, path::Path};
 
 use gateway_core::{
     config::{
-        Auth, Config, IdentityProvider, ProviderKey, Routes, Server, Token, Upstream,
+        Auth, Config, IdentityProvider, KeySource, ProviderKey, Routes, Server, Token, Upstream,
         UpstreamHttpVersion,
     },
     duration::show,
@@ -26,7 +26,7 @@ use crate::{
         paint::{NARROWS, NOT_WIDENED, WIDENED, WIDENS},
         text::model_list,
     },
-    startup::key_set,
+    startup::keys_in,
 };
 
 use Effect::{Changes, Narrows, Widens};
@@ -111,9 +111,9 @@ impl Comparison {
         out
     }
 
-    /// Adds what the identity providers' key sets change, each read from
-    /// its config's `jwks_file` relative to that config's directory: a key
-    /// newly trusted widens.
+    /// Adds what the key files of identity providers change, each read
+    /// relative to its config's directory: a key newly trusted widens. Which
+    /// keys a provider publishes is up to the provider.
     fn key_sets(
         &mut self,
         old: &Config,
@@ -129,7 +129,11 @@ impl Comparison {
             let Some(before) = same(&old.identity_providers, issuer) else {
                 continue;
             };
-            let (was, now) = (key_set(before, old_dir)?, key_set(issuer, new_dir)?);
+            let (KeySource::File(was), KeySource::File(now)) = (&before.keys, &issuer.keys) else {
+                continue;
+            };
+            let was = keys_in(was, old_dir, before.algorithm)?;
+            let now = keys_in(now, new_dir, issuer.algorithm)?;
             let name = &issuer.issuer;
             for kid in now.added_since(&was) {
                 self.widen(format!(
@@ -319,6 +323,17 @@ fn issuer_change(diff: &mut Comparison, old: &IdentityProvider, new: &IdentityPr
         diff.widen(format!(
             "[[auth.identity_providers]] {name}: audience, algorithm, or subject claim changed"
         ));
+    }
+    match (&old.keys, &new.keys) {
+        (KeySource::File(_), KeySource::Published(_)) => diff.widen(format!(
+            "[[auth.identity_providers]] {name}: every key it publishes is trusted, not only \
+             those in a file"
+        )),
+        (KeySource::Published(_), KeySource::File(_)) => diff.widen(format!(
+            "[[auth.identity_providers]] {name}: the keys in jwks_file are trusted, not those \
+             it publishes"
+        )),
+        _ => {}
     }
     match (old.grants.is_empty(), new.grants.is_empty()) {
         // No grants: every token gets `[auth] models`.

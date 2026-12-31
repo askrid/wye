@@ -53,7 +53,7 @@ On Linux, the gateway stops when you log out, unless you run `loginctl enable-li
 
 ## `wye explain`
 
-`wye explain` takes a request from a file and goes through the gateway's steps with it, without sending anything:
+`wye explain` takes a request from a file and goes through the gateway's steps with it, without sending it anywhere:
 
 ```console
 $ wye explain request.json
@@ -74,9 +74,9 @@ For a request that Wye would refuse, the last line has the status and the reason
 
 ## `wye check`
 
-`wye check` reads a config, finds the keys, and asks each provider whether it answers. It sends no key along, so no model runs and nothing is billed, and it can't tell whether a key is right.
+`wye check` reads a config, finds the keys, and asks each provider whether it answers. It sends no key along, so no model runs and nothing is billed, and it can't tell whether a key is right. If the config accepts tokens of [a sign-in service](tokens.md#tokens-from-somebody-else), it also reads that service's public keys.
 
-If there are policy tests next to the config, `wye check` runs them too. `--offline` leaves out the keys and the providers, and `--against` compares the config with an older one. A pull request that changes the config [can use both](teams.md#changing-the-config).
+If there are policy tests next to the config, `wye check` runs them too. `--offline` leaves out the keys and asks nobody, and `--against` compares the config with an older one. A pull request that changes the config [can use both](teams.md#changing-the-config).
 
 A policy test is two files in the folder `policy-tests/`. One is a request, such as `contractor-opus.json`. The other, `contractor-opus.expect.toml`, says what should happen to it:
 

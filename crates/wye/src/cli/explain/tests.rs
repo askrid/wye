@@ -33,7 +33,7 @@ fn config(auth: &str) -> Config {
 }
 
 fn verifier(config: &Config) -> Verifier {
-    Verifier::new(config.auth.as_ref().unwrap(), Vec::new()).unwrap()
+    Verifier::new(config.auth.as_ref().unwrap(), None)
 }
 
 #[test]

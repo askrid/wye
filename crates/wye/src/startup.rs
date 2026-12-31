@@ -7,20 +7,20 @@ use std::{
     sync::Arc,
 };
 
-use gateway_core::{
-    config::{Config, IdentityProvider, ProviderKey, Secret, Upstream},
-    token::{IssuerKeys, KeySetError, Verifier},
-};
+use gateway_core::config::{Config, KeySource, ProviderKey, Secret, Upstream};
 use rustls::pki_types::{CertificateDer, pem::PemObject};
 
 use http::{HeaderMap, HeaderValue};
 
-use crate::proxy::Proxy;
+use crate::{auth::LiveVerifier, proxy::Proxy};
 
 mod command;
+mod issuer_keys;
+mod renewable;
 mod secret;
 
-pub(crate) use secret::Renewable;
+pub(crate) use issuer_keys::{issuer_keys, keys_in};
+pub(crate) use renewable::{RETRY, Renewable, Tried};
 
 /// Failures that prevent the gateway from starting.
 #[derive(Debug)]
@@ -43,8 +43,8 @@ pub enum StartupError {
     Command { what: &'static str, reason: String },
     /// The OTLP headers are not `key=value,...`.
     InvalidOtlpHeaders,
-    /// An identity provider's key set could not be used.
-    KeySet(KeySetError),
+    /// The keys that an identity provider publishes could not be read.
+    IssuerKeys { issuer: String, reason: String },
     /// The TLS client could not be set up.
     Tls(String),
     /// `server.max_request_body_bytes` does not fit this platform's `usize`.
@@ -78,7 +78,9 @@ impl fmt::Display for StartupError {
                 write!(f, "{what} {}: {reason}", path.display())
             }
             Self::Command { what, reason } => write!(f, "{what}: {reason}"),
-            Self::KeySet(e) => write!(f, "auth: {e}"),
+            Self::IssuerKeys { issuer, reason } => {
+                write!(f, "auth: can't read the keys of {issuer}: {reason}")
+            }
             Self::Tls(msg) => write!(f, "TLS setup failed: {msg}"),
             Self::BodyLimitTooLarge => {
                 f.write_str("server.max_request_body_bytes exceeds this platform's address space")
@@ -116,7 +118,7 @@ pub struct Resources {
     /// route's, then the OpenAI route's.
     pub upstreams: Vec<UpstreamResources>,
     /// Gateway credential checks, when `[auth]` is configured.
-    pub verifier: Option<Verifier>,
+    pub verifier: Option<LiveVerifier>,
     /// Extra headers for OTLP export requests, from `telemetry.otlp_headers`.
     pub otlp_headers: Renewable<HeaderMap>,
     /// The proxy that leads to the providers and the collector, if any.
@@ -143,11 +145,14 @@ impl UpstreamResources {
 }
 
 impl Resources {
-    /// Loads what `config` references. Relative paths resolve against `config_dir`.
+    /// Loads what `config` references. Relative paths resolve against
+    /// `config_dir`. `old` is the verifier of the gateway that this one
+    /// replaces, if it does.
     pub fn resolve(
         config: &Config,
         config_dir: &Path,
         proxy: Option<Arc<Proxy>>,
+        old: Option<&LiveVerifier>,
     ) -> Result<Self, StartupError> {
         let mut upstreams = Vec::with_capacity(config.routes.upstreams().count());
         for upstream in config.routes.upstreams() {
@@ -166,7 +171,7 @@ impl Resources {
         };
         Ok(Self {
             upstreams,
-            verifier: verifier(config, config_dir)?,
+            verifier: verifier(config, config_dir, proxy.as_ref(), old)?,
             otlp_headers,
             proxy,
         })
@@ -184,33 +189,30 @@ impl Resources {
     }
 }
 
-/// The credential verifier for `[auth]`, with each identity provider's key
-/// set read from its `jwks_file` (relative to `config_dir`). `wye explain`
-/// uses it too, so it needs no secrets.
-pub fn verifier(config: &Config, config_dir: &Path) -> Result<Option<Verifier>, StartupError> {
+/// The credential verifier for `[auth]`, with the identity providers' keys.
+/// Published ones that `old` has aren't read again, so a changed config applies
+/// while a provider can't be reached. `wye explain` uses it too, so it needs no
+/// secrets.
+pub fn verifier(
+    config: &Config,
+    config_dir: &Path,
+    proxy: Option<&Arc<Proxy>>,
+    old: Option<&LiveVerifier>,
+) -> Result<Option<LiveVerifier>, StartupError> {
     let Some(auth) = &config.auth else {
         return Ok(None);
     };
-    let sets = auth
+    let keys = auth
         .identity_providers
         .iter()
-        .map(|issuer| key_set(issuer, config_dir))
+        .map(
+            |provider| match old.and_then(|old| old.published_by(provider)) {
+                Some(keys) => Ok(keys),
+                None => issuer_keys(provider, config_dir, proxy).map(Arc::new),
+            },
+        )
         .collect::<Result<_, _>>()?;
-    Verifier::new(auth, sets)
-        .map(Some)
-        .map_err(StartupError::KeySet)
-}
-
-/// An identity provider's key set, read from its `jwks_file` (relative to
-/// `config_dir`).
-pub(crate) fn key_set(
-    issuer: &IdentityProvider,
-    config_dir: &Path,
-) -> Result<IssuerKeys, StartupError> {
-    let path = config_dir.join(&issuer.jwks_file);
-    let error = file_error("auth.identity_providers.jwks_file", &path);
-    let jwks = std::fs::read(&path).map_err(|e| error(e.to_string()))?;
-    IssuerKeys::parse(&jwks, issuer.algorithm).map_err(|e| error(e.to_string()))
+    Ok(Some(LiveVerifier::new(auth, keys)))
 }
 
 /// Every secret the configuration names, with the setting that names it:
@@ -241,10 +243,14 @@ pub(crate) fn files(config: &Config, config_dir: &Path) -> Vec<PathBuf> {
         Secret::File(path) => Some(path),
         Secret::Env(_) | Secret::Command { .. } => None,
     });
-    let issuers = config.auth.iter().flat_map(|auth| &auth.identity_providers);
+    let providers = config.auth.iter().flat_map(|auth| &auth.identity_providers);
+    let key_sets = providers.filter_map(|provider| match &provider.keys {
+        KeySource::File(path) => Some(path),
+        KeySource::Published(_) => None,
+    });
     let roots = config.routes.upstreams().filter_map(|u| u.ca_file.as_ref());
     secrets
-        .chain(issuers.map(|issuer| &issuer.jwks_file))
+        .chain(key_sets)
         .chain(roots)
         .map(|path| config_dir.join(path))
         .collect()
@@ -283,7 +289,7 @@ pub(crate) fn upstream_auth(
             } else {
                 UpstreamAuth::api_key
             };
-            Renewable::read(secret, config_dir, "provider_key", auth)
+            secret::renewable(secret, config_dir, "provider_key", auth)
         }
         ProviderKey::ForwardCaller => Ok(UpstreamAuth::ForwardCaller.into()),
         ProviderKey::None => Ok(UpstreamAuth::None.into()),
@@ -295,17 +301,19 @@ pub(crate) fn otlp_headers(
     source: &Secret,
     config_dir: &Path,
 ) -> Result<Renewable<HeaderMap>, StartupError> {
-    Renewable::read(source, config_dir, "otlp_headers", |spec| {
+    secret::renewable(source, config_dir, "otlp_headers", |spec| {
         parse_headers(spec).ok_or(StartupError::InvalidOtlpHeaders)
     })
 }
 
-/// Whether the configuration names a command, which `wye status` doesn't run:
-/// it could ask for a password.
-pub(crate) fn runs_a_command(config: &Config) -> bool {
-    let secrets = secrets(config);
-    let mut secrets = secrets.iter().map(|(_, secret)| secret);
-    secrets.any(|secret| matches!(secret, Secret::Command { .. }))
+/// Whether [`Resources::resolve`] depends on more than files: on a command,
+/// which could ask for a password, or on an identity provider, which could be
+/// out of reach. `wye status` doesn't wait for either.
+pub(crate) fn asks_others(config: &Config) -> bool {
+    let mut providers = config.auth.iter().flat_map(|auth| &auth.identity_providers);
+    let mut secrets = secrets(config).into_iter();
+    secrets.any(|(_, secret)| matches!(secret, Secret::Command { .. }))
+        || providers.any(|provider| matches!(provider.keys, KeySource::Published(_)))
 }
 
 /// Why the secret file `path` is open to more than its owner, with the
@@ -494,7 +502,8 @@ mod tests {
             .unwrap()
         };
         let error = |upstream: &str| {
-            Resources::resolve(&config(upstream), Path::new("/nonexistent-wye-dir"), None)
+            let dir = Path::new("/nonexistent-wye-dir");
+            Resources::resolve(&config(upstream), dir, None, None)
                 .unwrap_err()
                 .to_string()
         };
@@ -507,7 +516,7 @@ mod tests {
         );
         // Its certificates are read here and used only by the connections.
         let config = config("id = \"b\"\nprovider_key = \"caller\"");
-        let mut resources = Resources::resolve(&config, Path::new(""), None).unwrap();
+        let mut resources = Resources::resolve(&config, Path::new(""), None, None).unwrap();
         resources.upstreams[0].extra_roots = vec![vec![0].into()];
         let ca = crate::Gateway::new(&config, resources).err().unwrap();
         assert!(
@@ -529,11 +538,11 @@ mod tests {
         )
         .unwrap();
         std::fs::write(dir.join("otlp.headers"), "api-key=secret\n").unwrap();
-        let resources = Resources::resolve(&config, &dir, None).unwrap();
+        let resources = Resources::resolve(&config, &dir, None, None).unwrap();
         assert_eq!(resources.otlp_headers.get()["api-key"], "secret");
 
         std::fs::remove_file(dir.join("otlp.headers")).unwrap();
-        let missing = Resources::resolve(&config, &dir, None)
+        let missing = Resources::resolve(&config, &dir, None, None)
             .unwrap_err()
             .to_string();
         assert!(

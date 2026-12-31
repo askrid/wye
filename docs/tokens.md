@@ -28,7 +28,7 @@ The tokens of Wye 0.2 are different. `wye token issue alice -c wye.toml --out al
 
 ## Tokens from somebody else
 
-Wye also takes tokens from an OpenID Connect provider, such as your company's sign-in or GitHub Actions. [Teams](teams.md#signing-in-with-company-accounts) shows both. A token has to name its key as `kid`, and be signed with that key from the issuer's `jwks_file`, using the `algorithm` in the config. It also needs `iss`, `aud`, `iat`, `exp`, and the claim you set as `subject_claim`. If that is `email`, someone whose token has no email address is refused.
+Wye also takes tokens from an OpenID Connect provider, such as your company's sign-in or GitHub Actions. [Teams](teams.md#signing-in-with-company-accounts) shows both. A token has to name its issuer as `iss` and one of the issuer's public keys as `kid`, and be signed with that key, using RS256 unless the config has another `algorithm`. It also needs `aud`, `iat`, `exp`, and the claim you set as `subject_claim`. If that is `email`, someone whose token has no email address is refused.
 
 What such a caller may do is up to the grants in the config, and anything the token itself says about models is ignored. A token can match several grants and then gets the models of all of them. If there are grants and it matches none, it may use no model.
 
@@ -36,7 +36,7 @@ Without any grant, every token of the issuer is let in. That's fine for your com
 
 Wye refuses a token over 8 KiB, which a long list of groups can cause. Wye 0.2 also refuses one that was signed for longer than its `max_gateway_token_ttl`, which is 7 days unless you change it.
 
-If a service of your own signs JSON Web Tokens, it's such an issuer too.
+If a service of your own signs JSON Web Tokens, it's such an issuer too. It can publish its keys as OpenID Connect describes, or you save them [in a file](teams.md#signing-in-with-company-accounts).
 
 ## Models
 

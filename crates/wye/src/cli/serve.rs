@@ -40,7 +40,7 @@ pub fn run(parsed: &Parsed<'_>, env: impl Env + Copy + Send + 'static) -> Exit {
 fn serve(parsed: &Parsed<'_>, env: impl Env + Copy + Send + 'static) -> Result<(), Box<dyn Error>> {
     let proxy = Proxy::from_env(env)?;
     let mut config_files = ConfigFiles::new(files::config_path(parsed, &env)?, proxy.clone());
-    let (found, gateway) = config_files.gateway(|| Found::new(parsed, &env))?;
+    let (found, gateway) = config_files.gateway(|| Found::new(parsed, &env), None)?;
     let (usage_out, usage_shown) = match parsed.value("usage-log") {
         Some("-") => (UsageOut::Stream(tokio::io::stdout()), "stdout".to_owned()),
         path => {

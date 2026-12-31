@@ -752,7 +752,7 @@ fn checks_exit_1_on_problems_and_3_on_what_to_act_on() {
     let (code, report) = offline();
     assert_eq!(code, Some(1));
     for line in [
-        "FAIL  auth: auth.identity_providers.jwks_file ",
+        "FAIL  auth.identity_providers.jwks_file ",
         "FAIL  policy test a: expected decision forward, got decision: refuse 401 ",
     ] {
         assert!(report.contains(line), "{line}: {report}");
@@ -768,7 +768,7 @@ fn checks_exit_1_on_problems_and_3_on_what_to_act_on() {
     assert_eq!(
         report,
         format!(
-            "ok    config: {idp}\nok    auth: identity providers' key sets read\n\
+            "ok    config: {idp}\nok    auth: the keys of https://idp.example can be read\n\
              ok    policy test a\n3 checks passed\n"
         )
     );

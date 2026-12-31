@@ -422,7 +422,7 @@ async fn a_provider_without_a_key_gets_no_credential() {
         &format!("[[upstreams]]\nprovider = \"openai\"\nbase_url = \"http://{addr}/v1\"\n"),
     );
     let parsed = Config::from_toml_str(&text).unwrap();
-    let resources = Resources::resolve(&parsed, std::path::Path::new("."), None).unwrap();
+    let resources = Resources::resolve(&parsed, std::path::Path::new("."), None, None).unwrap();
     let h = Harness::launch_config(&text, resources, hits).await;
     const NOT_SENT: [&str; 5] = [
         "authorization",
@@ -501,14 +501,15 @@ async fn a_provider_key_from_a_file_is_read_relative_to_the_config_and_trimmed()
              provider_key = {{ file = \"secrets/provider-key\" }}\n"
         ),
     );
-    let resources = Resources::resolve(&Config::from_toml_str(&text).unwrap(), &dir, None).unwrap();
+    let resources =
+        Resources::resolve(&Config::from_toml_str(&text).unwrap(), &dir, None, None).unwrap();
     let h = Harness::launch_config(&text, resources, hits).await;
     let res = h.send(messages(), "{}").await;
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(rx.recv().await.unwrap()["x-api-key"], "sk-from-file");
 
     std::fs::write(dir.join("secrets/provider-key"), " \n").unwrap();
-    let err = Resources::resolve(&h.config, &dir, None)
+    let err = Resources::resolve(&h.config, &dir, None, None)
         .unwrap_err()
         .to_string();
     assert!(err.contains("file is empty"), "{err}");

@@ -1,9 +1,16 @@
 //! Identity-provider tokens for tests: signing keys for RS256, ES256, and
-//! EdDSA, their JWKS entries, and compact JWTs with any header and claims.
+//! EdDSA, their JWKS entries, where a provider publishes them, and compact
+//! JWTs with any header and claims.
 //!
 //! ring cannot generate RSA keys, so RS256 uses two fixed 2048-bit keys
 //! (`rsa-test-key*.pk8`, PKCS#8 DER, made with `openssl genpkey`). They sign
 //! test tokens only and protect nothing.
+
+use std::{
+    io::{BufRead, BufReader, Write},
+    net::{TcpListener, TcpStream},
+    sync::{Arc, Mutex},
+};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use ring::{
@@ -124,4 +131,90 @@ impl IdpKey {
 pub fn jwks(keys: &[(&IdpKey, &str)]) -> String {
     let keys: Vec<String> = keys.iter().map(|(key, kid)| key.jwk(kid)).collect();
     format!(r#"{{"keys":[{}]}}"#, keys.join(","))
+}
+
+/// An identity provider on this machine that publishes its keys the way OpenID
+/// Connect Discovery describes it. It runs on a thread of its own until the
+/// process ends.
+pub struct Publisher {
+    /// The provider's name as an issuer, which is its address.
+    pub issuer: String,
+    published: Arc<Mutex<Published>>,
+}
+
+/// What it answers.
+struct Published {
+    /// The document about the provider.
+    document: String,
+    /// Its keys; `None` answers 503.
+    jwks: Option<String>,
+    /// How often they were read.
+    reads: usize,
+}
+
+impl Publisher {
+    /// One that publishes `jwks`.
+    pub fn of(jwks: String) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
+        let address = listener.local_addr().expect("its address");
+        let issuer = format!("http://{address}");
+        let published = Arc::new(Mutex::new(Published {
+            document: format!(r#"{{"issuer":"{issuer}","jwks_uri":"{issuer}/keys"}}"#),
+            jwks: Some(jwks),
+            reads: 0,
+        }));
+        let answers = Arc::clone(&published);
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                // A client that left early gets no answer.
+                let _ = answer(stream, &answers);
+            }
+        });
+        Self { issuer, published }
+    }
+
+    /// Publishes `jwks` from now on, or answers 503 if there is none.
+    pub fn publish(&self, jwks: Option<String>) {
+        self.published.lock().expect("a lock").jwks = jwks;
+    }
+
+    /// Says `document` about itself from now on.
+    pub fn describe(&self, document: &str) {
+        self.published.lock().expect("a lock").document = document.to_owned();
+    }
+
+    /// How often its keys were read.
+    pub fn reads(&self) -> usize {
+        self.published.lock().expect("a lock").reads
+    }
+}
+
+fn answer(mut stream: TcpStream, published: &Mutex<Published>) -> std::io::Result<()> {
+    let mut head = Vec::new();
+    for line in BufReader::new(&stream).lines() {
+        match line? {
+            line if line.is_empty() => break,
+            line => head.push(line),
+        }
+    }
+    let path = head.first().and_then(|line| line.split(' ').nth(1));
+    let (status, body) = {
+        let mut published = published.lock().expect("a lock");
+        match path {
+            Some("/.well-known/openid-configuration") => (200, published.document.clone()),
+            Some("/keys") => {
+                published.reads += 1;
+                match &published.jwks {
+                    Some(jwks) => (200, jwks.clone()),
+                    None => (503, String::new()),
+                }
+            }
+            _ => (404, String::new()),
+        }
+    };
+    write!(
+        stream,
+        "HTTP/1.1 {status} \r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    )
 }

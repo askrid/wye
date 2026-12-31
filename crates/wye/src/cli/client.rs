@@ -1,34 +1,17 @@
 //! The gateway that a command talks to: where it is, and whether it answers.
-//! `wye check` asks the providers with the same client.
 
-use std::{
-    error::Error,
-    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
-    sync::Arc,
-    time::Duration,
-};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use bytes::Bytes;
 use gateway_core::config::{DEFAULT_LISTEN, is_loopback_host};
-use http::{
-    HeaderValue, Method, Request, Response, StatusCode, Uri,
-    header::{AUTHORIZATION, CONTENT_LENGTH},
-    request,
-};
-use http_body_util::{BodyExt, Empty};
-use hyper_rustls::HttpsConnector;
-use hyper_util::{
-    client::legacy::{Client, connect::HttpConnector},
-    rt::TokioExecutor,
-};
-use rustls::pki_types::CertificateDer;
+use http::{Request, Response, StatusCode, Uri, header::AUTHORIZATION, request};
 use serde::Deserialize;
 
 use super::{Env, files};
-use crate::proxy::{Proxy, ViaProxy};
-
-/// Each check, the connection included, must finish within this.
-const TIMEOUT: Duration = Duration::from_secs(5);
+use crate::{
+    fetch::{self, Fetcher},
+    proxy::Proxy,
+};
 
 /// The gateway to use: the one that `$WYE_URL` names, else this machine's.
 pub fn gateway_url(env: &impl Env) -> String {
@@ -115,67 +98,7 @@ fn ask(
     } else {
         Proxy::from_env(env)?
     };
-    let runtime = super::current_thread().map_err(|e| e.to_string())?;
-    runtime.block_on(async { Checker::new(&[], proxy)?.ask(request).await })
-}
-
-/// An HTTP and HTTPS client for checks, built once for any number of them.
-pub struct Checker {
-    client: Client<HttpsConnector<ViaProxy<HttpConnector>>, Empty<Bytes>>,
-    proxy: Option<Arc<Proxy>>,
-}
-
-impl Checker {
-    /// A checker that trusts the built-in web PKI roots and `roots`, and goes
-    /// through `proxy` where it leads.
-    pub fn new(
-        roots: &[CertificateDer<'static>],
-        proxy: Option<Arc<Proxy>>,
-    ) -> Result<Self, String> {
-        let https = crate::tls::https_connector(roots, proxy.clone()).map_err(|e| e.to_string())?;
-        Ok(Self {
-            client: Client::builder(TokioExecutor::new()).build(https),
-            proxy,
-        })
-    }
-
-    /// The proxy on the way to `uri`, if there is one.
-    pub fn proxy_to(&self, uri: &Uri) -> Option<&Proxy> {
-        self.proxy.as_deref().filter(|proxy| proxy.leads_to(uri))
-    }
-
-    /// The answer to `request`, which has no body, read to its end within
-    /// [`TIMEOUT`]; else why there is none.
-    pub async fn ask(&self, request: request::Builder) -> Result<Response<Bytes>, String> {
-        let mut request = request.body(Empty::new()).map_err(|e| e.to_string())?;
-        if request.method() == Method::POST {
-            // Without it some servers answer 411, whatever the path.
-            let none = HeaderValue::from_static("0");
-            request.headers_mut().insert(CONTENT_LENGTH, none);
-        }
-        tokio::time::timeout(TIMEOUT, async {
-            let res = self.client.request(request).await.map_err(|e| {
-                if refused(&e) {
-                    "nothing listens there".to_owned()
-                } else {
-                    // Its own text is "client error (Connect)", as for all.
-                    e.source().map_or_else(|| e.to_string(), crate::error_chain)
-                }
-            })?;
-            let (head, body) = res.into_parts();
-            let body = body.collect().await.map_err(|e| e.to_string())?;
-            Ok(Response::from_parts(head, body.to_bytes()))
-        })
-        .await
-        .map_err(|_| format!("no response within {}s", TIMEOUT.as_secs()))?
-    }
-}
-
-/// Whether a request failed because nothing listens at the address.
-fn refused(error: &(dyn Error + 'static)) -> bool {
-    std::iter::successors(Some(error), |&error| error.source())
-        .filter_map(|error| error.downcast_ref::<std::io::Error>())
-        .any(|error| error.kind() == std::io::ErrorKind::ConnectionRefused)
+    fetch::block_on(async { Fetcher::new(&[], proxy)?.fetch(request).await })?
 }
 
 #[cfg(test)]

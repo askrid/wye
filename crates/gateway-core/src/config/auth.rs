@@ -47,23 +47,35 @@ impl Token {
 }
 
 /// An identity provider (`[[auth.identity_providers]]`) whose JWTs Wye verifies
-/// directly, with keys pinned in config: no runtime key fetching.
+/// directly.
 #[derive(Debug, Clone)]
 pub struct IdentityProvider {
     /// Required `iss` claim.
     pub issuer: String,
     /// Required `aud` claim (one of them, if a list).
     pub audience: String,
-    /// The one algorithm accepted from this issuer, never read from the token.
+    /// The one algorithm accepted from this issuer, never read from the token
+    /// (default RS256).
     pub algorithm: Algorithm,
-    /// The issuer's JSON Web Key Set, relative to the config file.
-    pub jwks_file: PathBuf,
+    /// Where its public keys are.
+    pub keys: KeySource,
     /// The claim that names the token's subject (default `sub`).
     pub subject_claim: String,
     /// Models granted by claim values. Empty: `[auth] models` applies
     /// alone. Otherwise a token gets the union of its matching
     /// grants, and one matching none may use no model.
     pub grants: Vec<Grant>,
+}
+
+/// Where an identity provider's JSON Web Key Set is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeySource {
+    /// In a file, relative to the config file.
+    File(PathBuf),
+    /// Where the document at this address says
+    /// ([`token::keys_address`](crate::token::keys_address)), which is the
+    /// issuer's own.
+    Published(Uri),
 }
 
 /// Signature algorithms accepted from identity providers.

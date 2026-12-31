@@ -2,12 +2,6 @@
 # company account, jobs on GitHub Actions use the token GitHub gives them, and
 # the API key stays on the server.
 # https://askrid.github.io/wye/docs/teams/ explains the parts.
-#
-# The two .jwks files beside this one are placeholders. Until you replace them
-# with the real keys, no token is accepted:
-#
-#   curl -o okta.jwks https://acme.okta.com/oauth2/v1/keys
-#   curl -o github.jwks https://token.actions.githubusercontent.com/.well-known/jwks
 
 [server]
 listen = "0.0.0.0:8080"
@@ -26,8 +20,6 @@ models = ["claude-opus-*", "claude-sonnet-*", "claude-haiku-*"]
 [[auth.identity_providers]]
 issuer = "https://acme.okta.com"
 audience = "0oa1b2c3d4"  # the client ID Okta gave Claude Code
-algorithm = "RS256"
-jwks_file = "okta.jwks"
 subject_claim = "email"
 
 # Someone in neither of these groups may use no model at all.
@@ -45,8 +37,6 @@ models = ["claude-sonnet-*", "claude-haiku-*"]
 [[auth.identity_providers]]
 issuer = "https://token.actions.githubusercontent.com"
 audience = "wye"
-algorithm = "RS256"
-jwks_file = "github.jwks"
 subject_claim = "repository"
 
 # Without this, every repository on GitHub could use the gateway.

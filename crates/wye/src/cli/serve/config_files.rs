@@ -1,23 +1,25 @@
 //! The files that a gateway's config is read from. The gateway follows them
-//! while it runs, and the commands that print its keys.
+//! while it runs, and the commands and identity providers that it gets keys
+//! from.
 
 use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use tokio::sync::watch;
 
 use crate::{
     Gateway, Proxy, Resources,
+    auth::LiveVerifier,
     cli::{
         Env,
         files::{Found, tilde},
     },
     message,
-    startup::{self, key_file_warnings},
+    startup::{self, RETRY, key_file_warnings},
 };
 
 /// How often the files are looked at. A change counts once a second look
@@ -33,6 +35,16 @@ pub(super) struct ConfigFiles {
     proxy: Option<Arc<Proxy>>,
     /// Their stamps at the last look.
     last: Vec<Option<Stamp>>,
+    /// The change that no gateway could be made of.
+    waiting: Option<Waiting>,
+}
+
+/// A change that doesn't apply yet.
+struct Waiting {
+    files: Vec<PathBuf>,
+    /// When it's tried again. The reason may not be in a file, such as an
+    /// identity provider that doesn't answer.
+    again: Instant,
 }
 
 /// A file as it was when it was last read; `None` for what couldn't be.
@@ -63,23 +75,26 @@ impl ConfigFiles {
             named: Vec::new(),
             proxy,
             last: Vec::new(),
+            waiting: None,
         }
     }
 
-    /// The config, as `find` reads it, and the gateway it makes.
+    /// The config, as `find` reads it, and the gateway it makes, in the place
+    /// of the one whose verifier is `old`, if there is one.
     pub(super) fn gateway(
         &mut self,
         find: impl FnOnce() -> Result<Found, String>,
+        old: Option<&LiveVerifier>,
     ) -> Result<(Found, Gateway), String> {
         let found = find()?;
         let (config, dir) = (&found.config, found.dir());
         let named = startup::files(config, dir);
         self.named = named.into_iter().map(File::read).collect();
-        let resources = found.named(Resources::resolve(config, dir, self.proxy.clone()))?;
+        let resources = Resources::resolve(config, dir, self.proxy.clone(), old);
+        let gateway = found.named(Gateway::new(config, found.named(resources)?))?;
         for warning in key_file_warnings(config, dir) {
             message(format_args!("warning: {warning}"));
         }
-        let gateway = found.named(Gateway::new(config, resources))?;
         Ok((found, gateway))
     }
 
@@ -97,13 +112,13 @@ impl ConfigFiles {
             std::thread::sleep(LOOK_EVERY);
             let old = Arc::clone(&gateways.borrow());
             old.renew_keys(SystemTime::now());
-            let changed = self.changed();
-            if changed.is_empty() {
+            let next = self.next(Instant::now(), listen, old.verifier.as_ref());
+            let Some((files, gateway)) = next else {
                 continue;
-            }
-            let shown: Vec<_> = changed.iter().map(|path| tilde(path, env)).collect();
+            };
+            let shown: Vec<_> = files.iter().map(|path| tilde(path, env)).collect();
             let shown = shown.join(" and ");
-            match self.again(listen) {
+            match gateway {
                 Ok(gateway) => {
                     gateways.send_replace(Arc::new(gateway.after(&old)));
                     message(format_args!("the change to {shown} applies from now on"));
@@ -113,6 +128,36 @@ impl ConfigFiles {
                 )),
             }
         }
+    }
+
+    /// The files that have changed, and the gateway they make at `now`, or why
+    /// they make none. That is tried again later, and only the first try says
+    /// why.
+    fn next(
+        &mut self,
+        now: Instant,
+        listen: SocketAddr,
+        old: Option<&LiveVerifier>,
+    ) -> Option<(Vec<PathBuf>, Result<Gateway, String>)> {
+        let mut files = self.changed();
+        let news = !files.is_empty();
+        let waiting = self.waiting.take_if(|waiting| news || waiting.again <= now);
+        if !news && waiting.is_none() {
+            return None;
+        }
+        for file in waiting.into_iter().flat_map(|waiting| waiting.files) {
+            if !files.contains(&file) {
+                files.push(file);
+            }
+        }
+        let gateway = self.again(listen, old);
+        if gateway.is_err() {
+            self.waiting = Some(Waiting {
+                files: files.clone(),
+                again: now + RETRY,
+            });
+        }
+        (news || gateway.is_ok()).then_some((files, gateway))
     }
 
     /// Looks at the files, and returns those whose content has changed since
@@ -141,16 +186,19 @@ impl ConfigFiles {
     /// The gateway that the config makes now, for the address `listen`. A
     /// config with another address may lack `[auth]` because that one is only
     /// for this machine, so nothing of it applies here.
-    fn again(&mut self, listen: SocketAddr) -> Result<Gateway, String> {
+    fn again(&mut self, listen: SocketAddr, old: Option<&LiveVerifier>) -> Result<Gateway, String> {
         let path = self.config.path.clone();
-        let (found, gateway) = self.gateway(|| Found::at(path))?;
-        let now = found.config.server.listen;
-        if now != listen {
-            return Err(format!(
-                "`listen` is {now} now, and the gateway needs a restart to move there"
-            ));
-        }
-        Ok(gateway)
+        let find = || {
+            let found = Found::at(path)?;
+            let now = found.config.server.listen;
+            if now != listen {
+                return Err(format!(
+                    "`listen` is {now} now, and the gateway needs a restart to move there"
+                ));
+            }
+            Ok(found)
+        };
+        self.gateway(find, old).map(|(_, gateway)| gateway)
     }
 }
 
@@ -179,7 +227,10 @@ fn stamp(path: &Path) -> Option<Stamp> {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use wye_testkit::{TempDir, TestCa};
+    use wye_testkit::{
+        TempDir, TestCa,
+        jwt::{IdpKey, Publisher, jwks},
+    };
 
     use super::*;
 
@@ -189,7 +240,7 @@ mod tests {
     fn started(path: PathBuf) -> ConfigFiles {
         let mut files = ConfigFiles::new(path.clone(), None);
         files
-            .gateway(|| Found::home(&home(&path)))
+            .gateway(|| Found::home(&home(&path)), None)
             .map(|_| ())
             .unwrap();
         // The first look, which has none before it.
@@ -208,10 +259,10 @@ mod tests {
         /// and the most connections of the gateway they make, or why there is
         /// none.
         fn after_change(&mut self) -> (Vec<PathBuf>, Result<usize, String>) {
-            assert!(self.changed().is_empty(), "it may still be written");
-            let changed = self.changed();
-            assert!(self.changed().is_empty(), "each change counts once");
-            let gateway = self.again(LISTEN.parse().unwrap());
+            let mut look = || self.next(Instant::now(), LISTEN.parse().unwrap(), None);
+            assert!(look().is_none(), "it may still be written");
+            let (changed, gateway) = look().unwrap();
+            assert!(look().is_none(), "each change counts once");
             (changed, gateway.map(|gateway| gateway.max_connections))
         }
     }
@@ -234,8 +285,10 @@ mod tests {
         let why = why.unwrap_err();
         assert!(why.contains("ca.pem"), "not there yet: {why}");
 
+        // Now the change before this one applies too.
         std::fs::write(&ca, TestCa::generate().ca_pem()).unwrap();
-        assert_eq!(files.after_change(), (vec![ca.clone()], Ok(2)));
+        let both = vec![ca.clone(), config.clone()];
+        assert_eq!(files.after_change(), (both, Ok(2)));
         std::fs::write(&ca, TestCa::generate().ca_pem()).unwrap();
         std::fs::write(&config, text(3)).unwrap();
         assert_eq!(files.after_change(), (vec![config.clone(), ca], Ok(6)));
@@ -264,6 +317,97 @@ mod tests {
             assert!(files.changed().is_empty(), "{text}");
         }
         assert_eq!(files.changed(), [config]);
+    }
+
+    /// A config that lets in who has a token of `publisher`, with more
+    /// `lines`.
+    fn trusting(publisher: &Publisher, lines: &str) -> String {
+        format!(
+            "[[upstreams]]\nprovider = \"anthropic\"\nprovider_key = {{ command = \"echo sk\" }}\n\
+             [[auth.identity_providers]]\nissuer = \"{}\"\naudience = \"wye\"\n{lines}",
+            publisher.issuer
+        )
+    }
+
+    /// What a change needs may come later, and not as a file.
+    #[test]
+    fn a_change_is_tried_again_until_it_applies() {
+        let publisher = Publisher::of(jwks(&[(&IdpKey::rs256(), "a")]));
+        publisher.publish(None);
+        let dir = TempDir::new("tried-again");
+        let config = dir.join("wye.toml");
+        let mut files = started(config.clone());
+        std::fs::write(&config, trusting(&publisher, "")).unwrap();
+        let start = Instant::now();
+        let mut next = |seconds| {
+            let now = start + Duration::from_secs(seconds);
+            files.next(now, LISTEN.parse().unwrap(), None)
+        };
+        assert!(next(0).is_none(), "it may still be written");
+        let (changed, gateway) = next(1).unwrap();
+        assert_eq!(changed, [&*config]);
+        let why = gateway.err().unwrap();
+        assert!(why.contains("/keys answered 503"), "{why}");
+
+        assert!(next(60).is_none() && publisher.reads() == 1, "not yet");
+        assert!(next(61).is_none(), "it still fails, which was said");
+        assert_eq!(publisher.reads(), 2);
+        publisher.publish(Some(jwks(&[(&IdpKey::rs256(), "a")])));
+        assert!(next(120).is_none(), "a minute after the last try");
+        let (changed, gateway) = next(121).unwrap();
+        assert!(gateway.is_ok() && changed == [config]);
+        assert!(next(999).is_none(), "it applies");
+    }
+
+    /// Whether `gateway` knows an identity provider's key by the id `kid`.
+    fn knows(gateway: &Gateway, kid: &str) -> bool {
+        let verifier = gateway.verifier.as_ref().unwrap().current();
+        format!("{verifier:?}").contains(&format!("{kid:?}"))
+    }
+
+    /// A token may have to go at once, whether or not the sign-in works.
+    #[test]
+    fn a_change_applies_while_an_identity_provider_is_down() {
+        let publisher = Publisher::of(jwks(&[(&IdpKey::rs256(), "a")]));
+        let dir = TempDir::new("provider-down");
+        let config = dir.join("wye.toml");
+        std::fs::write(&config, trusting(&publisher, "")).unwrap();
+        let mut files = ConfigFiles::new(config.clone(), None);
+        let (_, old) = files.gateway(|| Found::at(config.clone()), None).unwrap();
+        publisher.publish(Some(jwks(&[(&IdpKey::rs256(), "b")])));
+        assert!(knows(&old, "a") && !knows(&old, "b"));
+        old.renew_keys(SystemTime::now() + Duration::from_secs(300));
+        publisher.publish(None);
+
+        let mut after = |lines: &str| {
+            std::fs::write(&config, trusting(&publisher, lines)).unwrap();
+            files.again(LISTEN.parse().unwrap(), old.verifier.as_ref())
+        };
+        let gateway = after("subject_claim = \"email\"\n").unwrap();
+        assert!(knows(&gateway, "b") && publisher.reads() == 2);
+        // The old gateway hasn't the keys for another algorithm.
+        let why = after("algorithm = \"ES256\"\n").err().unwrap();
+        assert!(why.contains("/keys answered 503"), "{why}");
+    }
+
+    /// The old gateway has older keys than the file.
+    #[test]
+    fn keys_in_a_file_are_read_for_each_gateway() {
+        let publisher = Publisher::of(String::new());
+        let dir = TempDir::new("key-file");
+        let save = |kid| {
+            let keys = jwks(&[(&IdpKey::rs256(), kid)]);
+            std::fs::write(dir.join("idp.jwks"), keys).unwrap();
+        };
+        let config = dir.join("wye.toml");
+        std::fs::write(&config, trusting(&publisher, "jwks_file = \"idp.jwks\"\n")).unwrap();
+        save("a");
+        let mut files = ConfigFiles::new(config.clone(), None);
+        let (_, old) = files.gateway(|| Found::at(config), None).unwrap();
+        save("b");
+        let gateway = files.again(LISTEN.parse().unwrap(), old.verifier.as_ref());
+        assert!(knows(&old, "a") && knows(&gateway.unwrap(), "b"));
+        assert_eq!(publisher.reads(), 0, "nobody is asked for them");
     }
 
     /// The address is the reason why a config without `[auth]` is valid.

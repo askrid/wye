@@ -22,7 +22,7 @@ mod secret;
 mod upstream;
 mod validate;
 
-pub use auth::{Algorithm, Auth, Grant, IdentityProvider, Token};
+pub use auth::{Algorithm, Auth, Grant, IdentityProvider, KeySource, Token};
 pub use secret::Secret;
 pub use upstream::{ModelPrefix, Provider, ProviderKey, Upstream, UpstreamHttpVersion};
 

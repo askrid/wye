@@ -1,10 +1,10 @@
 //! Identity providers' tokens: compact JWTs (RS256, ES256, or EdDSA).
 //!
-//! A token's `kid` selects its key, and the key belongs to one provider, whose
-//! one algorithm the header must name: the algorithm is fixed by
+//! A token's `iss` selects its provider, and its `kid` one of that provider's
+//! keys. The header must name the provider's one algorithm: it is fixed by
 //! configuration, never chosen by the token, so `alg: none` and
-//! algorithm-confusion attacks have nothing to select. Claims are parsed only
-//! after the signature verifies, and then must name that key's issuer.
+//! algorithm-confusion attacks have nothing to select. No other claim counts
+//! before the signature verifies.
 //!
 //! Providers add header fields of their own (`typ`, `x5t`), which are ignored,
 //! except `crit`, which is rejected (RFC 7515 §4.1.11). They also name claims
@@ -48,11 +48,16 @@ impl Verifier {
         let header_json = decode(header_b64)?;
         let header: Header<'_> =
             serde_json::from_slice(&header_json).map_err(|_| TokenError::Malformed)?;
-        let (key, provider) = self.keys.get(&*header.kid).ok_or(TokenError::UnknownKey)?;
-        let provider = self
+        let claims: Map<String, Value> =
+            serde_json::from_slice(&decode(claims_b64)?).map_err(|_| TokenError::Malformed)?;
+        // It can say so of itself, since only that issuer's keys can prove it.
+        let issuer = claims.get("iss").and_then(Value::as_str);
+        let (provider, keys) = self
             .providers
-            .get(*provider)
-            .ok_or(TokenError::UnknownKey)?;
+            .iter()
+            .find(|(provider, _)| Some(&*provider.issuer) == issuer)
+            .ok_or(TokenError::WrongIssuer)?;
+        let key = keys.get(&header.kid).ok_or(TokenError::UnknownKey)?;
         if header.crit.is_some() {
             return Err(TokenError::Malformed);
         }
@@ -65,9 +70,6 @@ impl Verifier {
         if !key.verify(signed.as_bytes(), &decode(signature_b64)?) {
             return Err(TokenError::BadSignature);
         }
-        // Claims are parsed only after the signature holds.
-        let claims: Map<String, Value> =
-            serde_json::from_slice(&decode(claims_b64)?).map_err(|_| TokenError::Malformed)?;
         let expires_at = check(provider, &claims, now)?;
         Ok(Identity {
             expires_at: Some(expires_at),
@@ -76,7 +78,8 @@ impl Verifier {
     }
 }
 
-/// Checks the claims that every token has at Unix time `now`; gives `exp`.
+/// Checks the other claims that every token has at Unix time `now`; gives
+/// `exp`.
 fn check(
     provider: &IdentityProvider,
     claims: &Map<String, Value>,
@@ -89,9 +92,6 @@ fn check(
     let exp = number("exp")?.ok_or(TokenError::Malformed)?;
     let iat = number("iat")?.ok_or(TokenError::Malformed)?;
     let earliest = number("nbf")?.unwrap_or(iat).max(iat);
-    if claims.get("iss").and_then(Value::as_str) != Some(&provider.issuer) {
-        return Err(TokenError::WrongIssuer);
-    }
     if !has(claims, "aud", &provider.audience) {
         return Err(TokenError::WrongAudience);
     }

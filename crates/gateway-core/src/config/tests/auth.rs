@@ -223,8 +223,71 @@ fn identity_provider_issuers_are_validated() {
         format!(
             "{idp}[[auth.identity_providers.grants]]\nclaim = \"g\"\nvalue = \"x\"\nmodels = [\"a*b\"]\n"
         ),
-        format!("{idp}jwks_url = \"https://example.com\"\n"), // no runtime fetching
+        format!("{idp}jwks_url = \"https://example.com\"\n"), // the issuer says where
     ] {
         assert!(parse_auth(&bad).is_err(), "accepted:\n{bad}");
+    }
+}
+
+/// Without a file, the issuer's own address is where its keys are.
+#[test]
+fn an_issuer_without_a_key_file_publishes_its_keys() {
+    let provider = |issuer: &str, more: &str| {
+        let config = format!(
+            "[[upstreams]]\nprovider = \"anthropic\"\nprovider_key = {{ env = \"K\" }}\n\
+             [[auth.identity_providers]]\nissuer = \"{issuer}\"\naudience = \"wye\"\n{more}"
+        );
+        let config = Config::from_toml_str(&config).map_err(|e| e.to_string())?;
+        Ok::<_, String>(config.auth.unwrap().identity_providers.remove(0))
+    };
+    for (issuer, document) in [
+        (
+            "https://acme.okta.com",
+            "https://acme.okta.com/.well-known/openid-configuration",
+        ),
+        // Auth0's names end in a slash, and Entra ID's have a path.
+        (
+            "https://acme.auth0.com/",
+            "https://acme.auth0.com/.well-known/openid-configuration",
+        ),
+        (
+            "https://login.microsoftonline.com/acme/v2.0",
+            "https://login.microsoftonline.com/acme/v2.0/.well-known/openid-configuration",
+        ),
+        (
+            "http://127.0.0.1:8080/realms/acme",
+            "http://127.0.0.1:8080/realms/acme/.well-known/openid-configuration",
+        ),
+    ] {
+        let provider = provider(issuer, "").unwrap();
+        assert_eq!(provider.issuer, issuer, "as the tokens say it");
+        assert_eq!(
+            provider.keys,
+            KeySource::Published(document.parse().unwrap())
+        );
+        assert_eq!(provider.algorithm, Algorithm::Rs256, "nearly everyone's");
+    }
+    for (issuer, reason) in [
+        ("acme.okta.com", "missing scheme"),
+        (
+            "http://acme.okta.com",
+            "plain http is allowed only for loopback hosts",
+        ),
+        (
+            "https://acme.okta.com?tenant=1",
+            "query strings are not allowed",
+        ),
+    ] {
+        assert_eq!(
+            provider(issuer, "").unwrap_err(),
+            format!(
+                "auth: identity_providers[0]: Wye reads the keys at the issuer's address, and \
+                 {issuer:?} isn't one ({reason}); write its https:// URL, or name a file with \
+                 the keys in jwks_file"
+            )
+        );
+        // With a file, it's only a name.
+        let provider = provider(issuer, "jwks_file = \"idp.jwks\"\n").unwrap();
+        assert_eq!(provider.keys, KeySource::File("idp.jwks".into()));
     }
 }

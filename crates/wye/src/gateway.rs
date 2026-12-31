@@ -20,7 +20,7 @@ use gateway_core::{
     policy::ModelPattern,
     pricing::Pricing,
     route::{FAILOVER_MAX_BODY_BYTES, Route},
-    token::{Identity, Verifier},
+    token::Identity,
 };
 use http::{HeaderName, Method, Request, Response, StatusCode};
 use http_body_util::{Either, Full};
@@ -28,11 +28,12 @@ use hyper::body::Incoming;
 
 use crate::{
     Resources, StartupError,
-    auth::{authenticate, token_from},
+    auth::{LiveVerifier, authenticate, token_from},
     discovery::ModelCatalog,
     failover::Bounds,
     gauge::Gauge,
     message,
+    startup::Tried,
     upstream::{PoolClock, Upstream, UpstreamBody, watch_for_sleep},
     usage_log::{AgentHeaders, Observed, OtlpTarget, RequestInfo, Sinks, UsageLog, session_id},
 };
@@ -54,7 +55,7 @@ const TRACEPARENT: HeaderName = HeaderName::from_static("traceparent");
 /// another gateway, which takes the next requests ([`crate::serve`]).
 pub struct Gateway {
     /// Checks gateway tokens; `None` on a loopback-only gateway without `[auth]`.
-    verifier: Option<Verifier>,
+    pub(crate) verifier: Option<LiveVerifier>,
     /// The configured routes, ready to forward.
     routes: Routes<ApiRoute>,
     /// The clock the upstreams' pooled connections age by, which counts the
@@ -213,12 +214,15 @@ impl Gateway {
         Self { wall_clock, ..self }
     }
 
-    /// Runs each command again that has printed a key, if its `every` has
-    /// passed by `now`, and waits for it. Requests go on with the old key
-    /// until there is a new one.
+    /// Reads the keys again that are old by `now`, from the commands that print
+    /// them and the identity providers that publish them, and waits for each.
+    /// Requests go on with the old key until there is a new one.
     pub(crate) fn renew_keys(&self, now: SystemTime) {
-        let say = |whose: fmt::Arguments<'_>, renewed| match renewed {
-            Some(Err::<(), StartupError>(why)) => message(format_args!(
+        let say = |whose: fmt::Arguments<'_>, tried: Option<Tried>| match tried
+            .filter(|tried| tried.news)
+            .map(|tried| tried.outcome)
+        {
+            Some(Err(why)) => message(format_args!(
                 "no new key, so the old one stays in use: {whose}: {why}"
             )),
             Some(Ok(())) => message(format_args!("there is a new key again: {whose}")),
@@ -234,6 +238,9 @@ impl Gateway {
         if let Some(otlp) = &self.otlp {
             say(format_args!("telemetry"), otlp.headers.renew(now));
         }
+        if let Some(verifier) = &self.verifier {
+            verifier.renew(now);
+        }
     }
 
     /// Watches for the host's sleeps, which age the upstreams' pooled
@@ -247,7 +254,7 @@ impl Gateway {
     /// tokens, for a request a web page may have sent.
     fn identify(&self, headers: &http::HeaderMap) -> Result<Option<Arc<Identity>>, Refusal> {
         match &self.verifier {
-            Some(verifier) => authenticate(verifier, headers)
+            Some(verifier) => authenticate(&verifier.current(), headers)
                 .map(Some)
                 .map_err(|_| Refusal::Unauthenticated),
             None => admission::check_local_client(headers).map(|()| None),

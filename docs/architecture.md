@@ -143,14 +143,13 @@ Besides those of a held body there are six timeouts, and none for a request as a
 
 A token that `wye token` makes is 160 random bits, and the config has its SHA-256. Wye hashes what a caller sends and looks the hash up. A fast hash will do, because nobody can guess 160 random bits, and the hash itself lets nobody in.
 
-Up to version 0.2, these tokens were signed. Nothing can end a signed token early, so they lasted 30 days at most, and every service needed a job to renew its token.
+Up to version 0.2, these tokens were signed. Nothing can end a signed token early, so they lasted 30 days at most and had to be renewed.
 
-The tokens of identity providers are JWTs, and one strict parser reads them. The key decides the algorithm and the token has no say. That closes the usual holes, such as `alg: none`, or a public key used as a shared secret.
+The tokens of identity providers are JWTs, and one strict parser reads them. The config decides the algorithm and the token has no say. That closes the usual holes, such as `alg: none`, or a public key used as a shared secret.
 
-- The `kid` has to name a known key, and a key belongs to one issuer.
-- Claims are read after the signature has been verified.
+- The token's `iss` picks the issuer, and its `kid` one of that issuer's keys. No other claim counts until the signature has been verified.
 - Verifying takes 23 µs with RS256 and 53 µs with ES256 or EdDSA on my laptop. Wye does it for every request, so nothing has to remember who was let in.
-- An identity provider's keys come from a file. Fetching them would add a request, a cache and one more thing that can be down.
+- Wye reads an issuer's keys when it starts and every five minutes, never because of a request. Otherwise a token with a made-up `kid` could make it ask. While the issuer is down, the old keys count.
 
 ### Without tokens
 

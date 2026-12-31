@@ -16,7 +16,8 @@ async fn explain_and_the_server_answer_alike() {
         "[[aliases]]\nname = \"coding\"\nmodel = \"claude-opus-5-5\"".to_owned(),
     ];
     let h = Harness::keyed(ok(), &config.concat()).await;
-    let verifier = wye::verifier(&h.config, Path::new("/")).unwrap().unwrap();
+    let verifier = wye::verifier(&h.config, Path::new("/"), None, None);
+    let verifier = verifier.unwrap().unwrap().current();
 
     let (open, haiku_only, capped) = (token("alice"), token("haiku"), token("capped"));
     let cases: [(&str, &str, &str); 9] = [
@@ -79,7 +80,8 @@ async fn explain_and_the_server_answer_alike() {
 async fn explain_and_the_server_refuse_the_same_headers() {
     let auth = auth_section("models = [\"claude-haiku-*\"]");
     let h = Harness::keyed(ok(), &auth).await;
-    let verifier = wye::verifier(&h.config, Path::new("/")).unwrap().unwrap();
+    let verifier = wye::verifier(&h.config, Path::new("/"), None, None);
+    let verifier = verifier.unwrap().unwrap().current();
     let token = token("alice");
     let body = r#"{"model":"claude-haiku-4-5","max_tokens":5}"#;
     for (name, value) in [
@@ -116,7 +118,8 @@ async fn explain_and_the_server_answer_alike_on_responses() {
         &format!("provider = \"openai\"\nid = \"openai\"\n{auth}"),
     )
     .await;
-    let verifier = wye::verifier(&h.config, Path::new("/")).unwrap().unwrap();
+    let verifier = wye::verifier(&h.config, Path::new("/"), None, None);
+    let verifier = verifier.unwrap().unwrap().current();
     let open = token("alice");
     let cases: [(&str, &str, &str); 8] = [
         (

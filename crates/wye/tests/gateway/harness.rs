@@ -367,7 +367,7 @@ fn made_of(config: &str, resources: Resources) -> (Config, Gateway) {
     let config = Config::from_toml_str(config).unwrap();
     // Key files in test configs are absolute paths.
     let resources = Resources {
-        verifier: wye::verifier(&config, Path::new("/")).unwrap(),
+        verifier: wye::verifier(&config, Path::new("/"), None, None).unwrap(),
         ..resources
     };
     let gateway = Gateway::new(&config, resources).unwrap();

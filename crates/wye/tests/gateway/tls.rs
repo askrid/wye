@@ -48,11 +48,11 @@ fn ca_file_resolves_relative_to_the_config_directory() {
     )
     .unwrap();
 
-    let resources = Resources::resolve(&config, &dir, None).unwrap();
+    let resources = Resources::resolve(&config, &dir, None, None).unwrap();
     assert_eq!(resources.upstreams[0].extra_roots, vec![ca.ca_cert()]);
 
     std::fs::write(dir.join("certs/ca.pem"), "not a certificate").unwrap();
-    let err = Resources::resolve(&config, &dir, None)
+    let err = Resources::resolve(&config, &dir, None, None)
         .unwrap_err()
         .to_string();
     assert!(err.contains("no PEM certificates found"), "{err}");

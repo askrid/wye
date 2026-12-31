@@ -39,8 +39,8 @@ struct RawToken {
 struct RawIdentityProvider {
     issuer: String,
     audience: String,
-    algorithm: String,
-    jwks_file: PathBuf,
+    algorithm: Option<String>,
+    jwks_file: Option<PathBuf>,
     subject_claim: Option<String>,
     #[serde(default)]
     grants: Vec<RawGrant>,
@@ -130,15 +130,27 @@ fn validate_identity_provider(
     if raw.issuer.is_empty() || raw.audience.is_empty() {
         return Err(err("issuer and audience must not be empty".into()));
     }
-    let Some(algorithm) = Algorithm::parse(&raw.algorithm) else {
-        return Err(err(format!(
-            "algorithm {:?} is not RS256, ES256, or EdDSA",
-            raw.algorithm
-        )));
+    let algorithm = match raw.algorithm {
+        Some(name) => Algorithm::parse(&name)
+            .ok_or_else(|| err(format!("algorithm {name:?} is not RS256, ES256, or EdDSA")))?,
+        None => Algorithm::Rs256,
     };
-    if raw.jwks_file.as_os_str().is_empty() {
-        return Err(err("jwks_file must not be empty".into()));
-    }
+    let keys = match raw.jwks_file {
+        Some(file) if file.as_os_str().is_empty() => {
+            return Err(err("jwks_file must not be empty".into()));
+        }
+        Some(file) => KeySource::File(file),
+        None => {
+            let document = document_of(&raw.issuer).map_err(|reason| {
+                err(format!(
+                    "Wye reads the keys at the issuer's address, and {:?} isn't one ({reason}); \
+                     write its https:// URL, or name a file with the keys in jwks_file",
+                    raw.issuer
+                ))
+            })?;
+            KeySource::Published(document)
+        }
+    };
     let subject_claim = raw.subject_claim.unwrap_or_else(|| "sub".to_owned());
     if subject_claim.is_empty() {
         return Err(err("subject_claim must not be empty".into()));
@@ -171,10 +183,22 @@ fn validate_identity_provider(
         issuer: raw.issuer,
         audience: raw.audience,
         algorithm,
-        jwks_file: raw.jwks_file,
+        keys,
         subject_claim,
         grants,
     })
+}
+
+/// The address of the document in which `issuer` says where its keys are
+/// (OpenID Connect Discovery 1.0, section 4.1).
+fn document_of(issuer: &str) -> Result<Uri, &'static str> {
+    let (scheme, authority, path) = split_url(issuer)?;
+    Uri::builder()
+        .scheme(scheme)
+        .authority(authority)
+        .path_and_query(format!("{path}/.well-known/openid-configuration"))
+        .build()
+        .map_err(|_| "not a valid URL")
 }
 
 /// A `models` list, of `[auth]` or of a token. An empty one is a mistake: it

@@ -1,9 +1,10 @@
-//! `wye explain`: what `wye serve` would decide for one request, offline.
+//! `wye explain`: what `wye serve` would decide for one request.
 //!
 //! The checks call the same functions the gateway uses (token
 //! verification, [`admission::check_local_client`], the policy scanner, body
 //! admission's [`BodyChecks`], session sampling) in the server's order, and
-//! make no network calls. Upstream selection is a pure function of request,
+//! make no network calls, but for an identity provider's token, whose keys
+//! may have to be read. Upstream selection is a pure function of request,
 //! gateway token, and config, so the answer is what every replica would do.
 
 use std::{borrow::Cow, net::SocketAddr, path::Path, sync::Arc};
@@ -17,7 +18,7 @@ use gateway_core::{
     policy::{self, PolicyError},
     pricing::{self, Pico, PriceEntry, Usd},
     route::{self, FAILOVER_MAX_BODY_BYTES, FailoverReason, Route},
-    token::{Identity, Verifier},
+    token::{Identity, PREFIX, Verifier},
     upgrade::{Rule, Target, UpgradeScanner},
 };
 
@@ -31,6 +32,8 @@ use super::{
 };
 use crate::{
     auth::token_from,
+    proxy::Proxy,
+    startup,
     usage_log::session_id,
     utc::{self, readable},
 };
@@ -51,7 +54,6 @@ pub enum CallerToken<'a> {
 pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
     let found = Found::new(parsed, env)?;
     let config = &found.config;
-    let verifier = found.named(crate::startup::verifier(config, found.dir()))?;
     let endpoint = parsed.value("endpoint").unwrap_or("/v1/messages");
     let headers = request_headers(&parsed.values("header")).map_err(Error::Usage)?;
     let token = match token_from(&headers) {
@@ -89,6 +91,10 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
     if token.is_none() && config.auth.is_some() {
         super::tell("no gateway token given: put it in $WYE_TOKEN, or in a header with -H\n");
     }
+    let verifier = match &token {
+        Some(token) => verifier(&found, token, env)?,
+        None => None,
+    };
     let caller = match (token.as_deref(), &verifier) {
         (Some(token), Some(verifier)) => CallerToken::Token(token, verifier),
         _ => CallerToken::None,
@@ -108,6 +114,20 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
         Some(_) => Exit::ActOn,
         None => Exit::Done,
     })
+}
+
+/// What checks `token`, if the config has an `[auth]`. The keys of the identity
+/// providers are read only if it could be one of theirs.
+fn verifier(found: &Found, token: &str, env: &impl Env) -> Result<Option<Arc<Verifier>>, String> {
+    let Some(auth) = &found.config.auth else {
+        return Ok(None);
+    };
+    if token.starts_with(PREFIX) {
+        return Ok(Some(Arc::new(Verifier::new(auth, None))));
+    }
+    let proxy = Proxy::from_env(env)?;
+    let verifier = startup::verifier(&found.config, found.dir(), proxy.as_ref(), None);
+    Ok(found.named(verifier)?.map(|verifier| verifier.current()))
 }
 
 /// The headers of a request: each a `Name: value` line, as curl's `-H` takes

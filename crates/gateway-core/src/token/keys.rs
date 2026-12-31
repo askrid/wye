@@ -1,9 +1,8 @@
-//! Identity providers' keys, from a JSON Web Key Set (RFC 7517), parsed once
-//! with the config.
+//! Identity providers' keys, from a JSON Web Key Set (RFC 7517).
 //!
 //! A key set is read for the one algorithm its issuer is pinned to. Keys of
 //! another type, curve, or `alg`, and keys marked for encryption, are skipped,
-//! so an identity provider's full published set can be committed as is.
+//! so an identity provider's full published set can be used as it is.
 
 use std::fmt;
 
@@ -21,6 +20,7 @@ const RSA_MODULUS_BYTES: std::ops::RangeInclusive<usize> = 256..=1024;
 const MAX_JWKS_BYTES: usize = 1024 * 1024;
 
 /// One public key, of the type its algorithm needs.
+#[derive(Clone)]
 pub(super) enum VerifyKey {
     Ed25519(UnparsedPublicKey<[u8; 32]>),
     /// Uncompressed SEC1 point: `0x04 || x || y`.
@@ -57,6 +57,7 @@ impl VerifyKey {
 }
 
 /// An identity provider's keys, by key id, for its pinned algorithm.
+#[derive(Clone)]
 pub struct IssuerKeys {
     pub(super) keys: Vec<(Box<str>, VerifyKey)>,
 }
@@ -78,7 +79,7 @@ pub enum KeySetError {
     Json(String),
     /// A usable key without a `kid`: tokens select keys by `kid`.
     MissingKid,
-    /// The same `kid` twice, within one set or across issuers.
+    /// The same `kid` twice.
     DuplicateKid(String),
     /// A key that cannot be used as it is written.
     InvalidKey {
@@ -162,6 +163,12 @@ impl IssuerKeys {
             return Err(KeySetError::NoUsableKey(algorithm));
         }
         Ok(Self { keys })
+    }
+
+    /// The key that a token's `kid` names.
+    pub(super) fn get(&self, kid: &str) -> Option<&VerifyKey> {
+        let (_, key) = self.keys.iter().find(|(id, _)| **id == *kid)?;
+        Some(key)
     }
 
     /// Ids of the keys this set trusts and `old` did not: new ids, and ids
