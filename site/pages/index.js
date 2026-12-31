@@ -95,7 +95,9 @@ function lay(corners, radius, side) {
 
 // The four threads for a window of this size and a belt of this length.
 function threads(width, height, length) {
-  const size = 0.92 * Math.min(width, height);
+  // On paper the canvas has no size. The coils need one, or a thread would never
+  // get to the foot of the page.
+  const size = 0.92 * Math.max(Math.min(width, height), 160);
   const radius = 0.074 * size;
   // The pipe of the wye and its two arms, at 45 degrees, are twice this wide.
   // The walls between the arms meet above the joint.
