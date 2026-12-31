@@ -45,6 +45,12 @@ jobs:
       - run: RUSTDOCFLAGS='-D warnings' cargo doc --locked --no-deps --workspace --document-private-items
       # Without this variable, bench.sh and check.sh start themselves forever.
       - run: scripts/machine-lock.sh printenv WYE_MACHINE_LOCKED
+      # SC2310: a function called before `||` goes on after an error, whatever
+      # `set -e` says.
+      - run: shellcheck --severity=info --enable=check-set-e-suppressed .githooks/pre-push scripts/*.sh site/check.sh
+      # The image's base has the toolchain that rust-toolchain.toml names. With
+      # another one, rustup would download that toolchain in every image build.
+      - run: grep "^FROM .*rust:$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)-" Dockerfile
 
   test:
     strategy:
