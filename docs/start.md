@@ -30,7 +30,7 @@ The API key or Claude login your agent uses goes on to the provider, and Wye kee
 
 On your own machine, Wye needs no config. To change something, such as the providers, let `wye init` write one. It says what Wye does by itself, and a change to it applies [as soon as you save it](config.md).
 
-The gateway can also hold an API key and send that for every program, whatever the program sends itself. For this, take the `#` from the line `provider_key` in the config and put the key into the file that the line names. Everyone who has an account on the machine can then send requests at your expense. If you share the machine, run `wye token <your name>`, and from then on the gateway refuses a request without [a token](tokens.md).
+The gateway can also hold an API key and send that for every program, whatever the program sends itself. For this, take the `#` from the line `provider_key` in the config and put the key into the file that the line names. A program that `wye run` starts then needs no login or key of its own. Everyone who has an account on the machine can then send requests at your expense. If you share the machine, run `wye token <your name>`, and from then on the gateway refuses a request without [a token](tokens.md).
 
 For a server that [a team](teams.md) or [your apps](apps.md) use, `wye init --shared` writes the config. Every caller needs a token there, and the gateway takes the API keys from its environment. It can't pass on the callers' own logins.
 

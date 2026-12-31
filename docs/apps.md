@@ -1,6 +1,6 @@
 # Apps
 
-The official Anthropic and OpenAI SDKs read their address and key from the environment, so putting an app behind Wye takes no code change. On your own machine, from Wye 0.3 on, [`wye run`](commands.md#wye-run) sets the address, and the app keeps its key:
+The official Anthropic and OpenAI SDKs read their address and key from the environment, so putting an app behind Wye takes no code change. On your own machine, from Wye 0.3 on, [`wye run`](commands.md#wye-run) sets the address. The app keeps its key, and needs none if the gateway has one:
 
 ```bash
 wye run python app.py

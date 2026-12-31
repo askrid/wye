@@ -141,14 +141,14 @@ impl<'a> Launch<'a> {
             Way::Claude => self.claude(&mut command, env),
             Way::Codex => self.codex(&mut command, env),
             Way::OpenCode => self.opencode(&mut command, env)?,
-            Way::Goose => self.variables(&mut command, "ANTHROPIC_HOST"),
+            Way::Goose => self.variables(&mut command, "ANTHROPIC_HOST", env),
             Way::Kilo => {
                 // Its daemon keeps the environment it was started with, and
                 // would run this session if it's up.
                 command.env("KILO_NO_DAEMON", "1");
-                self.variables(&mut command, "ANTHROPIC_BASE_URL");
+                self.variables(&mut command, "ANTHROPIC_BASE_URL", env);
             }
-            Way::Standard => self.variables(&mut command, "ANTHROPIC_BASE_URL"),
+            Way::Standard => self.variables(&mut command, "ANTHROPIC_BASE_URL", env),
         }
         command.args(self.args);
         Ok(command)
@@ -305,7 +305,9 @@ impl<'a> Launch<'a> {
 
     /// Any other program gets the address in `anthropic` and
     /// `OPENAI_BASE_URL`, and a gateway token in the variables for the keys.
-    fn variables(&self, command: &mut Command, anthropic: &str) {
+    /// Without a token, a missing key is the [`STAND_IN`] if the gateway has
+    /// the provider's.
+    fn variables(&self, command: &mut Command, anthropic: &str, env: &impl Env) {
         command.env(anthropic, &self.gateway);
         command.env("OPENAI_BASE_URL", self.v1());
         if let Some(token) = &self.token {
@@ -313,6 +315,20 @@ impl<'a> Launch<'a> {
             command.env("OPENAI_API_KEY", token);
             // It would be sent too, and the gateway reads it first.
             command.env_remove("ANTHROPIC_AUTH_TOKEN");
+            return;
+        }
+        let has = |name| env.var(name).is_some();
+        for (route, key, has_own) in [
+            (
+                RouteId::Anthropic,
+                "ANTHROPIC_API_KEY",
+                has("ANTHROPIC_API_KEY") || has("ANTHROPIC_AUTH_TOKEN"),
+            ),
+            (RouteId::OpenAi, "OPENAI_API_KEY", has("OPENAI_API_KEY")),
+        ] {
+            if !has_own && has_keys(&self.gateway, route, env) {
+                command.env(key, STAND_IN);
+            }
         }
     }
 }
@@ -764,5 +780,38 @@ mod tests {
             var(&kilo, "ANTHROPIC_BASE_URL").unwrap(),
             "http://127.0.0.1:9930"
         );
+    }
+
+    #[test]
+    fn a_program_without_a_key_gets_a_stand_in_for_a_gateway_with_one() {
+        let dir = wye_testkit::TempDir::new("run-keyless");
+        let home = dir.display().to_string();
+        let keys = |holds: &str, vars: &[(&str, &str)]| {
+            let entry = |provider: &str| {
+                let own = if holds == provider {
+                    "{ env = \"KEY\" }"
+                } else {
+                    "\"caller\""
+                };
+                format!("[[upstreams]]\nprovider = \"{provider}\"\nprovider_key = {own}\n")
+            };
+            std::fs::write(dir.join("wye.toml"), entry("anthropic") + &entry("openai")).unwrap();
+            let app = start(&["aider"], env(&[vars, &[("WYE_HOME", &*home)]].concat())).unwrap();
+            ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"].map(|name| app.vars.get(name).cloned())
+        };
+        let gets = |key: &str| Some(Some(key.to_owned()));
+        assert_eq!(keys("anthropic", &[]), [gets(STAND_IN), None]);
+        assert_eq!(keys("openai", &[]), [None, gets(STAND_IN)]);
+        let token = keys("anthropic", &[("WYE_TOKEN", "tok")]);
+        assert_eq!(token, [gets("tok"), gets("tok")]);
+        // One of its own stays, and so does what is for another gateway.
+        for (holds, name) in [
+            ("anthropic", "ANTHROPIC_API_KEY"),
+            ("anthropic", "ANTHROPIC_AUTH_TOKEN"),
+            ("openai", "OPENAI_API_KEY"),
+            ("openai", "WYE_URL"),
+        ] {
+            assert_eq!(keys(holds, &[(name, "http://127.0.0.1:9")]), [None, None]);
+        }
     }
 }

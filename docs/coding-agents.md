@@ -20,7 +20,7 @@ To send every session through Wye, put the address in the agent's settings.
 
 The address is `http://127.0.0.1:9930` for Claude models and `http://127.0.0.1:9930/v1` for OpenAI's. Some agents want the `/v1` for both. From Wye 0.3 on, either address works for all of them. In Wye 0.2, the port is 8080, and the wrong address gets every request a 404 that says `unsupported endpoint`.
 
-The key stays the one your agent uses already, and Wye passes it on. If the gateway wants a [token](tokens.md), put that in its place.
+The key stays the one your agent uses already, and Wye passes it on. If the gateway wants a [token](tokens.md), put that in its place. If the gateway has the key itself, any text will do. Most agents don't start without some.
 
 If your config lists providers and OpenAI isn't one of them, its models need another entry:
 
@@ -65,7 +65,7 @@ With these lines, Claude Code can't work while the gateway is stopped. Delete al
 
 A claude.ai login works, and [your plan's limits and billing](https://code.claude.com/docs/en/llm-gateway#subscriptions-and-gateways) stay as they are. If `ANTHROPIC_API_KEY` is set in your shell, Claude Code uses the key instead and the API bills you, as it would without Wye. Remote Control doesn't work, because Claude Code turns it off behind any gateway.
 
-If Claude Code is set up for Amazon Bedrock, Google Cloud or Microsoft Foundry, it goes there by itself, past Wye. Put [that provider](providers.md) into Wye's config instead. `wye run claude` then turns Claude Code's own setting off for its session. If you use the lines above, delete the variable that begins with `CLAUDE_CODE_USE_` from Claude Code's settings or your shell. Claude Code also doesn't start without a login or a key. If you have neither, set `ANTHROPIC_AUTH_TOKEN` to any text, which Wye replaces with the provider's key.
+If Claude Code is set up for Amazon Bedrock, Google Cloud or Microsoft Foundry, it goes there by itself, past Wye. Put [that provider](providers.md) into Wye's config instead. `wye run claude` then turns Claude Code's own setting off for its session. If you use the lines above, delete the variable that begins with `CLAUDE_CODE_USE_` from Claude Code's settings or your shell. If you have no claude.ai login, set `ANTHROPIC_AUTH_TOKEN` to any text too, because Claude Code doesn't start without a login or a key.
 
 ## Cline
 
