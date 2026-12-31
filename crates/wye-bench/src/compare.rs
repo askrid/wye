@@ -11,20 +11,18 @@ use crate::stats;
 const RELEASE_CEILING_US: f64 = 1_000_000.0;
 
 /// Gated metrics as (name, relative tolerance, absolute tolerance). Lower is
-/// better for all of them. Tolerances come from the spread of repeated runs of
-/// unchanged code on the development laptop; the SSE time-to-first-byte and
-/// per-event p50s, cold connections, and the stalled-client p99 from eight A/A
-/// comparisons of the alternating-rounds gate.
+/// better for all of them. The tolerances come from the spread of repeated
+/// runs of unchanged code on the development laptop, for the TLS and the
+/// allocation rows also from twenty gates of commits in December 2026.
 ///
-/// Reported but not gated: p99 time to first byte (swung from -521 to 1694 µs
-/// between identical runs; in the paced scenario it is dominated by connection
-/// bursts), the TLS unary p99, and upload p99; the `refused_` latency and CPU
-/// per request, the `bedrock_` and `failover_` time to first byte, and the TLS
-/// CPU per unpaced event, which have no A/A tolerances yet. The paced scenario runs only on
-/// the TLS + HTTP/2 path. Upload allocation counts for the agent-shaped body
-/// are reported but not gated, since they swing about 20% with read timing,
-/// except on the `failover_` variant: there every kept chunk is an
-/// allocation, which makes the count steady (99.3 and 99.6 in two runs).
+/// About half of what a run measures has no limit and no row in the gate's
+/// table. `wye-bench diff` prints it from the result files: most p99s (time to
+/// first byte went from -521 to 1694 µs between identical runs), the memory of
+/// the whole process, what the added times are computed from, and most of the
+/// variants' latencies. So are the allocations of an agent-shaped upload,
+/// which swing about 20% with read timing, except on the `failover_` variant:
+/// there every kept chunk is an allocation, which makes the count steady
+/// (99.3 and 99.6 in two runs).
 const GATES: &[(&str, f64, f64)] = &[
     // Plain HTTP/1.1 upstream.
     ("unary_added_p50_us", 0.20, 40.0),
@@ -35,8 +33,8 @@ const GATES: &[(&str, f64, f64)] = &[
     ("throughput_cpu_ms_per_mb", 0.12, 0.05),
     ("idle_rss_kb_per_stream", 0.10, 2.0),
     // TLS + HTTP/2 upstream, the production path; noisier on this machine.
-    ("tls_unary_added_p50_us", 0.50, 200.0),
-    ("tls_sse_ttfb_added_p50_us", 1.50, 200.0),
+    ("tls_unary_added_p50_us", 0.20, 40.0),
+    ("tls_sse_ttfb_added_p50_us", 0.40, 300.0),
     ("tls_sse_event_added_p50_us", 0.50, 100.0),
     ("tls_sse_event_added_p99_us", 0.50, 300.0),
     ("tls_throughput_cpu_ms_per_mb", 0.25, 0.05),
@@ -44,16 +42,17 @@ const GATES: &[(&str, f64, f64)] = &[
     // CPU per request, and Wye with gateway tokens (plain path): the
     // credential check costs per request, so these catch auth regressions.
     ("unary_cpu_us_per_request", 0.20, 10.0),
-    ("tls_unary_cpu_us_per_request", 0.25, 10.0),
+    ("tls_unary_cpu_us_per_request", 0.10, 5.0),
     ("auth_unary_cpu_us_per_request", 0.20, 10.0),
     ("auth_unary_added_p50_us", 0.20, 40.0),
     ("auth_sse_ttfb_added_p50_us", 0.40, 350.0),
     ("auth_unary_failed_requests", 0.0, 0.0),
     // Heap allocations (alloc-stats build). Nearly deterministic, so the
-    // limits catch one extra allocation per request, stream, or event.
-    ("alloc_unary_per_request", 0.02, 0.5),
+    // limits catch one extra allocation per request, stream, or event. A
+    // relative part would let one through from 25 a request on.
+    ("alloc_unary_per_request", 0.0, 0.5),
     ("alloc_unary_bytes_per_request", 0.02, 256.0),
-    ("alloc_auth_unary_per_request", 0.02, 0.5),
+    ("alloc_auth_unary_per_request", 0.0, 0.5),
     ("alloc_sse_per_stream", 0.02, 0.5),
     ("alloc_sse_per_event", 0.0, 0.05),
     ("alloc_idle_live_bytes_per_stream", 0.05, 1024.0),
@@ -93,10 +92,10 @@ const GATES: &[(&str, f64, f64)] = &[
     ("models_unary_cpu_us_per_request", 0.20, 10.0),
     ("models_unary_added_p50_us", 0.20, 40.0),
     ("models_agent_upload_cpu_ms_per_mb", 0.25, 0.1),
-    ("alloc_models_unary_per_request", 0.02, 0.5),
+    ("alloc_models_unary_per_request", 0.0, 0.5),
     ("diag_unary_cpu_us_per_request", 0.20, 10.0),
     ("diag_agent_upload_cpu_ms_per_mb", 0.25, 0.1),
-    ("alloc_diag_unary_per_request", 0.02, 0.5),
+    ("alloc_diag_unary_per_request", 0.0, 0.5),
     ("alloc_diag_unary_bytes_per_request", 0.02, 256.0),
     ("agent_upload_failed_requests", 0.0, 0.0),
     ("models_unary_failed_requests", 0.0, 0.0),
@@ -119,7 +118,7 @@ const GATES: &[(&str, f64, f64)] = &[
     ("bedrock_unary_cpu_us_per_request", 0.20, 10.0),
     ("bedrock_unary_added_p50_us", 0.20, 40.0),
     ("bedrock_unary_failed_requests", 0.0, 0.0),
-    ("alloc_bedrock_unary_per_request", 0.02, 0.5),
+    ("alloc_bedrock_unary_per_request", 0.0, 0.5),
     ("alloc_bedrock_unary_bytes_per_request", 0.02, 256.0),
     // Two upstreams, which fail over: every request body kept (shared chunks,
     // not copies) until the response arrives. Gated like diag_, whose cost
@@ -127,7 +126,7 @@ const GATES: &[(&str, f64, f64)] = &[
     ("failover_unary_cpu_us_per_request", 0.20, 10.0),
     ("failover_unary_added_p50_us", 0.20, 40.0),
     ("failover_agent_upload_cpu_ms_per_mb", 0.25, 0.1),
-    ("alloc_failover_unary_per_request", 0.02, 0.5),
+    ("alloc_failover_unary_per_request", 0.0, 0.5),
     ("alloc_failover_unary_bytes_per_request", 0.02, 256.0),
     ("alloc_failover_agent_upload_per_request", 0.15, 2.0),
     ("failover_unary_failed_requests", 0.0, 0.0),
