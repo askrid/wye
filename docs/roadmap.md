@@ -40,7 +40,7 @@ In this order:
 Each of these has a reason that weighs more than the gap, as far as I can tell now.
 
 - A conversation stored at OpenAI breaks when a failover moves one of its turns, because the next turn goes back to a provider that doesn't have it. Wye would have to remember who answered, and it remembers nothing.
-- Model permissions read the request's `model`. A model named deeper inside isn't checked, such as that of OpenAI's `image_generation` tool, or of Anthropic's `advisor` tool and `fallbacks`. Each provider has its own, so a list would need constant care.
+- Model permissions read the request's `model`. A model named deeper inside isn't checked, such as that of OpenAI's `image_generation` tool, or of Anthropic's `advisor` tool and `fallbacks`. Each provider has several such places, some of them inside the messages, so a list would need constant care.
 - A client that reads very slowly keeps its stream, because the timeout starts over with every byte it takes. A minimum speed would also cut off people on slow phones. `max_concurrent_requests` limits how many can do it.
 - An upload that stops halfway is reported as a timeout of the provider, after 10 minutes. A timer for uploads would run for every request and could end slow ones.
 - Wye sends no pings over HTTP/2. If a network path dies without a sign, its requests wait for their timeouts. Some providers close connections that ping too often, so I'd have to try it with each.

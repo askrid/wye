@@ -44,7 +44,7 @@ Two limits can surprise you. Wye refuses a token that was signed for longer than
 
 A caller may use a model if both the config's `models` and the token's allow it. Each is a list of names. A name can end in `*`, which stands for whatever follows, as in `claude-sonnet-*`. For [a name of your own](models.md), Wye checks the model behind the name.
 
-Wye looks only at the request's own `model`. Some requests name a second model further inside, for a tool or as a fallback, and Wye doesn't check the second model.
+Wye looks only at the request's own `model`. Some requests name a second model further inside, for a tool or as a fallback, and Wye doesn't check the second model. To keep a model out for good, block it at the provider, for the key that the gateway holds. An OpenAI project can [allow or deny models](https://developers.openai.com/api/docs/guides/admin-apis#restrict-model-access-for-projects), and an Anthropic workspace takes [a rate limit of zero](https://platform.claude.com/docs/en/manage-claude/rate-limits-api#set-workspace-rate-limits) for a group of models.
 
 ## Output tokens
 
