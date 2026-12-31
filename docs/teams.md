@@ -177,7 +177,7 @@ If the signing key leaks, [replace it](tokens.md#revoking-a-token). No token tha
 
 ## Changing the config
 
-`wye policy-test` runs the cases in `policy-tests/`, each one a request and the answer the gateway should give. `wye policy-diff` lists what a change allows or forbids, and exits with 3 if it lets anyone do more. Neither reads your API key, so both can run in CI:
+`wye policy-test` runs the cases in `policy-tests/`, each one a request and the answer the gateway should give. `wye policy-diff` lists every setting that a change touches. It exits with 3 if the change lets anyone do more, or sends requests or usage records to an address that got none before. Neither command reads your API key, so both can run in CI:
 
 ```bash
 wye policy-test -c wye.toml
@@ -188,6 +188,6 @@ wye policy-diff ../main/wye.toml wye.toml
 
 The old config needs a checkout of its own because its `.jwks` files are read from the folder it's in.
 
-Someone should still read every change to this file. `policy-diff` is silent on many settings, such as `[[aliases]]`, prices, `workspace_id` and `[telemetry]`. It lists a new `base_url`, but doesn't count it as letting anyone do more. A new address there means that your API key and all prompts go to it.
+Someone should still read every change to this file. A line that begins with `changes:` can matter too, though the exit status stays 0. Another `provider_key` or `workspace_id` decides who pays, and whoever made the certificates in a `ca_file` can read the traffic. For `[[aliases]]`, `[pricing]` and the other optional sections, `policy-diff` says that they differ, but not how.
 
 [examples/team/wye.toml](../examples/team/wye.toml) is a complete config with company sign-in, GitHub Actions and prices, and its tests are next to it.

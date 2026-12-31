@@ -189,120 +189,243 @@ fn identity_provider_grants_compare_per_claim_value() {
     );
 }
 
+/// A config of these `[[upstreams]]` entries, each its own lines.
+fn upstream_entries(entries: &[&str]) -> Config {
+    let entries: Vec<String> = entries
+        .iter()
+        .map(|entry| format!("[[upstreams]]\n{entry}\n"))
+        .collect();
+    Config::from_toml_str(&entries.concat()).unwrap()
+}
+
+/// The lines about a change from `old`'s entries to `new`'s, without the
+/// result.
+fn between(old: &[&str], new: &[&str]) -> Vec<String> {
+    let diff = policy_diff(&upstream_entries(old), &upstream_entries(new));
+    let report = diff.report();
+    let mut lines: Vec<String> = report.lines().map(str::to_owned).collect();
+    let result = lines.pop().unwrap();
+    assert_eq!(result.contains("access widened ("), diff.widens());
+    lines
+}
+
+const A: &str = "provider = \"anthropic\"\nid = \"a\"\nprovider_key = { env = \"A\" }";
+
 #[test]
-fn routes_are_reported_without_widening() {
-    let route = |extra: &str| {
-        Config::from_toml_str(&format!(
-            "[server]\nlisten = \"127.0.0.1:8080\"\n\
-             [[upstreams]]\nprovider = \"anthropic\"\nid = \"a\"\nprovider_key = {{ env = \"A\" }}\n{extra}"
-        ))
-        .unwrap()
+fn an_upstream_widens_only_with_a_new_address() {
+    let bedrock = |rest: &str| {
+        format!(
+            "provider = \"bedrock\"\nid = \"b\"\nprovider_key = {{ env = \"B\" }}\n\
+             base_url = \"https://bedrock-mantle.us-east-1.api.aws/anthropic\"\n{rest}"
+        )
     };
-    let old = route("");
-    let new = route(
-        "[[upstreams]]\nid = \"bedrock\"\nprovider = \"bedrock\"\n\
-         base_url = \"https://bedrock-mantle.us-east-1.api.aws/anthropic\"\nprovider_key = { env = \"B\" }\n",
+    let b = bedrock("");
+    assert_eq!(
+        between(&[A], &[A, &b]),
+        [
+            "widens: upstreams \"b\": requests go to a new address, \
+             bedrock-mantle.us-east-1.api.aws",
+            "changes: upstreams \"b\" added \
+             (https://bedrock-mantle.us-east-1.api.aws/anthropic/v1)",
+        ]
     );
-    let diff = policy_diff(&old, &new);
-    assert!(!diff.widens());
-    assert!(
-        diff.report().contains(
-            "changes: upstreams \"bedrock\" added (https://bedrock-mantle.us-east-1.api.aws/anthropic/v1)"
-        ),
-        "{}",
-        diff.report()
+    assert_eq!(
+        between(&[A, &b], &[A]),
+        ["changes: upstreams \"b\" removed"]
     );
-    assert!(
-        policy_diff(&new, &old)
-            .report()
-            .contains("changes: upstreams \"bedrock\" removed")
+    // Another account at an address that gets requests already.
+    let second = A.replace("\"a\"", "\"a2\"");
+    assert_eq!(
+        between(&[A], &[A, &second]),
+        ["changes: upstreams \"a2\" added (https://api.anthropic.com/v1)"]
     );
-    // A new provider moves an upstream to its route, and a standby is
-    // listed: neither changes who may send requests.
-    let moved = route(
-        "[[upstreams]]\nid = \"bedrock\"\nprovider = \"openai\"\nstandby = false\n\
-         base_url = \"https://bedrock-mantle.us-east-1.api.aws/v1\"\nprovider_key = { env = \"B\" }\n",
+    let elsewhere = format!("{A}\nbase_url = \"https://api.anthropic.example\"");
+    assert_eq!(
+        between(&[A], &[&elsewhere]),
+        [
+            "widens: upstreams \"a\": requests go to a new address, api.anthropic.example",
+            "changes: upstreams \"a\" base_url: https://api.anthropic.com/v1 -> \
+             https://api.anthropic.example/v1",
+        ]
     );
-    let report = policy_diff(&new, &moved).report();
-    assert!(
-        report.contains(
-            "changes: upstreams \"bedrock\": provider bedrock -> openai, from the Anthropic \
-             API to the OpenAI API"
-        ),
-        "{report}"
-    );
-    assert!(
-        report.contains(
-            "changes: upstreams \"bedrock\": \
+    // An entry that moves to the other API takes its models along.
+    let moved = "provider = \"openai\"\nid = \"b\"\nprovider_key = { env = \"B\" }\n\
+                 base_url = \"https://bedrock-mantle.us-east-1.api.aws/v1\"";
+    assert_eq!(
+        between(&[A, &b], &[A, moved]),
+        [
+            "widens: the OpenAI API: any model is now served",
+            "changes: upstreams \"b\" provider: bedrock -> openai",
+            "changes: upstreams \"b\" base_url: \
              https://bedrock-mantle.us-east-1.api.aws/anthropic/v1 -> \
-             https://bedrock-mantle.us-east-1.api.aws/v1"
+             https://bedrock-mantle.us-east-1.api.aws/v1",
+            "changes: upstreams \"b\" model_prefix: anthropic. -> none",
+        ]
+    );
+}
+
+#[test]
+fn every_setting_that_differs_is_listed() {
+    for (line, change) in [
+        ("weight = 3", "weight: 1 -> 3"),
+        (
+            "workspace_id = \"wrkspc_1\"",
+            "workspace_id: none -> wrkspc_1",
         ),
-        "{report}"
-    );
-    let standby = route(
-        "[[upstreams]]\nid = \"bedrock\"\nprovider = \"bedrock\"\nstandby = true\n\
-         model_prefix = \"us.anthropic.\"\nbase_url = \"https://bedrock-mantle.us-east-1.api.aws/anthropic\"\nprovider_key = { env = \"B\" }\n",
-    );
-    let diff = policy_diff(&new, &standby);
-    assert!(!diff.widens());
-    for line in [
-        "changes: upstreams \"bedrock\": now standby",
-        "changes: upstreams \"bedrock\" model_prefix: anthropic. -> us.anthropic.",
+        ("ca_file = \"ca.pem\"", "ca_file: none -> ca.pem"),
+        ("connect_timeout = \"5s\"", "connect_timeout: 10s -> 5s"),
+        (
+            "response_header_timeout = \"5m\"",
+            "response_header_timeout: 10m -> 5m",
+        ),
+        (
+            "stream_idle_timeout = \"90s\"",
+            "stream_idle_timeout: 2m -> 90s",
+        ),
+        ("http_version = \"1.1\"", "http_version: auto -> 1.1"),
+        ("model_prefix = \"x/\"", "model_prefix: none -> x/"),
     ] {
-        assert!(diff.report().contains(line), "{line}\n{}", diff.report());
+        assert_eq!(
+            between(&[A], &[&format!("{A}\n{line}")]),
+            [format!("changes: upstreams \"a\" {change}")]
+        );
     }
-    assert!(
-        policy_diff(&standby, &new)
-            .report()
-            .contains("changes: upstreams \"bedrock\": no longer standby")
+    let second = A.replace("\"a\"", "\"a2\"");
+    assert_eq!(
+        between(&[A, &second], &[A, &format!("{second}\nstandby = true")]),
+        ["changes: upstreams \"a2\" standby: false -> true"]
     );
+    for (key, change) in [
+        ("{ env = \"OTHER\" }", "$A -> $OTHER"),
+        ("{ file = \"a.key\" }", "$A -> a.key"),
+    ] {
+        assert_eq!(
+            between(&[A], &[&A.replace("{ env = \"A\" }", key)]),
+            [format!("changes: upstreams \"a\" provider_key: {change}")]
+        );
+    }
+
+    let with =
+        |section: &str| Config::from_toml_str(&format!("{section}\n[[upstreams]]\n{A}\n")).unwrap();
+    let plain = with("");
+    for (section, line) in [
+        (
+            "[server]\nmax_concurrent_requests = 5",
+            "changes: server.max_concurrent_requests: 10000 -> 5",
+        ),
+        (
+            "[server]\nmax_request_body_bytes = 5",
+            "changes: server.max_request_body_bytes: 33554432 -> 5",
+        ),
+        (
+            "[server]\ndrain_delay = \"5s\"",
+            "changes: server.drain_delay: 0s -> 5s",
+        ),
+        (
+            "[server]\nshutdown_grace = \"5s\"",
+            "changes: server.shutdown_grace: 30s -> 5s",
+        ),
+        (
+            "[[aliases]]\nname = \"coding\"\nmodel = \"claude-opus-5-5\"",
+            "changes: [[aliases]]",
+        ),
+        (
+            "[pricing]\nversion = \"1\"\n[[pricing.prices]]\nmodels = [\"claude-*\"]\n\
+             input = \"1\"\noutput = \"5\"",
+            "changes: [pricing]",
+        ),
+        (
+            "[discovery]\nmodels = [{ id = \"claude-opus-5-5\" }]",
+            "changes: [discovery]",
+        ),
+        (
+            "[cache_diagnostics]\nhash_key = { env = \"H\" }",
+            "changes: [cache_diagnostics]",
+        ),
+        (
+            "[upgrade_check]\ntargets = [\"claude-opus-5-5\"]",
+            "changes: [upgrade_check]",
+        ),
+    ] {
+        let diff = policy_diff(&plain, &with(section));
+        assert_eq!(
+            diff.report(),
+            format!("{line}\nresult: no access widened\n")
+        );
+    }
+
+    // A collector sees who sent what, though no prompts.
+    let collector = |host: &str, rest: &str| {
+        with(&format!(
+            "[telemetry]\notlp_endpoint = \"https://{host}\"\n{rest}"
+        ))
+    };
+    let old = collector("otel.example", "");
+    let new_address = "widens: [telemetry]: records go to a new address, otel.example\n\
+                       changes: [telemetry]\nresult: access widened (1)\n";
+    assert_eq!(policy_diff(&plain, &old).report(), new_address);
+    assert_eq!(
+        policy_diff(&collector("other.example", ""), &old).report(),
+        new_address
+    );
+    assert_eq!(
+        policy_diff(&old, &collector("otel.example", "service_name = \"x\"")).report(),
+        "changes: [telemetry]\nresult: no access widened\n"
+    );
+    assert!(!policy_diff(&old, &plain).widens());
 }
 
 /// Which upstream serves a model only changes; a model that none served
 /// before widens.
 #[test]
 fn a_model_that_no_upstream_served_widens() {
-    let lists = |models: &[&str]| {
-        let entry = |(i, models): (usize, &&str)| {
-            format!(
-                "[[upstreams]]\nprovider = \"anthropic\"\nid = \"u{i}\"\n{models}\n\
-                 provider_key = {{ env = \"K\" }}\n"
-            )
-        };
-        let entries: String = models.iter().enumerate().map(entry).collect();
-        Config::from_toml_str(&entries).unwrap()
+    let entry = |id: &str, models: &str| {
+        let entry = A.replace("\"a\"", &format!("{id:?}"));
+        format!("{entry}\nmodels = [{models}]")
     };
-    let claude = "models = [\"claude-*\"]";
-    let both = "models = [\"claude-*\", \"glm-5\"]";
-    let report = |old: &[&str], new: &[&str]| policy_diff(&lists(old), &lists(new)).report();
+    let claude = entry("a", "\"claude-*\"");
+    let both = entry("a", "\"claude-*\", \"glm-5\"");
     assert_eq!(
-        report(&[claude], &[both]),
-        "widens: requests of the Anthropic API: glm-5 newly allowed\n\
-         changes: upstreams \"u0\" models: claude-* -> claude-*, glm-5\n\
-         result: access widened (1)\n"
+        between(&[&claude], &[&both]),
+        [
+            "widens: the Anthropic API: glm-5 is now served",
+            "changes: upstreams \"a\" models: claude-* -> claude-*, glm-5",
+        ]
     );
     assert_eq!(
-        report(&[claude], &[""]),
-        "widens: requests of the Anthropic API: every model allowed\n\
-         changes: upstreams \"u0\" models: claude-* -> those no other lists\n\
-         result: access widened (1)\n"
+        between(&[&claude], &[A]),
+        [
+            "widens: the Anthropic API: any other model is now served",
+            "changes: upstreams \"a\" models: claude-* -> those no other lists",
+        ]
     );
     assert_eq!(
-        report(&[""], &["", claude]),
-        "changes: upstreams \"u1\" added (https://api.anthropic.com/v1) for claude-*\n\
-         result: no access widened\n"
+        between(&[&claude], &[&entry("a", "\"claude-opus-*\"")]),
+        [
+            "narrows: the Anthropic API: claude-* is no longer served",
+            "changes: upstreams \"a\" models: claude-* -> claude-opus-*",
+        ]
     );
-    // A model that moves to another upstream is no wider.
+    let other = entry("b", "\"claude-*\"");
     assert_eq!(
-        report(&[both, claude], &[claude, both]),
-        "changes: upstreams \"u0\" models: claude-*, glm-5 -> claude-*\n\
-         changes: upstreams \"u1\" models: claude-* -> claude-*, glm-5\n\
-         result: no access widened\n"
+        between(&[A], &[A, &other]),
+        ["changes: upstreams \"b\" added (https://api.anthropic.com/v1)"]
+    );
+    // A model that moves to another upstream.
+    assert_eq!(
+        between(
+            &[&both, &other],
+            &[&claude, &entry("b", "\"claude-*\", \"glm-5\"")]
+        ),
+        [
+            "changes: upstreams \"a\" models: claude-*, glm-5 -> claude-*",
+            "changes: upstreams \"b\" models: claude-* -> claude-*, glm-5",
+        ]
     );
 }
 
 #[test]
-fn exposure_new_routes_and_the_operators_key_widen() {
+fn exposure_and_new_routes_widen() {
     let auth = own("", "");
     let inside = config("10.0.0.5:8080", Some(&auth), "");
     let everywhere = config("0.0.0.0:8080", Some(&auth), "");
@@ -311,56 +434,61 @@ fn exposure_new_routes_and_the_operators_key_widen() {
             .report()
             .contains("widens: server.listen: 10.0.0.5:8080 -> 0.0.0.0:8080, on every interface")
     );
+    let openai = "provider = \"openai\"\nprovider_key = { env = \"O\" }";
+    assert_eq!(
+        between(&[A], &[A, openai]),
+        [
+            "widens: the OpenAI API: any model is now served",
+            "widens: upstreams \"openai\": requests go to a new address, api.openai.com",
+            "changes: upstreams \"openai\" added (https://api.openai.com/v1)",
+        ]
+    );
+    assert_eq!(
+        between(&[A, openai], &[A]),
+        [
+            "narrows: the OpenAI API: any model is no longer served",
+            "changes: upstreams \"openai\" removed",
+        ]
+    );
+}
 
-    let anthropic = config("127.0.0.1:8080", None, "");
-    let both = config(
-        "127.0.0.1:8080",
-        None,
-        "[[upstreams]]\nprovider = \"openai\"\nprovider_key = { env = \"O\" }\n",
+/// Whoever calls spends the operator's money, whatever the entry is called.
+#[test]
+fn the_gateways_key_where_callers_brought_their_own_widens() {
+    let forwarded = "provider = \"anthropic\"\nid = \"a\"\nforward_caller_credential = true";
+    assert_eq!(
+        between(&[forwarded], &[A]),
+        [
+            "widens: the Anthropic API: any model now uses the gateway's key, where callers \
+             brought their own",
+            "changes: upstreams \"a\" provider_key: the caller's own -> $A",
+        ]
     );
-    let report = policy_diff(&anthropic, &both).report();
-    assert!(
-        report.contains("widens: requests of the OpenAI API now reach a provider"),
-        "{report}"
+    assert_eq!(
+        between(&[A], &[forwarded]),
+        [
+            "narrows: the Anthropic API: any model now needs the caller's own credential",
+            "changes: upstreams \"a\" provider_key: $A -> the caller's own",
+        ]
     );
-    let report = policy_diff(&both, &anthropic).report();
-    assert!(
-        report.contains("narrows: requests of the OpenAI API are no longer served"),
-        "{report}"
+    let renamed = A.replace("\"a\"", "\"main\"");
+    assert_eq!(
+        between(&[forwarded], &[&renamed]).first().unwrap(),
+        "widens: the Anthropic API: any model now uses the gateway's key, where callers \
+         brought their own"
     );
-
-    let upstream = |credential: &str| {
-        Config::from_toml_str(&format!(
-            "[server]\nlisten = \"127.0.0.1:8080\"\n\
-             [[upstreams]]\nprovider = \"anthropic\"\n{credential}\n"
-        ))
-        .unwrap()
-    };
-    let forwarded = upstream("forward_caller_credential = true");
-    let keyed = upstream("provider_key = { env = \"K\" }");
-    let report = policy_diff(&forwarded, &keyed).report();
-    assert!(
-        report.contains(
-            "widens: upstreams \"anthropic\" sends a provider key, where callers brought their own"
-        ),
-        "{report}"
+    // Claude's models move from the callers' own logins to an entry that has
+    // been there all along.
+    let claude = format!("{forwarded}\nmodels = [\"claude-*\"]");
+    let rest = "provider = \"anthropic\"\nid = \"rest\"\nprovider_key = { env = \"R\" }";
+    assert_eq!(
+        between(&[&claude, rest], &[rest]),
+        [
+            "widens: the Anthropic API: claude-* now uses the gateway's key, where callers \
+             brought their own",
+            "changes: upstreams \"a\" removed",
+        ]
     );
-    assert!(!policy_diff(&keyed, &forwarded).widens());
-    let report = policy_diff(&keyed, &upstream("provider_key = { env = \"OTHER\" }")).report();
-    assert!(
-        report.contains("changes: upstreams \"anthropic\" provider key: $K -> $OTHER"),
-        "{report}"
-    );
-    let report = policy_diff(
-        &keyed,
-        &upstream("provider_key = { file = \"anthropic.key\" }"),
-    )
-    .report();
-    assert!(
-        report.contains("changes: upstreams \"anthropic\" provider key: $K -> anthropic.key"),
-        "{report}"
-    );
-    assert!(!policy_diff(&keyed, &upstream("provider_key = { env = \"K\" }")).widens());
 }
 
 #[test]

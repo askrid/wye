@@ -291,6 +291,8 @@ pub const COMMANDS: &[Command] = &[
         missing: "the configs before and after a change, as in \
                   `wye policy-diff ../base/wye.toml wye.toml` after \
                   `git worktree add ../base main`",
+        notes: "It widens access when it lets anyone do more, or sends requests or \
+                records to an address that got none before. The exit status is then 3.",
         ..BASE
     },
     Command {

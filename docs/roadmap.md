@@ -28,7 +28,6 @@ In this order:
 ## Known bugs
 
 - When Anthropic is overloaded, Claude Code gets a 529 and tries again. If Wye moves the request to another organization instead, it can come back with a 403 about the conversation's earlier thinking, and Claude Code stops.
-- `wye policy-diff` doesn't compare aliases, prices, `workspace_id`, `[telemetry]` and several other settings. It lists a new `base_url`, but exits with 0 as if nobody could do more.
 - Chat Completions' `n` asks for several answers, and each may be as long as the output limit.
 - A body sent in chunks with padded sizes takes 8 to 32 KB for each piece that Wye holds, and counts as 1 KB. It takes someone with a token and gigabytes of upload.
 - `wye run` starts the program even when the token in `WYE_TOKEN` has expired.

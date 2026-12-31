@@ -1,15 +1,19 @@
 //! `wye policy-diff`: what a config change does to access, for review and
-//! CI. It compares two configs offline and lists what each change widens,
-//! narrows, or only changes; a change that widens access makes the command
-//! exit non-zero, so it can require a second review.
+//! CI. It compares two configs offline and lists every setting that differs.
+//! One that lets anyone do more, or sends requests or records to an address
+//! that got none before, widens access and makes the command exit non-zero,
+//! so it can require a second review.
 //!
 //! Model patterns compare by coverage: `claude-*` covers `claude-opus-*`
 //! and `claude-opus-5-5`, so narrowing a list never reads as widening.
 
-use std::path::Path;
+use std::{fmt::Debug, path::Path};
 
 use gateway_core::{
-    config::{Auth, Config, IdentityProvider, OwnIssuer, ProviderKey, Upstream},
+    config::{
+        Auth, Config, IdentityProvider, OwnIssuer, ProviderKey, Routes, Server, Upstream,
+        UpstreamHttpVersion,
+    },
     duration::show,
     policy::ModelPattern,
     route::{Route, RouteId},
@@ -32,7 +36,7 @@ use Effect::{Changes, Narrows, Widens};
 enum Effect {
     Widens,
     Narrows,
-    /// Changes where requests go, not who may send them.
+    /// Anything else, for a reviewer to see.
     Changes,
 }
 
@@ -53,9 +57,26 @@ impl PolicyDiff {
         self.lines.push((Narrows, line.into()));
     }
 
-    /// Adds a change to where requests go.
+    /// Adds a change that does neither.
     fn change(&mut self, line: impl Into<String>) {
         self.lines.push((Changes, line.into()));
+    }
+
+    /// Adds the settings under `at` that differ.
+    fn settings<const N: usize>(&mut self, at: &str, old: Settings<N>, new: Settings<N>) {
+        for ((name, from), (_, to)) in old.into_iter().zip(new) {
+            if from != to {
+                self.change(format!("{at}{name}: {from} -> {to}"));
+            }
+        }
+    }
+
+    /// Adds a section's name if it differs, which its `Debug` text shows for
+    /// every field.
+    fn section(&mut self, name: &str, old: &impl Debug, new: &impl Debug) {
+        if format!("{old:?}") != format!("{new:?}") {
+            self.change(name);
+        }
     }
 
     /// How many changes widen access.
@@ -143,10 +164,26 @@ pub fn run(parsed: &Parsed<'_>) -> Result<Exit, Error> {
     Ok(super::act_on(&diff.report(), diff.widens()))
 }
 
+/// Settings by their names in config, and their values as text.
+type Settings<const N: usize> = [(&'static str, String); N];
+
 /// Compares `old` with `new`; [`PolicyDiff::key_sets`] adds the key sets.
 pub fn policy_diff(old: &Config, new: &Config) -> PolicyDiff {
+    // No `..` in this pattern and those of `limits` and `settings`: a new
+    // setting doesn't compile until it is compared too.
+    let Config {
+        server,
+        routes,
+        auth: new_auth,
+        cache_diagnostics,
+        telemetry,
+        discovery,
+        aliases,
+        pricing,
+        upgrade_check,
+    } = new;
     let mut diff = PolicyDiff::default();
-    let (from, to) = (old.server.listen, new.server.listen);
+    let (from, to) = (old.server.listen, server.listen);
     if from.ip().is_loopback() && !to.ip().is_loopback() {
         diff.widen(format!(
             "server.listen: {from} -> {to}, reachable beyond this machine"
@@ -156,28 +193,57 @@ pub fn policy_diff(old: &Config, new: &Config) -> PolicyDiff {
     } else if from != to {
         diff.change(format!("server.listen: {from} -> {to}"));
     }
-    match (&old.auth, &new.auth) {
+    diff.settings("server.", limits(&old.server), limits(server));
+    match (&old.auth, new_auth) {
         (Some(_), None) => diff.widen("[auth] removed: no gateway token is required"),
         (None, Some(_)) => diff.narrow("[auth] added: a gateway token is required"),
         (Some(old), Some(new)) => auth(&mut diff, old, new),
         (None, None) => {}
     }
-    for id in RouteId::ALL {
-        let requests = format!("requests of {}", id.label());
-        match (old.routes.route(id), new.routes.route(id)) {
-            (None, Some(_)) => diff.widen(format!("{requests} now reach a provider")),
-            (Some(_), None) => diff.narrow(format!("{requests} are no longer served")),
-            (Some(old), Some(new)) => models(
-                &mut diff,
-                &requests,
-                served(old).as_deref(),
-                served(new).as_deref(),
-            ),
-            (None, None) => {}
-        }
+    served(&mut diff, &old.routes, routes);
+    upstreams(&mut diff, &old.routes, routes);
+    let collector = |config: &Config| {
+        let telemetry = config.telemetry.as_ref()?;
+        telemetry.otlp_logs_uri.authority().cloned()
+    };
+    if let Some(address) = collector(new)
+        && collector(old).as_ref() != Some(&address)
+    {
+        diff.widen(format!(
+            "[telemetry]: records go to a new address, {address}"
+        ));
     }
-    upstreams(&mut diff, old, new);
+    diff.section("[telemetry]", &old.telemetry, telemetry);
+    diff.section("[[aliases]]", &old.aliases, aliases);
+    diff.section("[pricing]", &old.pricing, pricing);
+    diff.section("[discovery]", &old.discovery, discovery);
+    diff.section(
+        "[cache_diagnostics]",
+        &old.cache_diagnostics,
+        cache_diagnostics,
+    );
+    diff.section("[upgrade_check]", &old.upgrade_check, upgrade_check);
     diff
+}
+
+/// The settings of `[server]` besides `listen`.
+fn limits(server: &Server) -> Settings<4> {
+    let Server {
+        listen: _,
+        max_request_body_bytes,
+        max_concurrent_requests,
+        drain_delay,
+        shutdown_grace,
+    } = server;
+    [
+        ("max_request_body_bytes", max_request_body_bytes.to_string()),
+        (
+            "max_concurrent_requests",
+            max_concurrent_requests.to_string(),
+        ),
+        ("drain_delay", show(*drain_delay)),
+        ("shutdown_grace", show(*shutdown_grace)),
+    ]
 }
 
 /// Who may send requests: the models, ceilings, token lifetimes, Wye's own
@@ -341,86 +407,139 @@ fn models(
     }
 }
 
-/// The models that `route`'s upstreams serve; `None` for every model, which
-/// it takes one upstream without a list for.
-fn served(route: &Route) -> Option<Vec<ModelPattern>> {
-    let lists: Option<Vec<_>> = route
-        .upstreams()
-        .iter()
-        .map(|u| u.models.as_deref())
-        .collect();
-    Some(lists?.concat())
-}
-
-/// Where requests go. An API or a model that no upstream served widens
-/// (above), and so does an upstream that starts sending a provider key where
-/// callers brought their own; other changes are listed for review, since
-/// where requests go is not who may send them. Ids are unique across all
-/// upstreams, so an upstream keeps its id when its provider moves it to
-/// another route.
-fn upstreams(diff: &mut PolicyDiff, old: &Config, new: &Config) {
-    let before: Vec<&Upstream> = old.routes.upstreams().collect();
-    for u in new.routes.upstreams() {
-        let at = format!("upstreams {:?}", u.id);
-        let (url, credential) = (u.api_url(), &u.provider_key);
-        let list = |u: &Upstream| u.models.as_deref().map(model_list);
-        let Some(was) = before.iter().find(|w| w.id == u.id) else {
-            let models = list(u).map_or(String::new(), |list| format!(" for {list}"));
-            diff.change(format!("{at} added ({url}){models}"));
-            continue;
+/// Which models each API's requests reach, and whose key pays for them:
+/// the gateway's, where callers brought their own, widens.
+fn served(diff: &mut PolicyDiff, old: &Routes, new: &Routes) {
+    for id in RouteId::ALL {
+        let routes = [old.route(id), new.route(id)];
+        // The models that the configs tell apart. A pattern, read as a name,
+        // stands for the ones that no other pattern matches, and `*` for
+        // those that no entry lists.
+        let mut names: Vec<String> = routes
+            .into_iter()
+            .flatten()
+            .flat_map(Route::upstreams)
+            .flat_map(|u| u.models.iter().flatten())
+            .map(ToString::to_string)
+            .chain(["*".to_owned()])
+            .collect();
+        names.sort();
+        names.dedup();
+        let others = if names.len() > 1 {
+            "any other model"
+        } else {
+            "any model"
         };
-        if was.provider != u.provider {
-            let (from, to) = (was.provider.route(), u.provider.route());
-            let moved = if from == to {
-                String::new()
-            } else {
-                format!(", from {} to {}", from.label(), to.label())
-            };
-            diff.change(format!(
-                "{at}: provider {} -> {}{moved}",
-                was.provider.as_str(),
-                u.provider.as_str()
-            ));
-        }
-        if was.api_url() != url {
-            diff.change(format!("{at}: {} -> {url}", was.api_url()));
-        }
-        if was.models != u.models {
-            let list = |u| list(u).unwrap_or_else(|| "those no other lists".to_owned());
-            diff.change(format!("{at} models: {} -> {}", list(was), list(u)));
-        }
-        if was.model_prefix != u.model_prefix {
-            let prefix = |u: &Upstream| {
-                let prefix = u.model_prefix.as_ref();
-                prefix.map_or("none".to_owned(), ToString::to_string)
-            };
-            diff.change(format!(
-                "{at} model_prefix: {} -> {}",
-                prefix(was),
-                prefix(u)
-            ));
-        }
-        match (was.standby, u.standby) {
-            (false, true) => diff.change(format!("{at}: now standby")),
-            (true, false) => diff.change(format!("{at}: no longer standby")),
-            _ => {}
-        }
-        match (&was.provider_key, credential) {
-            (ProviderKey::ForwardCaller, ProviderKey::Secret(_)) => diff.widen(format!(
-                "{at} sends a provider key, where callers brought their own"
-            )),
-            (ProviderKey::Secret(_), ProviderKey::ForwardCaller) => {
-                diff.narrow(format!("{at} forwards each caller's own credential"))
+        for name in &names {
+            let shown = if name == "*" { others } else { name };
+            let what = format!("{}: {shown}", id.label());
+            match routes.map(|route| key(route?, name)) {
+                [None, Some(_)] => diff.widen(format!("{what} is now served")),
+                [Some(_), None] => diff.narrow(format!("{what} is no longer served")),
+                [
+                    Some(ProviderKey::ForwardCaller),
+                    Some(ProviderKey::Secret(_)),
+                ] => {
+                    diff.widen(format!(
+                        "{what} now uses the gateway's key, where callers brought their own"
+                    ));
+                }
+                [
+                    Some(ProviderKey::Secret(_)),
+                    Some(ProviderKey::ForwardCaller),
+                ] => {
+                    diff.narrow(format!("{what} now needs the caller's own credential"));
+                }
+                _ => {}
             }
-            (a, b) if a != b => diff.change(format!("{at} provider key: {a} -> {b}")),
-            _ => {}
         }
     }
-    for was in before {
-        if !new.routes.upstreams().any(|u| u.id == was.id) {
+}
+
+/// What a request for `model` is sent with; `None` when no upstream serves
+/// it. An upstream that forwards callers' credentials shares no model.
+fn key<'r>(route: &'r Route, model: &str) -> Option<&'r ProviderKey> {
+    let first = route.rank(b"", Some(model))?.first();
+    Some(&route.upstreams().get(first)?.provider_key)
+}
+
+/// Where requests go: each upstream by its id, which is unique across the
+/// routes. An address that got none before widens, as whoever runs it sees
+/// the prompts and the key.
+fn upstreams(diff: &mut PolicyDiff, old: &Routes, new: &Routes) {
+    for u in new.upstreams() {
+        let at = format!("upstreams {:?}", u.id);
+        if !old.upstreams().any(|was| was.authority == u.authority) {
+            diff.widen(format!(
+                "{at}: requests go to a new address, {}",
+                u.authority
+            ));
+        }
+        match old.upstreams().find(|was| was.id == u.id) {
+            Some(was) => diff.settings(&format!("{at} "), settings(was), settings(u)),
+            None => diff.change(format!("{at} added ({})", u.api_url())),
+        }
+    }
+    for was in old.upstreams() {
+        if !new.upstreams().any(|u| u.id == was.id) {
             diff.change(format!("upstreams {:?} removed", was.id));
         }
     }
+}
+
+/// An upstream's settings besides its id.
+fn settings(u: &Upstream) -> Settings<13> {
+    let Upstream {
+        id: _,
+        weight,
+        standby,
+        provider,
+        models,
+        model_prefix,
+        workspace_id,
+        scheme: _,
+        authority: _,
+        path_prefix: _,
+        provider_key,
+        ca_file,
+        connect_timeout,
+        response_header_timeout,
+        stream_idle_timeout,
+        http_version,
+    } = u;
+    let or_none = |text: Option<String>| text.unwrap_or_else(|| "none".to_owned());
+    let http_version = match http_version {
+        UpstreamHttpVersion::Auto => "auto",
+        UpstreamHttpVersion::Http1 => "1.1",
+    };
+    let models = models.as_deref().map(model_list);
+    [
+        ("provider", provider.as_str().to_owned()),
+        ("base_url", u.api_url()),
+        ("provider_key", provider_key.to_string()),
+        (
+            "models",
+            models.unwrap_or_else(|| "those no other lists".to_owned()),
+        ),
+        (
+            "model_prefix",
+            or_none(model_prefix.as_ref().map(ToString::to_string)),
+        ),
+        (
+            "workspace_id",
+            or_none(workspace_id.as_ref().map(ToString::to_string)),
+        ),
+        ("weight", weight.to_string()),
+        ("standby", standby.to_string()),
+        ("connect_timeout", show(*connect_timeout)),
+        ("response_header_timeout", show(*response_header_timeout)),
+        ("stream_idle_timeout", show(*stream_idle_timeout)),
+        ("http_version", http_version.to_owned()),
+        (
+            "ca_file",
+            or_none(ca_file.as_ref().map(|path| path.display().to_string())),
+        ),
+    ]
 }
 
 #[cfg(test)]
