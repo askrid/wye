@@ -27,7 +27,7 @@ use hyper_util::{
     client::legacy::{Client, connect::HttpConnector},
     rt::TokioExecutor,
 };
-use ring::rand::SystemRandom;
+use ring::rand::{SecureRandom, SystemRandom};
 use rustls::pki_types::CertificateDer;
 use tokio::{sync::mpsc, task::JoinHandle};
 
@@ -35,8 +35,8 @@ mod encode;
 
 use super::Line;
 use crate::{StartupError, error_chain, message};
+use encode::{Hex, write_log_record, write_record_attributes, write_span};
 pub(super) use encode::{Value, write_attributes};
-use encode::{write_log_record, write_record_attributes, write_span};
 
 /// Records per batch before it is sent without waiting for the timer.
 const MAX_BATCH_RECORDS: usize = 512;
@@ -70,11 +70,19 @@ impl OtlpTarget {
         extra_roots: &[CertificateDer<'static>],
         headers: HeaderMap,
     ) -> Result<Self, StartupError> {
+        // Without a name of its own, a backend takes the counters of several
+        // gateways for one that jumps back and forth.
+        let mut instance = [0; 16];
+        let _ = SystemRandom::new().fill(&mut instance);
         let mut resource = br#"{"attributes":["#.to_vec();
         write_attributes(
             &mut resource,
             &[
                 ("service.name", Some(Value::Str(&telemetry.service_name))),
+                (
+                    "service.instance.id",
+                    Some(Value::Str(&Hex(&instance).to_string())),
+                ),
                 (
                     "service.version",
                     Some(Value::Str(env!("CARGO_PKG_VERSION"))),

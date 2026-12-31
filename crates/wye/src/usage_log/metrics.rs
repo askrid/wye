@@ -3,8 +3,9 @@
 //! Totals are cumulative since process start, so a lost export loses nothing:
 //! the next one carries the totals forward. Each metric keeps at most
 //! [`MAX_SERIES`] attribute sets; records beyond that are counted in
-//! `wye.records.dropped` instead of growing memory. Per-process telemetry is
-//! not shared state: replicas never compare or merge these numbers.
+//! `wye.records.dropped` instead of growing memory. Each process counts its
+//! own requests, and the backend adds up the replicas, which it tells apart
+//! by their `service.instance.id`.
 
 use gateway_core::{agent::CacheMiss, route::FailoverReason};
 

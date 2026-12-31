@@ -32,7 +32,7 @@ No prompt or answer is ever sent, and neither is a key. If the backend is down o
 
 They go out every 10 seconds and count from the gateway's start. Wye has no address for Prometheus to scrape, but a collector can offer one. No metric has the caller's name on it except the upgrade issues. For the cost per person, add up `wye.cost_usd` in the logs by `enduser.id`. It's sent as text to stay exact, so turn it into a number first.
 
-If you run several gateways, their metrics look the same to the backend, which mixes them up. Give each one its own `service_name`, or have a collector on each machine add the machine's name.
+Several gateways can send to the same backend. Each picks a random `service.instance.id` when it starts, so the backend can tell their metrics apart and add them up. (Wye 0.2 doesn't send one, so give each gateway its own `service_name` there.)
 
 ## Traces
 

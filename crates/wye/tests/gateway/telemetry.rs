@@ -75,6 +75,8 @@ async fn usage_records_are_exported_as_otlp_logs() {
         resource["resource"]["attributes"][0],
         serde_json::json!({"key": "service.name", "value": {"stringValue": "wye-test"}})
     );
+    let instance = &resource["resource"]["attributes"][1];
+    assert_eq!(instance["key"], "service.instance.id");
     let record = &resource["scopeLogs"][0]["logRecords"][0];
     let attribute = |key: &str| {
         record["attributes"]
@@ -121,6 +123,29 @@ async fn usage_records_are_exported_as_otlp_logs() {
     );
     assert!(attribute("wye.response_headers_ms").unwrap()["doubleValue"].is_number());
     assert!(record["timeUnixNano"].as_str().unwrap().len() >= 19);
+}
+
+/// A backend adds up the counters of several gateways only if it can tell
+/// them apart.
+#[tokio::test]
+async fn each_gateway_exports_under_its_own_name() {
+    let mut names = std::collections::HashSet::new();
+    for _ in 0..2 {
+        let (collector, mut collected) = recording(|seen| seen);
+        let mut h = Harness::with_telemetry(ok(), collector, "", HeaderMap::new()).await;
+        h.shut_down().await;
+        let seen = collected.recv().await.expect("metrics exported");
+        let body: serde_json::Value = serde_json::from_slice(&seen.body).unwrap();
+        let resource = &body["resourceMetrics"][0]["resource"]["attributes"][1];
+        assert_eq!(resource["key"], "service.instance.id", "{resource}");
+        names.insert(
+            resource["value"]["stringValue"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        );
+    }
+    assert_eq!(names.len(), 2);
 }
 
 /// The metric `name` in the OTLP metrics export `export`.
