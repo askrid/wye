@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # The website's check: formatting, lints, tests, a build of site/out (which
 # fails on a missing source, a broken link here or in the repository's
-# Markdown, or a resource from another origin), and the size of the pages. The
-# pre-commit hook says which commits it runs for. It never builds the gateway.
+# Markdown, or a resource from another origin), and the size of the pages.
+# scripts/check.sh runs it before a push when something it reads has changed.
+# It never builds the gateway.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 if (( $# )); then echo "usage: site/check.sh (no arguments; see the header)" >&2; exit 2; fi
 
-# The build shares this machine with the gateway's commit gate: run under the
+# The build shares this machine with the gateway's gate: run under the
 # machine lock, so it never lands in the middle of a benchmark.
 if [[ -z ${SITE_CHECK_LOCKED:-} ]]; then
   SITE_CHECK_LOCKED=1 exec ../scripts/machine-lock.sh ./check.sh
