@@ -36,6 +36,7 @@
 - `wye report` no longer adds up the sessions of two people that have the same id, and each gets a trace of its own. Goose counts the sessions of a day on each machine, so everyone's first is `20261230_1`.
 - `wye report` cuts the ids of sessions and prompts where they differ, no longer always after eight characters.
 - `wye report` counts the time of a tool once. It used to count it again each time a request was sent again after an error, which made the time up to several times too long.
+- `wye report` gives the reason of each cache miss, with how often it came up and how many tokens were written. A pause, a change of model and a request without a session id used to count as unexplained.
 - On the OpenAI APIs, a chunked request of exactly `max_request_body_bytes` got around the output limit if it didn't say its own maximum. Now it's refused like any other.
 - An error in the config gives the number of the line and the setting, and no longer the line itself. A key pasted in the wrong place used to end up in the message log that way.
 - A cost is `partial` when it leaves out US-only inference at Anthropic, or the tokens of compaction, the advisor tool or a model that refused before another answered. It used to look complete. After such a refusal, the log has the model that answered.

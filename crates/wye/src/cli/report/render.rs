@@ -6,8 +6,6 @@
 
 use std::{cmp::Reverse, collections::HashMap, fmt::Write as _};
 
-use gateway_core::agent::CacheMiss;
-
 use super::{Group, Summary, TOP, UNCLASSIFIED, UNNAMED};
 use crate::cli::{
     paint::Paint,
@@ -106,27 +104,15 @@ pub(super) fn render(s: &Summary, paint: Paint) -> String {
         }
     }
 
-    if s.misses.values().any(|&n| n > 0) {
-        let starts = s.starts();
-        let count = |k: &str| s.misses.get(k).copied().unwrap_or(0);
+    let mut misses: Vec<_> = s.misses().into_iter().collect();
+    if !misses.is_empty() {
         columns.title(&mut out, "Cache misses: cache written, nothing read");
-        out.push_str(&wrap(
-            &format!(
-                "{} unexplained; expected: {}, {}, {}, {} after compaction",
-                count(CacheMiss::Unexplained.as_str())
-                    .saturating_sub(starts.sessions)
-                    .saturating_sub(starts.subagents),
-                plural(starts.sessions, "session start", "session starts"),
-                plural(starts.subagents, "subagent start", "subagent starts"),
-                plural(
-                    count(CacheMiss::Compaction.as_str()),
-                    "compaction",
-                    "compactions"
-                ),
-                count(CacheMiss::AfterCompaction.as_str()),
-            ),
-            2,
-        ));
+        let _ = writeln!(out, "  {:19} {:>8} {:>7}", "reason", "requests", "written");
+        misses.sort_by_key(|&(reason, ref m)| (Reverse(m.written), reason));
+        for (reason, m) in misses {
+            let written = compact(m.written);
+            let _ = writeln!(out, "  {reason:19} {:>8} {written:>7}", m.requests);
+        }
     }
 
     if !s.upgrades.is_empty() {

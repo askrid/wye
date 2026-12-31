@@ -3,10 +3,10 @@
 //! optionally from a time on.
 //!
 //! It answers what the gateway cannot per request: totals per session and
-//! prompt, spend by request class and by client, and which cache misses are
-//! regressions. A miss on the first cache write of a session or a subagent
-//! (a conversation of its own) is expected; one request cannot know it is
-//! first, but the whole log can.
+//! prompt, spend by request class and by client, and why the prompt cache
+//! missed. A request only knows that it read nothing. The log has the
+//! conversation's earlier requests too: whether there were any, to which
+//! model, and how long before.
 
 use std::{
     borrow::Cow,
@@ -16,7 +16,7 @@ use std::{
 };
 
 use gateway_core::{
-    agent::CacheMiss,
+    agent::{CacheMiss, RequestClass},
     pricing::{CostStatus, PICO_PER_USD, parse_usd},
 };
 use serde::Deserialize;
@@ -43,6 +43,10 @@ const UNCLASSIFIED: &str = "(unclassified)";
 /// The client of a request without a usable `User-Agent`, and of every
 /// record written before Wye 0.3.
 const UNNAMED: &str = "(unnamed)";
+
+/// The time after which a provider may have dropped a cache that nobody
+/// read: the shortest that Anthropic offers.
+const PAUSE_MS: u64 = 5 * 60 * 1000;
 
 /// The usage-record fields the report reads; everything else is ignored, so
 /// every format version reads alike: v2 renamed only `path`, which the
@@ -71,6 +75,8 @@ struct Record<'a> {
     subject: Option<Text<'a>>,
     #[serde(borrow)]
     client: Option<Text<'a>>,
+    #[serde(borrow)]
+    model: Option<Text<'a>>,
     #[serde(borrow)]
     session_id: Option<Text<'a>>,
     #[serde(borrow)]
@@ -110,6 +116,14 @@ impl<'a> Record<'a> {
             Some(400..) => &[],
             _ => &self.tool_durations,
         }
+    }
+
+    /// Whether it asks for the summary that shortens a conversation. The
+    /// header is missing on one that Claude Code writes ahead of time, and
+    /// from every other agent.
+    fn compacts(&self) -> bool {
+        self.compaction.is_some()
+            || self.request_class.as_deref() == Some(RequestClass::Compaction.as_str())
     }
 }
 
@@ -245,12 +259,6 @@ struct Session {
     /// From the first record that has one: a refused request may not.
     subject: Option<String>,
     compactions: u64,
-    /// The first cache write of the session's main thread. Earlier requests
-    /// that use no cache (`count_tokens`, refusals) do not count.
-    first_write: Option<FirstWrite>,
-    /// The first cache write of each subagent, by agent id: a conversation
-    /// of its own, with a prompt cache of its own.
-    subagents: HashMap<String, Option<FirstWrite>>,
 }
 
 impl Session {
@@ -265,24 +273,23 @@ impl Session {
     }
 }
 
-/// When a conversation first wrote to its cache, and the cache-miss label
-/// of that request.
-type FirstWrite = (u64, Option<String>);
-
-/// Keeps the earlier of `first` and a cache write at `unix_ms` labeled
-/// `miss`.
-fn earliest(first: &mut Option<FirstWrite>, unix_ms: u64, miss: Option<&str>) {
-    if first.as_ref().is_none_or(|(at, _)| unix_ms < *at) {
-        *first = Some((unix_ms, miss.map(str::to_owned)));
-    }
+/// One conversation's request that read or wrote the prompt cache.
+struct CacheUse {
+    began: u64,
+    ended: u64,
+    model: String,
+    /// The tokens it wrote.
+    written: u64,
+    /// If it read nothing, what the request itself says about that.
+    miss: Option<CacheMiss>,
 }
 
-/// Whether a conversation's first cache write was an unexplained miss: its
-/// start, which is expected.
-fn unexplained(first: &Option<FirstWrite>) -> bool {
-    first
-        .as_ref()
-        .is_some_and(|(_, miss)| miss.as_deref() == Some(CacheMiss::Unexplained.as_str()))
+/// The cache misses for one reason.
+#[derive(Default)]
+struct Misses {
+    requests: u64,
+    /// The tokens they wrote.
+    written: u64,
 }
 
 /// Applies `f` to `map`'s value for `key`, a default one if there is none:
@@ -336,13 +343,6 @@ impl Window {
     }
 }
 
-/// Session and subagent starts among the unexplained cache misses.
-#[derive(Default)]
-struct Starts {
-    sessions: u64,
-    subagents: u64,
-}
-
 #[derive(Default)]
 struct Summary {
     window: Window,
@@ -370,7 +370,10 @@ struct Summary {
     /// Per tool: calls with a reported duration, their total ms, and calls
     /// responses requested.
     tools: HashMap<String, (u64, u64, u64)>,
-    misses: HashMap<String, u64>,
+    /// By session, subject, and subagent (empty where there is none), in no
+    /// order. Requests before the window are here too, since they tell why a
+    /// later one missed.
+    conversations: HashMap<[String; 3], Vec<CacheUse>>,
     /// Per (target, rule): requests and the subjects that sent them.
     upgrades: HashMap<(String, String), (u64, Vec<String>)>,
 }
@@ -404,9 +407,6 @@ impl Summary {
                 .failovers
                 .entry((upstream.to_owned(), failover.reason.to_string()))
                 .or_default() += 1;
-        }
-        if let Some(miss) = r.cache_miss.as_deref() {
-            at(&mut self.misses, miss, |n| *n += 1);
         }
         for (target, rules) in &r.upgrade_issues {
             for rule in rules {
@@ -443,36 +443,74 @@ impl Summary {
                     None => sessions.push_mut(Session::default()),
                 };
                 session.group.add(r);
-                session.compactions += u64::from(r.compaction.is_some());
+                session.compactions += u64::from(r.compacts());
                 if session.subject.is_none() {
                     session.subject = subject.map(str::to_owned);
-                }
-                if r.cache_creation_input_tokens.is_some_and(|n| n > 0) {
-                    let miss = r.cache_miss.as_deref();
-                    match r.agent_id.as_deref() {
-                        None => earliest(&mut session.first_write, r.unix_ms, miss),
-                        Some(agent) => at(&mut session.subagents, agent, |first| {
-                            earliest(first, r.unix_ms, miss);
-                        }),
-                    }
                 }
             });
         }
     }
 
-    /// Unexplained misses that were the first cache write of a session's
-    /// main thread and of its subagents: expected.
-    fn starts(&self) -> Starts {
-        let mut starts = Starts::default();
-        for session in self.sessions.values().flatten() {
-            starts.sessions += u64::from(unexplained(&session.first_write));
-            starts.subagents += session
-                .subagents
-                .values()
-                .filter(|w| unexplained(w))
-                .count() as u64;
+    /// Notes that `r` used its conversation's prompt cache, if it did.
+    fn add_cache_use(&mut self, r: &Record<'_>) {
+        let written = r.cache_creation_input_tokens.unwrap_or(0);
+        if written == 0 && r.cache_read_input_tokens.unwrap_or(0) == 0 {
+            return;
         }
-        starts
+        let miss = r.cache_miss.as_deref().map(|label| {
+            if r.compacts() {
+                CacheMiss::Compaction
+            } else if label == CacheMiss::AfterCompaction.as_str() {
+                CacheMiss::AfterCompaction
+            } else {
+                CacheMiss::Unexplained
+            }
+        });
+        let owned = |text: &Option<Text<'_>>| text.as_deref().unwrap_or_default().to_owned();
+        self.conversations
+            .entry([&r.session_id, &r.subject, &r.agent_id].map(owned))
+            .or_default()
+            .push(CacheUse {
+                began: r.unix_ms.saturating_sub(r.duration_ms as u64),
+                ended: r.unix_ms,
+                model: owned(&r.model),
+                written,
+                miss,
+            });
+    }
+
+    /// The window's cache misses by reason.
+    fn misses(&self) -> HashMap<&'static str, Misses> {
+        let mut misses: HashMap<_, Misses> = HashMap::new();
+        for ([session, _, agent], uses) in &self.conversations {
+            let mut uses: Vec<_> = uses.iter().collect();
+            uses.sort_by_key(|u| u.began);
+            // When each model's cache was last used: every model has its own.
+            let mut last: HashMap<&str, u64> = HashMap::new();
+            for u in uses {
+                let idle = last.get(&*u.model).map(|at| u.began.saturating_sub(*at));
+                if let Some(miss) = u.miss
+                    && self.window.contains(u.ended)
+                {
+                    let reason = match (miss, idle) {
+                        (CacheMiss::Compaction, _) => "compaction",
+                        (CacheMiss::AfterCompaction, _) => "after a compaction",
+                        _ if session.is_empty() => "no session id",
+                        (_, Some(PAUSE_MS..)) => "after a pause",
+                        (_, Some(_)) => "unexplained",
+                        (_, None) if !last.is_empty() => "another model",
+                        (_, None) if agent.is_empty() => "start of a session",
+                        (_, None) => "start of a subagent",
+                    };
+                    let sum = misses.entry(reason).or_default();
+                    sum.requests += 1;
+                    sum.written = sum.written.saturating_add(u.written);
+                }
+                let at = last.entry(&u.model).or_default();
+                *at = u.ended.max(*at);
+            }
+        }
+        misses
     }
 
     /// Adds a usage log's records in the window. Lines that are not request
@@ -491,8 +529,14 @@ impl Summary {
                 None => &buffer,
             };
             match serde_json::from_str::<Record<'_>>(line) {
-                Ok(r) if &*r.event == "request" && self.window.contains(r.unix_ms) => self.add(&r),
-                Ok(r) if &*r.event == "request" => self.outside += 1,
+                Ok(r) if &*r.event == "request" => {
+                    self.add_cache_use(&r);
+                    if self.window.contains(r.unix_ms) {
+                        self.add(&r);
+                    } else {
+                        self.outside += 1;
+                    }
+                }
                 _ if line.starts_with("wye: ") => self.notices += 1,
                 _ => self.skipped += 1,
             }

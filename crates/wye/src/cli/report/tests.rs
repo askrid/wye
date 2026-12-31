@@ -12,6 +12,16 @@ fn flat(out: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The rows of the cache misses.
+fn misses(out: &str) -> Vec<String> {
+    out.lines()
+        .skip_while(|l| !l.starts_with("Cache misses"))
+        .skip(2) // the title and the header
+        .take_while(|l| !l.is_empty())
+        .map(flat)
+        .collect()
+}
+
 const LOG: &str = r#"{"event":"request","unix_ms":1000,"path":"/v1/messages","status":200,"outcome":"completed","duration_ms":1500.0,"subject":"alice","session_id":"session-aaaa-1","request_class":"main","prompt_id":"prompt-1111","usage_status":"complete","input_tokens":10,"output_tokens":100,"cache_creation_input_tokens":5000,"cache_read_input_tokens":0,"cache_miss":"unexplained"}
 {"event":"request","unix_ms":3000,"path":"/v1/messages","status":200,"outcome":"completed","duration_ms":2000.0,"subject":"alice","session_id":"session-aaaa-1","request_class":"subagent","agent_type":"Explore","agent_id":"agent-1","prompt_id":"prompt-1111","usage_status":"complete","input_tokens":10,"output_tokens":50,"cache_creation_input_tokens":800,"cache_read_input_tokens":0,"cache_miss":"unexplained","tool_durations":[{"name":"Bash","ms":742},{"name":"Read","ms":9}],"tool_calls":{"Bash":2,"Grep":1}}
 {"event":"request","unix_ms":5000,"path":"/v1/messages","status":200,"outcome":"completed","duration_ms":900.0,"session_id":"session-aaaa-1","request_class":"compaction","compaction":"auto","usage_status":"complete","input_tokens":20,"output_tokens":300,"cache_creation_input_tokens":0,"cache_read_input_tokens":6000}
@@ -31,14 +41,10 @@ fn summarizes_sessions_classes_and_cache_misses() {
         ),
         "{out}"
     );
-    // The first cache writes of session aaaa and of its subagent are
-    // expected misses: each is a conversation of its own.
-    assert!(
-        flat(&out).contains(
-            "0 unexplained; expected: 1 session start, 1 subagent start, 0 compactions, \
-             0 after compaction"
-        ),
-        "{out}"
+    // Session aaaa and its subagent are conversations of their own.
+    assert_eq!(
+        misses(&out),
+        ["start of a session 1 5.0K", "start of a subagent 1 800"]
     );
     let row = |name: &str| {
         out.lines()
@@ -156,10 +162,75 @@ fn a_session_starts_at_its_first_cache_write() {
 {"event":"request","unix_ms":1300,"path":"/v1/messages","status":200,"outcome":"completed","session_id":"s","request_class":"main","usage_status":"complete","input_tokens":2,"output_tokens":4,"cache_creation_input_tokens":36820,"cache_read_input_tokens":0,"cache_miss":"unexplained"}
 "#;
     let out = report(log.as_bytes(), Paint::OFF).unwrap();
-    assert!(
-        flat(&out).contains("0 unexplained; expected: 1 session start, 0 subagent starts"),
-        "{out}"
+    assert_eq!(misses(&out), ["start of a session 1 37K"]);
+}
+
+#[test]
+fn a_miss_is_explained_by_the_requests_before_it() {
+    const MINUTE: u64 = 60_000;
+    // A request that took ten seconds and ended at this minute.
+    let miss = |minute: u64, written: u32, fields: &str| {
+        format!(
+            "{{\"event\":\"request\",\"unix_ms\":{},\"duration_ms\":10000,\
+             \"cache_creation_input_tokens\":{written},\"cache_read_input_tokens\":0,\
+             \"cache_miss\":\"unexplained\"{fields}}}\n",
+            minute * MINUTE
+        )
+    };
+    let hit = |minute: u64, fields: &str| {
+        miss(minute, 0, fields)
+            .replace("read_input_tokens\":0", "read_input_tokens\":9")
+            .replace(",\"cache_miss\":\"unexplained\"", "")
+    };
+    let opus = r#","session_id":"s","model":"opus""#;
+    let haiku = r#","session_id":"s","model":"haiku""#;
+    let agent = r#","session_id":"s","model":"opus","agent_id":"a""#;
+    let log = [
+        // Not in the order they were sent, as with the logs of two gateways.
+        miss(114, 700, opus),
+        miss(100, 100, opus),
+        hit(104, opus),
+        // Four minutes after that hit, and nothing else happened.
+        miss(108, 200, opus),
+        miss(109, 300, haiku),
+        // The subagent's request keeps only its own cache alive.
+        miss(110, 400, agent),
+        miss(112, 500, r#","model":"opus""#),
+        // Claude Code sends no header with a summary it writes ahead of time.
+        miss(
+            113,
+            600,
+            &format!("{opus},\"request_class\":\"compaction\""),
+        ),
+        miss(120, 800, opus),
+    ]
+    .concat();
+    let mut summary = Summary::default();
+    summary.read(log.as_bytes()).unwrap();
+    assert_eq!(
+        misses(&render(&summary, Paint::OFF)),
+        [
+            "unexplained 2 900",
+            "after a pause 1 800",
+            "compaction 1 600",
+            "no session id 1 500",
+            "start of a subagent 1 400",
+            "another model 1 300",
+            "start of a session 1 100",
+        ]
     );
+
+    // A session that began before the window doesn't start in it.
+    let mut summary = Summary {
+        window: Window {
+            since: Some(115 * MINUTE),
+        },
+        ..Summary::default()
+    };
+    summary.read(log.as_bytes()).unwrap();
+    let out = render(&summary, Paint::OFF);
+    assert!(out.starts_with("1 request in 1 session since"), "{out}");
+    assert_eq!(misses(&out), ["after a pause 1 800"]);
 }
 
 #[test]
@@ -178,9 +249,13 @@ fn a_subagent_misses_once_at_its_start() {
     ]
     .join("\n");
     let out = report(log.as_bytes(), Paint::OFF).unwrap();
-    assert!(
-        flat(&out).contains("1 unexplained; expected: 1 session start, 2 subagent starts"),
-        "{out}"
+    assert_eq!(
+        misses(&out),
+        [
+            "start of a subagent 2 196K",
+            "start of a session 1 98K",
+            "unexplained 1 98K"
+        ]
     );
 }
 
@@ -372,9 +447,9 @@ fn two_people_may_have_a_session_of_the_same_id() {
     ];
     let out = report(log.concat().as_bytes(), Paint::OFF).unwrap();
     assert!(out.starts_with("5 requests in 2 sessions;"), "{out}");
-    assert!(
-        flat(&out).contains("1 unexplained; expected: 2 session starts"),
-        "{out}"
+    assert_eq!(
+        misses(&out),
+        ["start of a session 2 400", "unexplained 1 100"]
     );
     let top: Vec<_> = out
         .lines()

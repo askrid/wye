@@ -36,7 +36,20 @@ Most parts below the table appear only when there is something in them.
 
 An agent sends the whole conversation with every request, and the provider reads most of it from its cache. When the cache is gone, all of it is processed and stored again. With Opus 5.6 on a Claude plan that costs 40 times as much as reading it, and it [counts toward your limits](https://code.claude.com/docs/en/costs#why-usage-climbs-in-a-long-session).
 
-The report counts a miss when a request writes to the cache and reads nothing from it. The first request of a session or a subagent does that, and so do a compaction and the request after it. The report calls these expected and all others unexplained. This lists the ten unexplained misses that wrote the most tokens, with the session and the time in UTC:
+A miss is a request that writes to the cache and reads nothing from it. The report counts misses by reason, with the tokens they wrote:
+
+| Reason | What happened |
+|---|---|
+| `start of a session`, `start of a subagent` | The first request had nothing to read yet |
+| `compaction`, `after a compaction` | The conversation was shortened, so what the provider had stored no longer fits |
+| `after a pause` | The conversation had sent nothing for five minutes or longer, so its cache may have expired |
+| `another model` | The conversation's first request to this model. Each model has a cache of its own |
+| `no session id` | The program doesn't say which conversation the request belongs to |
+| `unexplained` | Nothing in the log explains it. Claude Code's docs list [what else empties the cache](https://code.claude.com/docs/en/prompt-caching#actions-that-invalidate-the-cache) |
+
+Claude Code keeps a main conversation in the cache for an hour on a Claude plan and for five minutes with an API key, where [a setting](https://code.claude.com/docs/en/prompt-caching#choose-the-ttl-yourself) makes it an hour too. Subagents have five minutes on both.
+
+This lists the ten largest misses that are neither a start nor a compaction, with the session and the time in UTC:
 
 ```bash
 jq -sr 'map(select(.cache_creation_input_tokens > 0))
@@ -48,7 +61,7 @@ jq -sr 'map(select(.cache_creation_input_tokens > 0))
   | @tsv' ~/.wye/usage.jsonl | sort -rn | head
 ```
 
-Most often you came back after the cache had expired. Claude Code keeps a main conversation in it for an hour on a Claude plan and for five minutes with an API key, where [a setting](https://code.claude.com/docs/en/prompt-caching#choose-the-ttl-yourself) makes it an hour too. Subagents have five minutes on both. Switching models is another cause, and Claude Code's docs list [the rest](https://code.claude.com/docs/en/prompt-caching#actions-that-invalidate-the-cache).
+Wye 0.2 calls a pause and another model unexplained too.
 
 ## Adding prices
 
