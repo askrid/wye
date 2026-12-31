@@ -14,6 +14,7 @@ pub(super) struct RawUpstream {
     id: Option<String>,
     provider: Option<String>,
     models: Option<Vec<String>>,
+    model_prefix: Option<String>,
     weight: Option<u32>,
     #[serde(default)]
     standby: bool,
@@ -194,6 +195,15 @@ fn validate_upstream(
                 ))?,
         ),
     };
+    let model_prefix = match raw.model_prefix.as_deref() {
+        // It is spliced into the body's JSON string.
+        Some(prefix) if !policy::is_model_name(prefix) => {
+            return Err(ConfigError::Invalid(
+                "model_prefix must be 1-256 bytes without * or escapes",
+            ));
+        }
+        prefix => prefix.or(provider.default_model_prefix()),
+    };
     let weight = match (raw.weight, raw.standby) {
         (None, _) => 1,
         (Some(_), true) => {
@@ -252,6 +262,7 @@ fn validate_upstream(
         standby: raw.standby,
         provider,
         models,
+        model_prefix: model_prefix.map(|prefix| ModelPrefix::new(prefix, provider)),
         workspace_id,
         scheme,
         authority,

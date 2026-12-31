@@ -544,7 +544,66 @@ fn claude_platform_on_aws_needs_a_workspace() {
 }
 
 #[test]
-fn bedrock_takes_an_api_key_and_prefixes_model_ids() {
+fn a_prefix_goes_in_front_of_the_names_that_need_it() {
+    let bedrock = "provider = \"bedrock\"\nbase_url = \"https://b.example/anthropic\"";
+    let own = |entry: &str, prefix: &str| format!("{entry}\nmodel_prefix = \"{prefix}\"");
+    let us = own(bedrock, "us.anthropic.");
+    let openrouter = own("provider = \"openai\"", "openai/");
+    for (entry, model, sent) in [
+        (bedrock, "claude-opus-5-5", "anthropic.claude-opus-5-5"),
+        (
+            us.as_str(),
+            "claude-opus-5-6",
+            "us.anthropic.claude-opus-5-6",
+        ),
+        // Bedrock's own names already.
+        (
+            bedrock,
+            "anthropic.claude-opus-5-5",
+            "anthropic.claude-opus-5-5",
+        ),
+        (
+            us.as_str(),
+            "global.anthropic.claude-opus-5-6",
+            "global.anthropic.claude-opus-5-6",
+        ),
+        (openrouter.as_str(), "gpt-6.3-astra", "openai/gpt-6.3-astra"),
+        (
+            openrouter.as_str(),
+            "openai/gpt-6.3-astra",
+            "openai/gpt-6.3-astra",
+        ),
+        // `models` decides what comes here, not the prefix.
+        (openrouter.as_str(), "qwen/qwen3", "openai/qwen/qwen3"),
+        (
+            "provider = \"anthropic\"",
+            "claude-opus-5-6",
+            "claude-opus-5-6",
+        ),
+    ] {
+        let config = parse_upstreams(&format!(
+            "[[upstreams]]\n{entry}\nprovider_key = {{ env = \"K\" }}\n"
+        ))
+        .unwrap();
+        let upstream = config.routes.upstreams().next().unwrap();
+        let prefix = upstream.model_prefix.as_ref();
+        let prefix = prefix.and_then(|p| p.needed_by(model)).unwrap_or_default();
+        assert_eq!(format!("{prefix}{model}"), sent, "{entry}");
+    }
+    for refused in ["", "a*", "a\\\"b", "a\\u0007"] {
+        let error = parse_upstreams(&format!(
+            "[[upstreams]]\n{}\nprovider_key = {{ env = \"K\" }}\n",
+            own("provider = \"openai\"", refused)
+        ))
+        .map(|_| ())
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("model_prefix must be"), "{refused}: {error}");
+    }
+}
+
+#[test]
+fn bedrock_takes_an_api_key() {
     let config = parse_upstreams(
         "[[upstreams]]\nid = \"bedrock\"\nprovider = \"bedrock\"\n\
          base_url = \"https://bedrock-mantle.us-east-1.api.aws/anthropic\"\nprovider_key = { env = \"K\" }\n",
@@ -554,7 +613,6 @@ fn bedrock_takes_an_api_key_and_prefixes_model_ids() {
     assert_eq!(upstream.provider, Provider::Bedrock);
     assert_eq!(upstream.path_prefix, "/anthropic/v1");
     assert!(!upstream.provider.bearer_key());
-    assert_eq!(upstream.provider.model_prefix(), Some("anthropic."));
 }
 
 #[test]

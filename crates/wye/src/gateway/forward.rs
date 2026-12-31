@@ -124,16 +124,16 @@ impl Gateway {
         model_span: Option<ModelSpan>,
         info: &mut RequestInfo,
     ) -> Result<Response<UpstreamBody<Incoming>>, ForwardError> {
-        // The declared length before any provider prefix is added to `model`.
+        // The declared length before any prefix is added to `model`.
         let base_len = content_length(&parts.headers);
         // Failover keeps the body for resending, unless it is declared too large.
         let failover =
             ranking.fails_over() && base_len.is_none_or(|len| len <= FAILOVER_MAX_BODY_BYTES);
-        // The provider prefix the body's model carries now; the first
-        // attempt gets its upstream's model id.
+        // The prefix the body's model carries now; the first attempt gets
+        // its upstream's.
         let mut prefix_sent = None;
         if let Some(first) = route.upstreams.get(ranking.first()) {
-            give_model_id(
+            give_prefix(
                 model_span.as_ref(),
                 first,
                 &mut prefix_sent,
@@ -186,7 +186,7 @@ impl Gateway {
                     if !e.before_connecting() && !e.refused_stream());
                 if let Some(resend) = handed_back(handback, cut).await.and_then(|mut resend| {
                     let at = model_span.as_ref();
-                    give_model_id(at, next, &mut prefix_sent, |span, value| {
+                    give_prefix(at, next, &mut prefix_sent, |span, value| {
                         resend.splice(span, value)
                     })
                     .then_some(resend)
@@ -277,19 +277,20 @@ fn copy_parts(parts: &http::request::Parts) -> http::request::Parts {
     copy
 }
 
-/// Gives the body's model, at `at`, the id `upstream`'s provider needs
+/// Gives the body's model, at `at`, the prefix it needs at `upstream`
 /// through `splice`, when that differs from the `prefix_sent` it carries
 /// now. `false` when `splice` cannot rewrite the value: a resend whose value
 /// is split between the sent bytes and the unread rest, answered as it is
-/// then. A client that sent an already-prefixed id keeps it.
-fn give_model_id(
+/// then.
+fn give_prefix<'a>(
     at: Option<&ModelSpan>,
-    upstream: &Upstream,
-    prefix_sent: &mut Option<&'static str>,
+    upstream: &'a Upstream,
+    prefix_sent: &mut Option<&'a str>,
     splice: impl FnOnce(&Range<u64>, Bytes) -> bool,
 ) -> bool {
     let Some(at) = at else { return true };
-    let wanted = upstream.provider.prefix_for(&at.model);
+    let prefix = upstream.model_prefix.as_ref();
+    let wanted = prefix.and_then(|prefix| prefix.needed_by(&at.model));
     if wanted == *prefix_sent {
         return true;
     }

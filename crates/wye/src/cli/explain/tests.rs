@@ -347,7 +347,7 @@ fn shows_the_upstreams_that_serve_the_model() {
 }
 
 #[test]
-fn shows_the_providers_own_model_id() {
+fn shows_the_model_with_its_prefix() {
     let config = Config::from_toml_str(
         "[server]\nlisten = \"127.0.0.1:8080\"\n\
          [[upstreams]]\nid = \"bedrock\"\nprovider = \"bedrock\"\n\
@@ -357,7 +357,7 @@ fn shows_the_providers_own_model_id() {
     for (body, step) in [
         (
             &br#"{"model":"claude-opus-5-5"}"#[..],
-            Some("model id: the body names anthropic.claude-opus-5-5 upstream"),
+            Some("model_prefix: the body names anthropic.claude-opus-5-5 upstream"),
         ),
         (&br#"{"model":"anthropic.claude-opus-5-5"}"#[..], None),
     ] {
@@ -370,7 +370,7 @@ fn shows_the_providers_own_model_id() {
         );
         assert!(report.contains("x-api-key from $B"), "{report}");
         assert!(!report.contains("the body is not read"), "{report}");
-        assert_eq!(report.contains("model id:"), step.is_some(), "{report}");
+        assert_eq!(report.contains("model_prefix:"), step.is_some(), "{report}");
         if let Some(step) = step {
             assert!(report.contains(step), "{report}");
         }

@@ -192,23 +192,23 @@ async fn other_failures_and_large_bodies_are_answered_as_they_are() {
 }
 
 #[tokio::test]
-async fn failover_sends_each_provider_its_own_model_id() {
-    let bedrock_body = BODY.replace("claude-opus-5-5", "anthropic.claude-opus-5-5");
-    for (providers, expect) in [
-        // Anthropic rejects: Bedrock gets its own model id.
-        (("anthropic", "bedrock"), (BODY, bedrock_body.as_str())),
-        // Bedrock rejects: Anthropic gets the id the client sent.
-        (("bedrock", "anthropic"), (bedrock_body.as_str(), BODY)),
-    ] {
+async fn failover_gives_the_model_each_upstreams_prefix() {
+    let named = |prefix: &str| BODY.replace("claude-", &format!("{prefix}claude-"));
+    // The provider, its own setting, and the prefix a name gets there.
+    let anthropic = ("anthropic", "", "");
+    let bedrock = ("bedrock", "", "anthropic.");
+    let other = ("anthropic", "model_prefix = \"anthropic/\"", "anthropic/");
+    for (first, second) in [(anthropic, bedrock), (bedrock, anthropic), (bedrock, other)] {
         let (a, mut seen_a) = upstream(StatusCode::TOO_MANY_REQUESTS).await;
         let (b, mut seen_b) = upstream(StatusCode::OK).await;
-        let config = two_upstreams(1024, &lines(providers.0, a), &lines(providers.1, b));
+        let entry = |(provider, extra, _): (&str, &str, &str), addr| {
+            format!("{}\n{extra}", lines(provider, addr))
+        };
+        let config = two_upstreams(1024, &entry(first, a), &entry(second, b));
         let h = launch(&config, key("key-a")).await;
-        let res = h.send(messages(), BODY).await;
-        assert_eq!(res.status(), StatusCode::OK, "{providers:?}");
-        read_body(res).await;
-        assert_eq!(seen_a.recv().await.unwrap(), expect.0, "{providers:?}");
-        assert_eq!(seen_b.recv().await.unwrap(), expect.1, "{providers:?}");
+        send_ok(&h).await;
+        assert_eq!(seen_a.recv().await.unwrap(), named(first.2));
+        assert_eq!(seen_b.recv().await.unwrap(), named(second.2));
         assert_eq!(h.usage_record().await["upstream"], "b");
     }
 }

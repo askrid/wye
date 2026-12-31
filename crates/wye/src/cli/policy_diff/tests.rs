@@ -241,16 +241,16 @@ fn routes_are_reported_without_widening() {
     );
     let standby = route(
         "[[upstreams]]\nid = \"bedrock\"\nprovider = \"bedrock\"\nstandby = true\n\
-         base_url = \"https://bedrock-mantle.us-east-1.api.aws/anthropic\"\nprovider_key = { env = \"B\" }\n",
+         model_prefix = \"us.anthropic.\"\nbase_url = \"https://bedrock-mantle.us-east-1.api.aws/anthropic\"\nprovider_key = { env = \"B\" }\n",
     );
     let diff = policy_diff(&new, &standby);
     assert!(!diff.widens());
-    assert!(
-        diff.report()
-            .contains("changes: upstreams \"bedrock\": now standby"),
-        "{}",
-        diff.report()
-    );
+    for line in [
+        "changes: upstreams \"bedrock\": now standby",
+        "changes: upstreams \"bedrock\" model_prefix: anthropic. -> us.anthropic.",
+    ] {
+        assert!(diff.report().contains(line), "{line}\n{}", diff.report());
+    }
     assert!(
         policy_diff(&standby, &new)
             .report()

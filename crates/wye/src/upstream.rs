@@ -2,8 +2,8 @@
 //!
 //! Request and response bodies stream through without buffering. The one
 //! change a request body can carry is the allowlisted `model` rewrite (an
-//! alias, or the provider's own model id), made before forwarding; the body
-//! is read in passing for model permissions and output-token ceilings, cache
+//! alias, or the upstream's prefix), made before forwarding; the body is read
+//! in passing for model permissions and output-token ceilings, cache
 //! diagnostics, and upgrade checks, when those are on.
 //!
 //! Headers change only where listed. On the request:
@@ -136,8 +136,10 @@ pub(crate) struct Upstream {
     pub(crate) id: Arc<str>,
     /// `anthropic-workspace-id` for Claude Platform on AWS, built once.
     workspace: Option<HeaderValue>,
-    /// Who serves it, which decides its model ids (`anthropic.` on Bedrock).
+    /// Who serves it, for the usage record.
     pub(crate) provider: config::Provider,
+    /// What goes in front of a model's name there.
+    pub(crate) model_prefix: Option<config::ModelPrefix>,
     clients: ClientPool,
     scheme: Scheme,
     authority: Authority,
@@ -178,6 +180,7 @@ impl Upstream {
         Ok(Self {
             id: Arc::from(&*config.id),
             provider: config.provider,
+            model_prefix: config.model_prefix.clone(),
             workspace: config
                 .workspace_id
                 .as_deref()

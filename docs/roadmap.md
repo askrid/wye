@@ -6,15 +6,14 @@ What I plan to build, what I know is wrong or missing, and what I've decided aga
 
 In this order:
 
-1. **Any provider.** An upstream will be able to put a prefix of your choice in front of a model's name, for providers that have names of their own, such as `us.anthropic.claude-opus-5-6`.
-2. **A report of wasted tokens.** `wye report` should name what cost the most and price a fix for it. Candidates are conversations picked up again after their cache had expired, tool output that every later turn reads again, tools that are sent with each request and never called, and background requests on a large model. [The numbers behind this](#where-the-tokens-go) are below.
-3. **A smaller model for small background requests.** You'd have to turn it on. Wye would decide from the headers and the size of a request, so copies of the gateway agree without talking. It would never touch the main conversation. A large background request stays as it is too, because it reads the main conversation's cache and each model has its own.
-4. **Budgets that the provider holds.** Each team gets its own workspace and key at the provider, with a spending limit there, and Wye sends the team's requests to it. Before I build this, I need to know how strictly and how quickly each provider enforces its limit.
-5. **Tests with the real services.** Claude Code with a claude.ai login is the only setup that has run against its provider so far. API keys, the other agents, Bedrock and Claude Platform on AWS each need a real session. They'd also show whether a provider ever bills a request it answered with a 429 or a 529. Failover assumes that none does.
-6. **A limit on the price of one request.** A token is at least one byte of text, so the size of a request, the context window and the output limit give a price it can't exceed. That's a guard against a runaway request. The real price is often ten times lower, since most input comes from the cache.
-7. **A Compose example**, and later a Helm chart.
-8. **Tokens you can narrow yourself.** From your own token you'd make one for a CI job or a subagent, with fewer models and a shorter life, without asking anyone.
-9. **Vertex AI, and AWS credentials** in place of Bedrock keys.
+1. **A report of wasted tokens.** `wye report` should name what cost the most and price a fix for it. Candidates are conversations picked up again after their cache had expired, tool output that every later turn reads again, tools that are sent with each request and never called, and background requests on a large model. [The numbers behind this](#where-the-tokens-go) are below.
+2. **A smaller model for small background requests.** You'd have to turn it on. Wye would decide from the headers and the size of a request, so copies of the gateway agree without talking. It would never touch the main conversation. A large background request stays as it is too, because it reads the main conversation's cache and each model has its own.
+3. **Budgets that the provider holds.** Each team gets its own workspace and key at the provider, with a spending limit there, and Wye sends the team's requests to it. Before I build this, I need to know how strictly and how quickly each provider enforces its limit.
+4. **Tests with the real services.** Claude Code with a claude.ai login is the only setup that has run against its provider so far. API keys, the other agents, Bedrock and Claude Platform on AWS each need a real session. They'd also show whether a provider ever bills a request it answered with a 429 or a 529. Failover assumes that none does.
+5. **A limit on the price of one request.** A token is at least one byte of text, so the size of a request, the context window and the output limit give a price it can't exceed. That's a guard against a runaway request. The real price is often ten times lower, since most input comes from the cache.
+6. **A Compose example**, and later a Helm chart.
+7. **Tokens you can narrow yourself.** From your own token you'd make one for a CI job or a subagent, with fewer models and a shorter life, without asking anyone.
+8. **Vertex AI, and AWS credentials** in place of Bedrock keys.
 
 ## Smaller things
 
@@ -22,7 +21,6 @@ In this order:
 - In each record: the time to the first token, the provider's request id, a version of the config, and cache writes split by lifetime.
 - `wye report` by person and by model, with prices applied to older logs too.
 - Reading a provider's key file again when it changes. Claude Platform on AWS has keys that last 12 hours.
-- Bedrock's other endpoint, `bedrock-runtime`. AWS [recommends it](https://docs.aws.amazon.com/bedrock/latest/userguide/endpoints.html) for new applications and has Opus 5.6, Sonnet 5.6 and Fable 5.2 only there. Their names begin with `us.` or `global.`, and Wye can only put `anthropic.` in front of a model.
 - Fuzzing for the parsers, which have property tests. It needs a nightly toolchain.
 - `stream_options.include_usage` for Chat Completions. Without it OpenAI sends no token counts in a stream, and I don't know yet which SDKs stumble over the extra message.
 - Benchmarks against current versions, LiteLLM's Rust gateway and Envoy AI Gateway, plus nginx to show what a proxy that does nothing costs. A separate machine for the load, to reach 10,000 streams, and a run of several hours.

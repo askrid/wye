@@ -21,6 +21,9 @@ pub struct Upstream {
     /// The models it serves, as requests name them once an alias is resolved;
     /// `None` for those that no other upstream lists ([`Route::rank`]).
     pub models: Option<Box<[ModelPattern]>>,
+    /// What goes in front of a model's name there: as written, else
+    /// `anthropic.` on Bedrock.
+    pub model_prefix: Option<ModelPrefix>,
     /// The `anthropic-workspace-id` sent with every request; set exactly
     /// for [`Provider::ClaudePlatformAws`].
     pub workspace_id: Option<Box<str>>,
@@ -59,7 +62,7 @@ pub enum Provider {
     /// the workspace (`anthropic-workspace-id`).
     ClaudePlatformAws,
     /// Amazon Bedrock's Anthropic Messages endpoint: the Bedrock API key goes
-    /// in `x-api-key`, and model ids carry the `anthropic.` prefix.
+    /// in `x-api-key`, and models have names of its own ([`ModelPrefix`]).
     Bedrock,
     /// OpenAI's API: the key goes in `Authorization: Bearer`.
     OpenAi,
@@ -140,20 +143,46 @@ impl Provider {
         }
     }
 
-    /// The prefix this provider's model ids carry: `model` is rewritten
-    /// with it for requests that go there (the allowlisted model rewrite).
-    pub fn model_prefix(self) -> Option<&'static str> {
+    /// The `model_prefix` of an upstream written without one.
+    pub(crate) fn default_model_prefix(self) -> Option<&'static str> {
         match self {
             Self::Bedrock => Some("anthropic."),
             Self::Anthropic | Self::ClaudePlatformAws | Self::OpenAi => None,
         }
     }
+}
 
-    /// The prefix `model` needs at this provider: none when the provider has
-    /// none, or when the client already sent the prefixed id.
-    pub fn prefix_for(self, model: &str) -> Option<&'static str> {
-        self.model_prefix()
-            .filter(|prefix| !model.starts_with(prefix))
+/// What an upstream puts in front of a model's name, for a provider that has
+/// the model under a longer one: `anthropic.`, `us.anthropic.`, `openai/`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelPrefix {
+    text: Box<str>,
+    /// Bedrock: only `claude-…` gets it. Any other name is one of Bedrock's
+    /// own already, such as `global.anthropic.claude-opus-5-6` or an
+    /// inference profile's ARN.
+    claude_only: bool,
+}
+
+impl ModelPrefix {
+    pub(crate) fn new(text: &str, provider: Provider) -> Self {
+        Self {
+            text: text.into(),
+            claude_only: provider == Provider::Bedrock,
+        }
+    }
+
+    /// The prefix if `model` needs it, which a name that begins with it does
+    /// not.
+    pub fn needed_by(&self, model: &str) -> Option<&str> {
+        let bare =
+            !model.starts_with(&*self.text) && (!self.claude_only || model.starts_with("claude-"));
+        bare.then_some(&*self.text)
+    }
+}
+
+impl fmt::Display for ModelPrefix {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text)
     }
 }
 

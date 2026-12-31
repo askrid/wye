@@ -19,7 +19,7 @@ mod validate;
 
 pub use auth::{Algorithm, Auth, Grant, IdentityProvider, OWN_ISSUER, OwnIssuer, PublicKey};
 pub use secret::Secret;
-pub use upstream::{Provider, ProviderKey, Upstream, UpstreamHttpVersion};
+pub use upstream::{ModelPrefix, Provider, ProviderKey, Upstream, UpstreamHttpVersion};
 
 use crate::{
     alias::Aliases,

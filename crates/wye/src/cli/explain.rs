@@ -425,7 +425,7 @@ impl Explanation {
         });
     }
 
-    /// The provider's own model id and the price, for the model the body
+    /// The name the provider gets and the price, for the model the body
     /// names.
     fn model_and_price(
         &mut self,
@@ -435,18 +435,19 @@ impl Explanation {
         output_ceiling: Option<u64>,
         body: &[u8],
     ) {
-        // The gateway reads the model on a route that rewrites its id even
-        // when no policy does; explain reads it for the price too.
+        // The gateway reads the model for a prefix even when no policy does;
+        // explain reads it for the price too.
         let model = self.model.clone().or_else(|| {
             let mut scanner = admission::scanner(api, output_ceiling);
             scanner.feed(body);
             scanner.finish().ok().map(str::to_owned)
         });
         if let Some(model) = &model
-            && let Some(prefix) = upstream.provider.prefix_for(model)
+            && let Some(prefix) = &upstream.model_prefix
+            && let Some(prefix) = prefix.needed_by(model)
         {
             self.step(format!(
-                "model id: the body names {prefix}{model} upstream, the provider's id for {model}"
+                "model_prefix: the body names {prefix}{model} upstream"
             ));
         }
         if let (Some(pricing), Some(model)) = (&config.pricing, &model) {

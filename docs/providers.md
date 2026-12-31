@@ -21,11 +21,11 @@ base_url = "http://localhost:11434"
 
 A provider on the gateway's own machine needs no key. For any other, `forward_caller_credential = true` in place of `provider_key` passes on the key that the client sends.
 
-Wye doesn't translate one API into the other, so an agent needs a provider with an API it speaks. It also has to ask for a model by the name the service has for it, or by [one of yours](models.md) that stands for it.
+Wye doesn't translate one API into the other, so an agent needs a provider with an API it speaks. It also has to ask for a model by the name the service has for it, or by [one of yours](models.md) that stands for it. If the service only puts something in front of the usual name, `model_prefix` does the same. With `model_prefix = "openai/"`, a request for `gpt-6.3-astra` asks OpenRouter for `openai/gpt-6.3-astra`.
 
 `wye doctor` finds a wrong address if the service answers 404 there. Most do, but DeepSeek, for one, answers 401 to everything.
 
-Wye 0.2 wants an address for OpenAI's API without the `/v1`. It can't use one with another version, such as Z.ai's `/v4`, or a provider without a key.
+Wye 0.2 has no `model_prefix`, and wants an address for OpenAI's API without the `/v1`. It can't use one with another version, such as Z.ai's `/v4`, or a provider without a key.
 
 ## Models from several providers
 
@@ -110,7 +110,7 @@ When you add or remove a provider, or change its `id`, `models` or `weight`, som
 - **`anthropic`** is Anthropic, or with a `base_url` any service that has its API. Wye sends the key as `x-api-key`. In Wye 0.2, an entry without `provider` is this one.
 - **`openai`** is OpenAI, or with a `base_url` any service that has its Responses or Chat Completions API. Wye sends the key as `Authorization: Bearer`.
 - **`claude-platform-aws`** needs the address with your region, a workspace id, and an API key from the AWS Console. AWS also has short-term keys, but they end after 12 hours at most, and Wye reads a key only when it starts.
-- **`bedrock`** takes `https://bedrock-mantle.<region>.api.aws/anthropic` and a Bedrock API key. Opus 5.6, Sonnet 5.6 and Fable 5.2 aren't there. AWS has them [only at `bedrock-runtime`](https://docs.aws.amazon.com/bedrock/latest/userguide/models-endpoint-availability.html), under names such as `us.anthropic.claude-opus-5-6`, and Wye 0.2 can't send such a name. `bedrock-mantle` also [lacks](https://platform.claude.com/docs/en/build-with-claude/claude-in-amazon-bedrock#features-not-supported) web search, web fetch, code execution and uploaded files, and takes no images or documents by URL.
+- **`bedrock`** takes a Bedrock API key and one of two addresses. AWS [recommends](https://docs.aws.amazon.com/bedrock/latest/userguide/endpoints.html) `https://bedrock-runtime.<region>.amazonaws.com/anthropic`. A model's name says there where it may run, so set `model_prefix = "us.anthropic."` for the US, or `"global.anthropic."` for anywhere. `https://bedrock-mantle.<region>.api.aws/anthropic` needs no `model_prefix`, but [doesn't have](https://docs.aws.amazon.com/bedrock/latest/userguide/models-endpoint-availability.html) Opus 5.6, Sonnet 5.6 and Fable 5.2. Wye 0.2 can use only this address. [Neither has](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-5.html) web search, web fetch or code execution.
 
 I haven't yet run Claude Platform on AWS or Bedrock against the real services, and I haven't tried Microsoft Foundry on Azure at all. With Ollama, I've had answers from a small model in Claude Code, Codex, Goose and Aider. At OpenRouter, Groq, Google's Gemini API and ten more I've only run `wye doctor`, which found the address right. Google's Vertex AI is [planned](roadmap.md#next).
 

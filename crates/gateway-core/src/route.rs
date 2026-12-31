@@ -186,12 +186,11 @@ impl Route {
     }
 
     /// Whether requests need their model read: an upstream lists the models
-    /// it serves, or its provider has its own model ids (Bedrock's
-    /// `anthropic.` prefix).
+    /// it serves, or puts a prefix in front of their names.
     pub fn reads_model(&self) -> bool {
         self.upstreams
             .iter()
-            .any(|u| u.models.is_some() || u.provider.model_prefix().is_some())
+            .any(|u| u.models.is_some() || u.model_prefix.is_some())
     }
 
     /// The upstreams that serve `model`, in the order a request with affinity

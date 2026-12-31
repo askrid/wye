@@ -389,6 +389,17 @@ fn upstreams(diff: &mut PolicyDiff, old: &Config, new: &Config) {
             let list = |u| list(u).unwrap_or_else(|| "those no other lists".to_owned());
             diff.change(format!("{at} models: {} -> {}", list(was), list(u)));
         }
+        if was.model_prefix != u.model_prefix {
+            let prefix = |u: &Upstream| {
+                let prefix = u.model_prefix.as_ref();
+                prefix.map_or("none".to_owned(), ToString::to_string)
+            };
+            diff.change(format!(
+                "{at} model_prefix: {} -> {}",
+                prefix(was),
+                prefix(u)
+            ));
+        }
         match (was.standby, u.standby) {
             (false, true) => diff.change(format!("{at}: now standby")),
             (true, false) => diff.change(format!("{at}: no longer standby")),

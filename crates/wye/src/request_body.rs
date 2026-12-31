@@ -13,8 +13,8 @@
 //! request before the provider sees a complete request.
 //!
 //! The same hold resolves model aliases (spliced in place) and finds where
-//! `model` is, so each attempt can send the provider's own model id
-//! (Bedrock's `anthropic.` prefix, [`chunks`]).
+//! `model` is, so each attempt can send it with its upstream's prefix
+//! ([`chunks`]).
 
 use std::{
     ops::Range,

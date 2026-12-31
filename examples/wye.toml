@@ -38,8 +38,8 @@ provider = "anthropic"
 # Where its API is, as the provider gives it for its SDK. For `openai`, the
 # default is `https://api.openai.com/v1`. The two on AWS have your region in the
 # address and no default: `https://aws-external-anthropic.<region>.api.aws` for
-# `claude-platform-aws`, and
-# `https://bedrock-mantle.<region>.api.aws/anthropic` for `bedrock`.
+# `claude-platform-aws`, and [one of
+# two](https://askrid.github.io/wye/docs/providers/#the-providers) for `bedrock`.
 base_url = "https://api.anthropic.com"
 # The key Wye uses there. A provider on the gateway's own machine needs none.
 provider_key = { env = "ANTHROPIC_API_KEY" }
@@ -54,6 +54,11 @@ provider_key = { env = "ANTHROPIC_API_KEY" }
 # gets [the models that no other
 # lists](https://askrid.github.io/wye/docs/providers/#models-from-several-providers).
 #models = ["claude-*"]
+# What goes in front of a model's name for this provider, unless the name begins
+# with it already. OpenRouter takes `openai/` for OpenAI's models. For `bedrock`,
+# the default is `anthropic.`, and only names that begin with `claude-` get a
+# prefix.
+#model_prefix = "us.anthropic."
 # How many sessions it gets compared with the others, from 1 to 1000.
 weight = 1
 # Use it only when the others can't take a request. A standby has no weight.
