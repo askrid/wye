@@ -10,11 +10,11 @@ provider = "anthropic"
 provider_key = { env = "ANTHROPIC_API_KEY" }
 ```
 
-- **Providers.** As soon as you list one, Wye uses only those you list. For OpenAI's models, the config above needs a second `[[upstreams]]` with `provider = "openai"`.
-- **Values.** The ones shown below for `[server]` and `[[upstreams]]` are the defaults. The other sections are off until you add them, and show examples.
-- **Durations** are a whole number and a unit, such as `30s`, `10m`, `8h` or `7d`.
-- **Paths** start from the folder the config is in.
-- **Keys and other secrets** don't go into the config. You name an environment variable, as `{ env = "NAME" }`, or a file that only you can read, as `{ file = "path" }`.
+- As soon as you list a provider, Wye uses only those you list. For OpenAI's models, the config above needs a second `[[upstreams]]` with `provider = "openai"`.
+- The values shown below for `[server]` and `[[upstreams]]` are the defaults. The other sections are off until you add them, and show examples.
+- Durations are a whole number and a unit, such as `30s`, `10m`, `8h` or `7d`.
+- Paths start from the folder the config is in.
+- Keys and other secrets don't go into the config. You name an environment variable, as `{ env = "NAME" }`, or a file that only you can read, as `{ file = "path" }`.
 
 Wye doesn't reload the file. It reads all of it when it starts, and refuses to start on a name it doesn't know. [`wye doctor`](commands.md) checks a config, finds its keys, and tries the address of each provider.
 

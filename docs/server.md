@@ -1,6 +1,6 @@
 # On a server
 
-This page is about running a gateway that other machines use. [Teams](teams.md) and [Apps](apps.md) say how to make its config and its tokens.
+This page is about running a gateway that other machines use. [Teams](teams.md) and [Apps](apps.md) explain how to make its config and its tokens.
 
 ## Docker
 
@@ -48,7 +48,7 @@ To run it under a process manager of your own, start `wye serve -c <config>`, wi
 
 ## More than one
 
-Gateways don't talk to each other or keep anything between requests, so you can run any number of them from the same config behind a load balancer. Its health check is `/readyz`.
+I haven't run several gateways in production yet. They don't talk to each other or keep anything between requests, so you can run any number of them from the same config behind a load balancer. Its health check is `/readyz`.
 
 ```toml wye.toml
 [server]
@@ -56,8 +56,8 @@ listen = "0.0.0.0:8080"
 drain_delay = "10s"
 ```
 
-With this, a gateway that is told to stop keeps working for ten seconds while `/readyz` already fails, so the load balancer turns away first. Requests still running after that get 30 seconds to finish, which `shutdown_grace` changes. Give your platform a stop timeout five seconds longer than the two together, because the last records are written after them. A second signal, or a second Ctrl-C, ends the open requests and stops Wye at once. I haven't run several in production yet.
+With this, a gateway that is told to stop keeps working for ten seconds while `/readyz` already fails, so the load balancer turns away first. Requests still running after that get 30 seconds to finish, which `shutdown_grace` changes. Give your platform a stop timeout five seconds longer than the two together, because the last records are written after them. A second signal, or a second Ctrl-C, ends the open requests and stops Wye at once.
 
 ## Sizing
 
-Going by [my benchmarks](benchmarks.md), someone who has five answers streaming at once takes about 0.4% of a vCPU and 270 KB of memory. That is 14 µs for each of 250 pieces a second, and 53 KB for each stream. I worked this out from lab numbers and haven't measured a large team.
+I haven't measured a large team. By [my benchmarks](benchmarks.md), which ran against a stand-in for the provider, someone who has five answers streaming at once takes about 0.4% of a vCPU and 270 KB of memory. That is 14 µs for each of 250 pieces a second, and 53 KB for each stream.

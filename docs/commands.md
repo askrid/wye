@@ -1,6 +1,6 @@
 # Commands
 
-`wye --help` lists the commands, and `wye <command> --help` the options of a command. This page has what the help leaves out.
+`wye --help` lists the commands, and `wye <command> --help` the options of a command. This page explains what the help leaves out.
 
 | Command | What it does |
 |---|---|
@@ -106,7 +106,7 @@ A `wye.toml` in the folder you are in counts only if you name it with `-c`. A co
 |---|---|
 | 0 | Done |
 | 1 | Failed, or a check found a problem |
-| 2 | The command was written wrong |
+| 2 | A mistake in the command itself, such as an unknown option |
 | 3 | Done, but look at it: `explain` met a refusal, `policy-diff` found [a change that widens access](teams.md#changing-the-config), or `service status` found the gateway stopped or not installed |
 
 `wye run` ends with the status of the program it started.

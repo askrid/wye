@@ -77,7 +77,7 @@ A valid token that asks for too much gets a 403 instead, which names the model o
 
 ## Revoking a token
 
-You can't revoke a single token before it expires, so keep their lives short. To end all the tokens you have issued at once, make a new key:
+You can't revoke a single token before it expires, so keep their lifetimes short. To end all the tokens you have issued at once, make a new key:
 
 ```bash
 wye token keygen --out new.key
@@ -85,7 +85,7 @@ wye token keygen --out new.key
 
 Put the `signing_keys` line it prints in place of the one in the config, and restart the gateway. From then on, sign with `--signing-key new.key`.
 
-To change the key without shutting anyone out, list the old key and the new one in `signing_keys`. When the last token of the old key has expired, take that key out and restart again.
+To change the key without shutting anyone out, list the old key and the new one in `signing_keys`. When the last token of the old key has expired, remove that key and restart again.
 
 ## Without tokens
 

@@ -18,7 +18,7 @@ LangChain, LiteLLM, Pydantic AI and the OpenAI Agents SDK read them too. So do t
 
 Wye belongs behind your backend. It knows your services but not your users, so signing users in and limiting each of them stays the backend's job.
 
-## Beside one app
+## One gateway for one app
 
 With [`wye init --provider-key`](start.md#choosing-a-setup), the gateway runs on the same host or in the same pod and holds the provider's key. The app reaches it at `http://127.0.0.1:9930` (in Wye 0.2, the port is 8080) and can send any text as its key, since the SDKs insist on one. Except for `localhost`, a request to any host name is refused, which keeps web pages out.
 

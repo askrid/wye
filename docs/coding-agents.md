@@ -1,6 +1,6 @@
 # Coding agents
 
-Any agent that speaks Anthropic's Messages API, or OpenAI's Responses or Chat Completions API, can use Wye. You give it Wye's address in place of the provider's. This page has that setting for [Aider](#aider), [Claude Code](#claude-code), [Cline](#cline), [Codex](#codex), [Continue](#continue), [Copilot CLI](#copilot-cli), [Crush](#crush), [Goose](#goose), [Grok Build](#grok-build), [Hermes Agent](#hermes-agent), [Kilo Code](#kilo-code), [Mistral Vibe](#mistral-vibe), [OpenClaw](#openclaw), [OpenCode](#opencode), [Pi](#pi) and [Qwen Code](#qwen-code).
+Any agent that speaks Anthropic's Messages API, or OpenAI's Responses or Chat Completions API, can use Wye. You give it Wye's address in place of the provider's. This page lists that setting for [Aider](#aider), [Claude Code](#claude-code), [Cline](#cline), [Codex](#codex), [Continue](#continue), [Copilot CLI](#copilot-cli), [Crush](#crush), [Goose](#goose), [Grok Build](#grok-build), [Hermes Agent](#hermes-agent), [Kilo Code](#kilo-code), [Mistral Vibe](#mistral-vibe), [OpenClaw](#openclaw), [OpenCode](#opencode), [Pi](#pi) and [Qwen Code](#qwen-code).
 
 I use Claude Code through Wye myself. The others I've only run in a terminal, in [these versions](#versions), with a stand-in for the provider. If one gives you trouble, please [tell me](https://github.com/askrid/wye/issues).
 
@@ -12,7 +12,7 @@ This starts Claude Code through Wye and changes none of its files:
 wye run claude
 ```
 
-`aider`, `codex`, `goose`, `kilo`, `opencode` and `qwen` work in place of `claude`. The other agents on this page need the address in their settings. [Commands](commands.md#wye-run) says how each gets it. Wye 0.2 has only `wye claude` and `wye codex`.
+`aider`, `codex`, `goose`, `kilo`, `opencode` and `qwen` work in place of `claude`. The other agents on this page need the address in their settings. [Commands](commands.md#wye-run) explains how each of them gets it. Wye 0.2 has only `wye claude` and `wye codex`.
 
 To send every session through Wye, put the address in the agent's settings.
 
@@ -57,7 +57,7 @@ This sends every session through Wye, in the background and in VS Code too:
 
 The second line lets Claude Code tell Wye which requests are subagents, compactions or side work. The third shows a long file write as it's written. Without it the file arrives only when all of it is there, which can look like a hang. `wye run claude` sets both for you.
 
-With these lines, Claude Code can't work while the gateway is stopped. Take all three out before you remove Wye. The desktop app is [set up in its own menu](https://code.claude.com/docs/en/llm-gateway-connect#desktop-app).
+With these lines, Claude Code can't work while the gateway is stopped. Delete all three before you remove Wye. The desktop app is [set up in its own menu](https://code.claude.com/docs/en/llm-gateway-connect#desktop-app).
 
 A claude.ai login works, and [your plan's limits and billing](https://code.claude.com/docs/en/llm-gateway#subscriptions-and-gateways) stay as they are. If `ANTHROPIC_API_KEY` is set in your shell, Claude Code uses the key instead and the API bills you, as it would without Wye. Remote Control doesn't work, because Claude Code turns it off behind any gateway.
 

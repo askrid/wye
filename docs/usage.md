@@ -49,6 +49,8 @@ A miss is a request that writes to the cache and reads nothing from it. The repo
 
 Claude Code keeps a main conversation in the cache for an hour on a Claude plan and for five minutes with an API key, where [a setting](https://code.claude.com/docs/en/prompt-caching#choose-the-ttl-yourself) makes it an hour too. Subagents have five minutes on both.
 
+For the 102 requests in the README, I counted those of class `main` that came more than an hour after the last `main` request of their session and read nothing from the cache. The log covers October 30 to December 27, 2026.
+
 This lists the ten largest misses that are neither a start nor a compaction, with the session and the time in UTC:
 
 ```bash

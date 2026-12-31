@@ -171,7 +171,7 @@ A container's output is a poor place to keep these lines. Send them to [OpenTele
 
 ## When someone leaves
 
-A token works until it runs out, and nothing ends a single token early. Keep their lives short, with `--ttl 1d` for one token or `max_gateway_token_ttl = "1d"` in the config for all of them. Once the gateway restarts with that line, it also refuses longer tokens that people already have.
+A token works until it runs out, and nothing ends a single token early. Keep their lifetimes short, with `--ttl 1d` for one token or `max_gateway_token_ttl = "1d"` in the config for all of them. Once the gateway restarts with that line, it also refuses longer tokens that people already have.
 
 If the signing key leaks, [replace it](tokens.md#revoking-a-token). No token that the old key signed works after that.
 

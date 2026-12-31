@@ -54,7 +54,7 @@ With Rust 1.99 or newer, Cargo builds the same release:
 cargo install --git https://github.com/askrid/wye --tag v0.2.0 wye --locked
 ```
 
-The archives are also on the [releases page](https://github.com/askrid/wye/releases), and the container image is `ghcr.io/askrid/wye` ([running it](server.md)). [Security](security.md#releases) says how to check what built them.
+The archives are also on the [releases page](https://github.com/askrid/wye/releases), and the container image is `ghcr.io/askrid/wye` ([running it](server.md)). [Security](security.md#releases) explains how to check what built them.
 
 ## Updating and removing
 
