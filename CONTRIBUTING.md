@@ -38,7 +38,7 @@ In a second terminal with the same two variables, `cargo run -p wye -- run claud
 
 ## What a change has to pass
 
-GitHub runs these for every pull request, the tests on both Linux and macOS:
+GitHub checks each push to `main` and each pull request. These commands do most of it on your own machine:
 
 ```bash
 cargo fmt --all --check
@@ -48,19 +48,19 @@ cargo test --locked
 site/check.sh
 ```
 
-The last one builds the website and follows every link. GitHub also runs `cargo deny`, which looks at the licenses and known vulnerabilities of the dependencies. For a change to the code, `bench` compares it with `main`, and fails if it allocates more memory or a request fails. It only reports the speed, because GitHub's machines vary too much to go by.
+The last one builds the website and follows every link. GitHub runs the tests on both Linux and macOS. It also runs `cargo deny`, which looks at the licenses and known vulnerabilities of the dependencies, and the benchmark below.
+
+I push straight to `main`, and nothing runs on my machine when I commit or push. When a check fails on `main`, the next commit repairs it, and nothing is released until then.
 
 ### The gate
 
-Wye should never be what a request waits for, so changes to the code are measured as well. I do that on my Mac, and you don't have to.
+Wye should never be what a request waits for, so GitHub measures a change to the code as well. It builds two versions and benchmarks them in turn on one machine, three rounds each. A pull request is compared with `main`. A push to `main` is compared with the last release, because small losses add up and each of them passes alone. If a request passes through the same code in both versions, there is nothing to measure. Tests, comments and the commands don't count as such code.
 
-I don't check each commit by itself. Before a push I run `scripts/check.sh`, which looks at everything since the last push at once. It starts with the checks above, and they take a minute or so. When code that a request passes through has changed, it also builds both versions and benchmarks them in turn, three rounds each, which takes about 9 minutes. Tests, comments and the commands don't count as such code. The script fails when a request or stream fails, or when a number is worse than at the last push by more than a set margin, twice in a row. For the time added to a small request the margin is 20% plus 40 µs. A single extra allocation per stream event is already too much.
+The benchmark fails when a request or stream fails, or when a number is worse by more than a set margin, twice in a row. For the time added to a small request the margin is 20% plus 40 µs. A single extra allocation per stream event is already too much.
 
-With `git config core.hooksPath .githooks`, git refuses to push a commit to `main` that the script hasn't passed on.
-
-- When it fails, `git bisect` finds the commit. Fix that change, or drop it. Don't loosen a test or a margin to get it through, and don't use `--no-verify`.
-- Some slowdowns are worth it. The commit then says why, with the numbers before and after, and `WYE_GATE_ACCEPT=<metric> scripts/check.sh` lets it through.
-- Small losses add up, and each of them passes alone. That's why a release is compared with the one before it.
+- When it fails, please fix the change or take it back. Don't loosen a test or a margin to get it through.
+- `scripts/bench.sh gate <commit>` makes the same comparison on your machine. It takes about 10 minutes and keeps every core busy.
+- Some slowdowns are worth it. The commit then says why, with the numbers before and after, and ends with a line such as `Bench-accept: unary_added_p50_us`. That number may be worse until the next release.
 - An optimization goes in when it wins twice in `scripts/bench.sh ab <wye-a> <wye-b>`, which runs two builds in turn and prints every metric. If it makes something else worse, the commit says why it's worth it.
 
 ## Documentation
@@ -162,9 +162,8 @@ Leave the scope out when a change spans the repository.
 1. Raise `version` in `crates/wye/Cargo.toml`, and write it in `CHANGELOG.md` where it says `Unreleased`.
 2. Run `cargo test`. It fails until the commands in `docs/` name the new version too.
 3. Take out the notes on what the last version does differently: `grep -rn 'Wye 0\.' README.md docs examples`.
-4. Commit, and compare with the last release: `WYE_GATE_AGAINST=v0.2.0 scripts/check.sh`.
-5. Push to `main`, and wait for `ci` to pass.
-6. `git tag -a v0.3.0 -m "wye 0.3.0" && git push origin v0.3.0`.
+4. Commit, push to `main`, and wait for `ci` to pass.
+5. `git tag -a v0.3.0 -m "wye 0.3.0" && git push origin v0.3.0`.
 
 When a release workflow has changed since the last release, I try it with a release candidate first. That's the same with the version `0.3.0-rc.1`, except that `CHANGELOG.md` and the documentation stay as they are. The installer and the image's `latest` pass over a release candidate.
 

@@ -1,9 +1,8 @@
-# Correctness gates for pushes to main and pull requests (except site-only
-# ones): formatting, lints, rustdoc, tests on Linux and macOS, release builds,
-# and cargo-deny. bench.yml
-# compares allocations, failed requests, and failed streams with the base
-# branch; the latency and CPU gate runs locally before each push
-# (scripts/check.sh). The website (site/) has its own workflow, site.yml.
+# The gate: what each push to main and each pull request has to pass, except
+# site-only ones. Formatting, lints, rustdoc, tests on Linux and macOS,
+# cargo-deny, and a benchmark. Commits go straight to main, so the next commit
+# repairs a red run there, and nothing is released from a red one
+# (release-checks.yml). The website (site/) has its own workflow, site.yml.
 
 name: ci
 
@@ -43,11 +42,11 @@ jobs:
       # The only unsafe code (alloc_stats.rs) builds only with this feature.
       - run: cargo clippy --locked -p wye --features alloc-stats -- -D warnings
       - run: RUSTDOCFLAGS='-D warnings' cargo doc --locked --no-deps --workspace --document-private-items
-      # Without this variable, bench.sh and check.sh start themselves forever.
+      # Without this variable, bench.sh starts itself forever.
       - run: scripts/machine-lock.sh printenv WYE_MACHINE_LOCKED
       # SC2310: a function called before `||` goes on after an error, whatever
       # `set -e` says.
-      - run: shellcheck --severity=info --enable=check-set-e-suppressed .githooks/pre-push scripts/*.sh site/check.sh
+      - run: shellcheck --severity=info --enable=check-set-e-suppressed scripts/*.sh site/check.sh
       # The image's base has the toolchain that rust-toolchain.toml names. With
       # another one, rustup would download that toolchain in every image build.
       - run: grep "^FROM .*rust:$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)-" Dockerfile
@@ -70,9 +69,25 @@ jobs:
         run: sudo sysctl -w net.inet.tcp.autorcvbufmax=131072
       # The gateway tests open several hundred sockets; macOS allows 256 by default.
       - run: ulimit -n 8192 && cargo test --locked
-      # Release builds, including the allocation-counting one the benchmark uses.
-      - run: cargo build --locked --release -p wye -p wye-bench
-      - run: cargo build --locked --release -p wye --features alloc-stats --target-dir target/alloc
+
+  # A push to main is compared with the last release, so that small losses
+  # can't add up unnoticed, and a pull request with main, the first parent of
+  # the merge that is checked out. Both versions run in turn on one machine,
+  # which evens out how much GitHub's machines differ.
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            . -> target
+            target/reference -> target
+      - run: scripts/bench.sh gate ${{ github.base_ref && 'HEAD^' }}
 
   deny:
     runs-on: ubuntu-24.04

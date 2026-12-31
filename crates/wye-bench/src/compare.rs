@@ -13,7 +13,9 @@ const RELEASE_CEILING_US: f64 = 1_000_000.0;
 /// Gated metrics as (name, relative tolerance, absolute tolerance). Lower is
 /// better for all of them. The tolerances come from the spread of repeated
 /// runs of unchanged code on the development laptop, for the TLS and the
-/// allocation rows also from twenty gates of commits in December 2026.
+/// allocation rows also from twenty gates of commits in December 2026. Two
+/// comparisons of unchanged code on GitHub's machines, where the gate runs,
+/// stayed within all of them.
 ///
 /// About half of what a run measures has no limit and no row in the gate's
 /// table. `wye-bench diff` prints it from the result files: most p99s (time to

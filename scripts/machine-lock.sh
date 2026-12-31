@@ -16,8 +16,8 @@ if (( $# == 0 )); then
   exit 2
 fi
 nested=${WYE_MACHINE_LOCKED:-}
-# Also without a lock: check.sh and bench.sh start themselves again through
-# this script until they find it.
+# Also without a lock: bench.sh starts itself again through this script until
+# it finds the variable.
 export WYE_MACHINE_LOCKED=1
 if [[ -n $nested || -n ${CI:-} || ! -x /usr/bin/lockf ]]; then
   exec "$@"
