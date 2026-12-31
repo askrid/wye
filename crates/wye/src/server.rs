@@ -20,9 +20,9 @@ use crate::{
     usage_log::{UsageLog, UsageOut},
 };
 
-mod write_timeout;
+mod client_socket;
 
-use write_timeout::WriteTimeout;
+use client_socket::ClientSocket;
 
 /// Upper bound on a client connection's read buffer (hyper's default is ~400 KiB).
 ///
@@ -102,7 +102,7 @@ pub async fn serve(
         let _ = stream.set_nodelay(true);
         // Best effort: without it the kernel autotunes.
         let _ = socket2::SockRef::from(&stream).set_send_buffer_size(CLIENT_SEND_BUFFER);
-        let io = TokioIo::new(WriteTimeout::new(stream, gateway.client_write_timeout));
+        let io = TokioIo::new(ClientSocket::new(stream, gateway.client_write_timeout));
         let gateway = Arc::clone(&gateway);
         let log = log.clone();
         // One per connection, dropped with it; see `auth`.

@@ -128,12 +128,13 @@ The record goes through a queue to one task that computes the cost, writes the l
 
 Wye's own errors have the format of the API, because clients decide from them whether to try again. An overload is a 529 on Messages and a 503 on the OpenAI APIs, each with `retry-after: 1`. A provider's error is passed on word for word, since Claude Code even looks at the wording.
 
-A held body has its own timeouts, described above. Beyond those there are five, and none for a request as a whole, because a long answer isn't an error:
+A held body has its own timeouts, described above. Beyond those there are six, and none for a request as a whole, because a long answer isn't an error:
 
 - 10 seconds to connect, encryption included
 - 10 minutes until the answer starts, since an answer that isn't streamed sends nothing until it's complete
 - 2 minutes of silence in a stream, during which a working one would have sent a `ping`
 - 60 seconds in which a client takes nothing
+- 2 seconds for a client to end its upload after an early answer, such as a 413, because closing at once would cost it the answer
 - 30 seconds for a client to send the headers of its next request, which also closes idle connections
 
 ## Tokens
@@ -239,7 +240,6 @@ These didn't:
 - **A SIMD scanner for cache diagnostics** would put `unsafe` code on the way of every request and still cost more than 10%. `sample_percent` came of it instead.
 - **Thin LTO** saved a few percent of CPU, made rebuilds slower and the binary no smaller.
 - **Opening connections ahead of time** helps little. The first requests of a new process take 2.3 ms longer, mostly because the code runs for the first time.
-- **Gathering small writes, and searching strings eight bytes at a time,** made no difference.
 
 A smaller binary is undecided. Fat LTO makes it 7.1 MB instead of 10.2 and saves about 5% of CPU, and one codegen unit makes it 7.6 MB and saves 2%. With either, events got slower in one of two comparisons, and the gate would take one to four minutes longer.
 

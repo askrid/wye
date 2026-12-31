@@ -159,6 +159,21 @@ async fn shutdown_drains_then_stops_within_the_deadline() {
     }
 }
 
+/// Clients keep connections for their next request, and some don't notice
+/// when one closes.
+#[tokio::test]
+async fn shutdown_does_not_wait_on_an_idle_connection() {
+    use tokio::io::AsyncReadExt;
+
+    let mut h = Harness::provider_key(ok()).await;
+    let request = b"GET /healthz HTTP/1.1\r\nhost: localhost\r\n\r\n";
+    let mut client = h.raw(request).await;
+    assert_ne!(client.read(&mut [0; 512]).await.unwrap(), 0);
+    let started = tokio::time::Instant::now();
+    h.shut_down().await;
+    assert!(started.elapsed() < Duration::from_secs(1), "{started:?}");
+}
+
 #[tokio::test]
 async fn shutdown_does_not_wait_on_a_usage_log_nobody_reads() {
     let mut h = Harness::provider_key(ok()).await;

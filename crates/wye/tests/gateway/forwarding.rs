@@ -159,6 +159,32 @@ async fn oversized_body_is_rejected_before_upstream() {
     assert_eq!(h.upstream_hits.load(Ordering::Relaxed), 0);
 }
 
+/// Most clients read the answer only once they have sent everything. A
+/// gateway that closes with the rest unread resets the connection, and they
+/// see a network error in its place.
+#[tokio::test]
+async fn a_client_reads_its_refusal_after_the_whole_upload() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let h = Harness::provider_key(ok()).await;
+    let upload = vec![b'x'; 4 << 20];
+    for path in ["/v1/messages", "/unknown"] {
+        let head = format!(
+            "POST {path} HTTP/1.1\r\nhost: localhost\r\ncontent-length: {}\r\n\r\n",
+            upload.len()
+        );
+        let mut client = h.raw(head.as_bytes()).await;
+        client.write_all(&upload).await.unwrap();
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).await.unwrap();
+        let status = if path == "/unknown" { "404" } else { "413" };
+        assert!(
+            answer.starts_with(&format!("HTTP/1.1 {status} ")),
+            "{answer}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_body_without_a_length_is_refused_when_it_passes_the_limit() {
     let (handler, mut bodies) = recording(|seen| seen.body);
