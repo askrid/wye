@@ -120,10 +120,13 @@ pub fn request_headers(session: Option<&str>, lines: &[&str]) -> Result<HeaderMa
 /// sample `wye init` wrote next to the config when there is one.
 fn missing_request(flag: Option<&str>, config: &Path, env: &impl Env) -> String {
     let samples = files::config_dir(config).join(files::POLICY_TESTS_DIR);
-    match files::json_files(&samples)
-        .ok()
-        .and_then(|f| f.into_iter().next())
-    {
+    let first = std::fs::read_dir(samples).ok().and_then(|files| {
+        let paths = files.filter_map(|file| Some(file.ok()?.path()));
+        paths
+            .filter(|path| path.extension().is_some_and(|e| e == "json"))
+            .min()
+    });
+    match first {
         Some(sample) => {
             let c = flag.map_or(String::new(), |path| format!(" -c {path}"));
             format!(

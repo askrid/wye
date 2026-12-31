@@ -6,8 +6,8 @@
 //!
 //! ```toml
 //! decision = "refuse"        # or "forward"
-//! status = 403               # optional
-//! error = "permission_error" # optional
+//! status = 403               # optional, for a refusal
+//! error = "permission_error" # optional, for a refusal
 //! model = "claude-opus-5-5"  # optional: the model it runs on, after aliases
 //! upstream = "team-a"        # optional: the route upstream it goes to
 //! endpoint = "/v1/messages"  # optional, the default
@@ -22,6 +22,7 @@
 //! only the signature check is skipped; every later check is the server's.
 
 use std::{
+    collections::BTreeSet,
     fmt::Write as _,
     path::{Path, PathBuf},
 };
@@ -89,9 +90,9 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
 /// Runs every case in `dir` at Unix time `now`; returns the report and
 /// whether all cases passed.
 pub fn policy_test(config: &Config, dir: &Path, now: u64) -> Result<(String, bool), String> {
-    let cases = match files::json_files(dir) {
+    let cases = match case_names(dir) {
         Ok(cases) => cases,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeSet::new(),
         Err(e) => return Err(format!("{}: {e}", dir.display())),
     };
     if cases.is_empty() {
@@ -103,13 +104,9 @@ pub fn policy_test(config: &Config, dir: &Path, now: u64) -> Result<(String, boo
     }
     let mut report = String::new();
     let mut failed = 0;
-    for request in &cases {
-        let name = request
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        match run_case(config, request, now) {
-            Ok(()) => report.push_str(&verdict(true, &name)),
+    for name in &cases {
+        match run_case(config, dir, name, now) {
+            Ok(()) => report.push_str(&verdict(true, name)),
             Err(why) => {
                 failed += 1;
                 report.push_str(&verdict(false, &format!("{name}: {why}")));
@@ -120,14 +117,29 @@ pub fn policy_test(config: &Config, dir: &Path, now: u64) -> Result<(String, boo
     Ok((report, failed == 0))
 }
 
-/// Checks the case of the request file `request` against `config`; the
-/// error is what follows `FAIL <name>:` in the report.
-fn run_case(config: &Config, request: &Path, now: u64) -> Result<(), String> {
+/// The names of the cases in `dir`, in order. Either of a case's two files
+/// names it, so one that has lost the other fails.
+fn case_names(dir: &Path) -> std::io::Result<BTreeSet<String>> {
+    let mut names = BTreeSet::new();
+    for entry in std::fs::read_dir(dir)? {
+        let file = entry?.file_name().to_string_lossy().into_owned();
+        let name = file
+            .strip_suffix(".json")
+            .or(file.strip_suffix(".expect.toml"));
+        names.extend(name.map(str::to_owned));
+    }
+    Ok(names)
+}
+
+/// Checks the case `name` of `dir` against `config`; the error is what
+/// follows `FAIL <name>:` in the report.
+fn run_case(config: &Config, dir: &Path, name: &str, now: u64) -> Result<(), String> {
     let cannot_read = |path: &Path, e| format!("cannot read {}: {e}", path.display());
-    let expect_path = request.with_extension("expect.toml");
+    let expect_path = dir.join(format!("{name}.expect.toml"));
     let text = std::fs::read_to_string(&expect_path).map_err(|e| cannot_read(&expect_path, e))?;
     let expect: Expect = files::named(&expect_path, toml::from_str(&text))?;
-    let body = std::fs::read(request).map_err(|e| cannot_read(request, e))?;
+    let request = dir.join(format!("{name}.json"));
+    let body = std::fs::read(&request).map_err(|e| cannot_read(&request, e))?;
     let credential = match expect.token {
         None => CallerToken::None,
         Some(claims) => CallerToken::Trusted(Identity {
@@ -185,17 +197,17 @@ fn run_case(config: &Config, request: &Path, now: u64) -> Result<(), String> {
             result.upstream.as_deref().unwrap_or("none")
         ));
     }
-    if let Some((status, kind, _)) = &result.refused {
-        if let Some(want) = expect.status
-            && want != *status
-        {
-            return Err(format!("expected status {want}, got {}", explain_tail()));
-        }
-        if let Some(want) = expect.error.as_deref()
-            && want != *kind
-        {
-            return Err(format!("expected error {want}, got {}", explain_tail()));
-        }
+    // A request that goes on has neither: the provider answers it.
+    let refused = result.refused.as_ref();
+    if let Some(want) = expect.status
+        && refused.is_none_or(|(status, _, _)| want != *status)
+    {
+        return Err(format!("expected status {want}, got {}", explain_tail()));
+    }
+    if let Some(want) = expect.error.as_deref()
+        && refused.is_none_or(|(_, kind, _)| want != *kind)
+    {
+        return Err(format!("expected error {want}, got {}", explain_tail()));
     }
     Ok(())
 }
@@ -310,14 +322,20 @@ mod tests {
         )
         .unwrap();
         // Without a gateway token, the request is refused with 401.
+        let token = "[token]\nsubject = \"ci\"";
         for (name, expect) in [
-            ("a-status", "status = 403"),
-            ("b-error", "error = \"permission_error\""),
+            ("a-status", "\"refuse\"\nstatus = 403".to_owned()),
+            (
+                "b-error",
+                "\"refuse\"\nerror = \"permission_error\"".to_owned(),
+            ),
+            ("c-goes-on", format!("\"forward\"\nstatus = 403\n{token}")),
+            ("d-goes-on", format!("\"forward\"\nerror = \"x\"\n{token}")),
         ] {
             std::fs::write(dir.join(format!("{name}.json")), r#"{"model":"m"}"#).unwrap();
             std::fs::write(
                 dir.join(format!("{name}.expect.toml")),
-                format!("decision = \"refuse\"\n{expect}\n"),
+                format!("decision = {expect}\n"),
             )
             .unwrap();
         }
@@ -325,12 +343,15 @@ mod tests {
         for line in [
             "FAIL  a-status: expected status 403, got decision: refuse 401 ",
             "FAIL  b-error: expected error permission_error, got decision: refuse 401 ",
+            "FAIL  c-goes-on: expected status 403, got decision: forward\n",
+            "FAIL  d-goes-on: expected error x, got decision: forward\n",
         ] {
             assert!(report.contains(line), "{line}\n---\n{report}");
         }
     }
 
-    /// A case whose files cannot be read fails, naming the file.
+    /// A case whose files cannot be read fails, naming the file: one of the
+    /// two that is gone doesn't take the case along.
     #[test]
     fn a_case_it_cannot_read_names_the_file() {
         let dir = wye_testkit::TempDir::new("policy-unreadable");
@@ -339,13 +360,22 @@ mod tests {
              [[upstreams]]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nprovider_key = { env = \"K\" }\n",
         )
         .unwrap();
-        // A request that is a directory, and one without its expectation.
+        // A request that is a directory, one without its expectation, and an
+        // expectation without its request.
+        let forward = "decision = \"forward\"\n";
         std::fs::create_dir(dir.join("a-dir.json")).unwrap();
-        std::fs::write(dir.join("a-dir.expect.toml"), "decision = \"forward\"\n").unwrap();
+        std::fs::write(dir.join("a-dir.expect.toml"), forward).unwrap();
         std::fs::write(dir.join("b-alone.json"), "{}").unwrap();
+        std::fs::write(dir.join("c-lost.expect.toml"), forward).unwrap();
+        std::fs::write(dir.join("README.md"), "").unwrap();
         let (report, passed) = policy_test(&config, &dir, 0).unwrap();
         assert!(!passed, "{report}");
-        for (name, file) in [("a-dir", "a-dir.json"), ("b-alone", "b-alone.expect.toml")] {
+        assert!(report.ends_with("0 passed, 3 failed\n"), "{report}");
+        for (name, file) in [
+            ("a-dir", "a-dir.json"),
+            ("b-alone", "b-alone.expect.toml"),
+            ("c-lost", "c-lost.json"),
+        ] {
             let shown = dir.join(file).display().to_string();
             assert!(
                 report.contains(&format!("FAIL  {name}: cannot read {shown}: ")),
