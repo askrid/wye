@@ -10,6 +10,7 @@ main { max-width: 40rem; margin-inline: auto; }
 
 article > header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 1rem; margin: 2.2rem 0 1.5rem; }
 h1 { font-size: min(2.25rem, 10vw); }
+.version { margin-top: -0.9rem; color: var(--quiet); font-size: var(--middle); }
 h3 { margin: 2em 0 0.4em; font-size: 1.1875rem; font-weight: 700; line-height: 1.35; }
 
 /* A table that is too wide runs off the edge of the screen and scrolls, and what

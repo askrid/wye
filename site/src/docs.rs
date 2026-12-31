@@ -135,6 +135,7 @@ fn page(sources: &Sources, at: usize, doc: &Doc) -> Result<Page, String> {
         ("address", doc.address.clone()),
         ("source", doc.file.clone()),
         ("pages", list(sources, at, &root, &article)),
+        ("version", version(&text, &sources.release)),
         ("next", next),
         ("article", article.clone()),
         ("root", root.clone()),
@@ -145,6 +146,21 @@ fn page(sources: &Sources, at: usize, doc: &Doc) -> Result<Page, String> {
         description,
         values,
     })
+}
+
+/// What stands under the title of a page that names a version of Wye. Pages
+/// describe what `main` has, and name the latest release where that one is
+/// different (CONTRIBUTING.md, "Documentation"). These notes go with the next
+/// release, and so does this line.
+fn version(text: &str, release: &str) -> String {
+    let mut names = text.split("Wye ").skip(1);
+    if !names.any(|rest| rest.starts_with(|c: char| c.is_ascii_digit())) {
+        return String::new();
+    }
+    format!(
+        "<p class=\"version\">This page describes the next version, and says where {release}, \
+         the latest release, is different.</p>"
+    )
 }
 
 /// A page's Markdown for someone who has only that: links into the repository
@@ -298,6 +314,17 @@ mod tests {
              docs/teams/\\tTeams & tokens\\t\\tOne gateway. How, start.\\n\
              docs/teams/#auth\\tTeams & tokens\\t`[auth]`\\tSee start.\";"
         );
+    }
+
+    #[test]
+    fn a_page_that_names_a_version_says_which_one_it_describes() {
+        for (text, line) in [
+            ("Wye 0.2 has no such setting.", true),
+            ("From Wye 0.3 on, there is one.", true),
+            ("Wye has had one since 2026.", false),
+        ] {
+            assert_eq!(version(text, "0.2").contains("where 0.2,"), line, "{text}");
+        }
     }
 
     #[test]

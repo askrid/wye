@@ -14,6 +14,8 @@ pub struct Sources {
     pub commit: String,
     pub repo_url: String,
     pub homepage: String,
+    /// The latest release, the newest in CHANGELOG.md: `0.2`.
+    pub release: String,
     /// The pages' stylesheets, minified, and scripts, compacted, by their
     /// file names.
     pub inline: HashMap<String, String>,
@@ -32,6 +34,7 @@ impl Sources {
             fs::read_to_string(&path).map_err(|e| crate::io_error(&path, e))
         };
         let docs = docs::read_list(&read("docs/README.md")?);
+        let release = latest(&read("CHANGELOG.md")?).ok_or("CHANGELOG.md names no release")?;
         let mut documents = HashMap::new();
         let listed = docs.iter().map(|doc| doc.file.as_str());
         for name in DOCUMENTS.into_iter().chain(listed) {
@@ -60,6 +63,7 @@ impl Sources {
             // From site/Cargo.toml, read when the generator is built.
             repo_url: env!("CARGO_PKG_REPOSITORY").to_owned(),
             homepage: env!("CARGO_PKG_HOMEPAGE").to_owned(),
+            release,
             inline,
             docs,
             documents,
@@ -77,6 +81,16 @@ impl Sources {
             .map(String::as_str)
             .ok_or_else(|| format!("the site does not read {file}"))
     }
+}
+
+/// The newest release that a changelog has a heading for, without its last
+/// number: `0.2` for `## 0.2.0`.
+fn latest(changelog: &str) -> Option<String> {
+    let mut names = changelog
+        .lines()
+        .filter_map(|line| line.strip_prefix("## "));
+    let name = names.find(|name| name.starts_with(|c: char| c.is_ascii_digit()))?;
+    Some(name.rsplit_once('.')?.0.to_owned())
 }
 
 /// The stylesheet as a browser needs it: no comments, and no whitespace
@@ -152,6 +166,7 @@ pub mod tests {
             commit: "81e7951".into(),
             repo_url: "https://github.com/askrid/wye".into(),
             homepage: "https://askrid.github.io/wye/".into(),
+            release: "0.2".into(),
             inline: [
                 ("a.css", "nav > a { src: url(\"assets/a.woff2\") }"),
                 ("a.js", "if (1 < 2) go();"),
@@ -188,6 +203,13 @@ pub mod tests {
             .map(owned)
             .into(),
         }
+    }
+
+    #[test]
+    fn finds_the_latest_release() {
+        let log = "# Changelog\n\n## Unreleased\n\n- New.\n\n## 0.2.0\n\n## 0.1.0\n";
+        assert_eq!(latest(log).unwrap(), "0.2");
+        assert_eq!(latest("# Changelog\n\n## Unreleased\n"), None);
     }
 
     #[test]
