@@ -4,9 +4,12 @@ use http::Method;
 
 use super::*;
 
-/// The report on what `config` needs, and whether all of it is there.
+/// The report on what `config` needs, and whether all of it is there. Another
+/// thread makes it, while this one runs the stand-ins for the services.
 async fn services(config: &Config, dir: &Path) -> (String, bool) {
-    report(&super::services(config, dir, None).await)
+    let (config, dir) = (config.clone(), dir.to_owned());
+    let checks = tokio::task::spawn_blocking(move || super::services(&config, &dir, None));
+    report(&checks.await.unwrap().unwrap())
 }
 
 #[tokio::test]
@@ -428,13 +431,12 @@ async fn an_endpoint_that_never_answers_is_unreachable() {
          [[upstreams]]\nprovider = \"anthropic\"\nid = \"silent\"\nbase_url = \"http://{addr}\"\nprovider_key = {{ env = \"PATH\" }}\n"
     ))
     .unwrap();
-    let (report, ok) = services(&config, Path::new(".")).await;
-    assert!(!ok, "{report}");
-    assert!(
-        report.contains(&format!(
-            "FAIL  upstream silent: http://{addr}/v1/messages unreachable: no response within 5s\n"
-        )),
-        "{report}"
+    let silent = config.routes.upstreams().next().unwrap();
+    assert_eq!(
+        reachable("silent", silent, Path::new("."), None).await,
+        Err(format!(
+            "silent: http://{addr}/v1/messages unreachable: no response within 5s"
+        ))
     );
 }
 

@@ -833,6 +833,43 @@ fn checks_exit_1_on_problems_and_3_on_what_to_act_on() {
     );
 }
 
+/// At AWS, a pod or a task has the credentials of its role at an address that
+/// a variable names, here one on this machine.
+#[test]
+fn a_key_can_come_from_the_machine_s_role_at_aws() {
+    let dir = TempDir::new("cli-aws-role");
+    let config = dir.join("wye.toml");
+    let entry = "[[upstreams]]\nprovider = \"bedrock\"\n\
+                 base_url = \"https://bedrock-runtime.us-west-2.amazonaws.com/anthropic\"\n";
+    std::fs::write(&config, entry).unwrap();
+    let check = |credentials: &str| {
+        let mut check = wye();
+        check.args(["check", "-c"]).arg(&config);
+        check.env("AWS_CONTAINER_CREDENTIALS_FULL_URI", credentials);
+        // Nothing goes to the real Bedrock.
+        check.env("HTTPS_PROXY", "http://127.0.0.1:1");
+        String::from_utf8(check.output().unwrap().stdout).unwrap()
+    };
+    let credentials = r#"{"AccessKeyId":"ASIA1","SecretAccessKey":"s","Token":"t"}"#;
+    let address = wye_testkit::serve(|_| (200, credentials.to_owned()));
+    let report = check(&address);
+    assert!(
+        report.contains(
+            "ok    upstream bedrock: provider key from this machine's role at AWS (sent as \
+             x-api-key)\n"
+        ),
+        "{report}"
+    );
+    let report = check("http://127.0.0.1:1/role");
+    assert!(
+        report.contains(
+            "FAIL  upstream bedrock: provider_key: not set, and no credentials came from AWS: \
+             http://127.0.0.1:1/role: nothing listens there\n"
+        ),
+        "{report}"
+    );
+}
+
 /// The commands that need no argument, on a fresh home.
 #[test]
 fn the_defaults_work_on_a_fresh_home() {

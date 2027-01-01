@@ -67,7 +67,7 @@ pub fn run(parsed: &Parsed<'_>, env: &impl Env) -> Result<Exit, Error> {
         let certificate = config.server.certificate.as_ref();
         checks.extend(certificate.map(|files| certificate_of(files, dir, utc::now())));
         checks.extend(key_sets(config, dir, proxy, |_| true));
-        checks.extend(fetch::block_on(services(config, dir, proxy))?);
+        checks.extend(services(config, dir, proxy)?);
     }
     let tests = dir.join(POLICY_TESTS_DIR);
     checks.extend(policy_tests::run(config, &tests, utc::now())?);
@@ -164,14 +164,21 @@ fn key_sets(
 }
 
 /// What the gateway needs from outside, its keys and the services it sends
-/// to, through `proxy` where it leads.
-async fn services(config: &Config, config_dir: &Path, proxy: Option<&Arc<Proxy>>) -> Vec<Check> {
+/// to, through `proxy` where it leads. It isn't async, since reading a key can
+/// take a request that blocks its thread, which a runtime's must not do.
+fn services(
+    config: &Config,
+    config_dir: &Path,
+    proxy: Option<&Arc<Proxy>>,
+) -> Result<Vec<Check>, String> {
     let mut checks = Vec::new();
     for upstream in config.routes.upstreams() {
         let name = format!("upstream {}", upstream.id);
         checks.push(provider_key(&name, upstream, config_dir));
         checks.extend(secret_headers(&name, upstream, config_dir));
-        checks.push(reachable(&name, upstream, config_dir, proxy).await);
+        checks.push(fetch::block_on(reachable(
+            &name, upstream, config_dir, proxy,
+        ))?);
     }
     if let Some(otlp) = &config.telemetry.otlp {
         if let Some(source) = &otlp.headers {
@@ -185,9 +192,14 @@ async fn services(config: &Config, config_dir: &Path, proxy: Option<&Arc<Proxy>>
                     .map_err(|e| format!("telemetry: {e}")),
             );
         }
-        checks.push(collector(&otlp.logs_uri, config, config_dir, proxy).await);
+        checks.push(fetch::block_on(collector(
+            &otlp.logs_uri,
+            config,
+            config_dir,
+            proxy,
+        ))?);
     }
-    checks
+    Ok(checks)
 }
 
 /// The provider key is present, without printing it, and its file, if
