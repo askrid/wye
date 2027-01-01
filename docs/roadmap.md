@@ -8,10 +8,8 @@ I would like to build these in this order:
 
 1. **A report of wasted tokens.** `wye report` should name the largest wastes, what each of them cost, and the setting or habit that avoids it. Candidates are conversations picked up again after their cache had expired, tool output that every later turn reads again, tools that are sent with each request and never called, and background requests on a large model. [The numbers behind this](#where-the-tokens-go) are below.
 2. **A smaller model for small background requests.** You'd have to turn it on. Wye would decide from the headers and the size of a request, so copies of the gateway agree without talking. It would never touch the main conversation. A large background request stays as it is too, because it reads the main conversation's cache and each model has its own.
-3. **Budgets that the provider holds.** Each team gets its own workspace and key at the provider, with a spending limit there, and Wye sends the team's requests to it. Before I build this, I need to know how strictly and how quickly each provider enforces its limit.
-4. **Tests with the real services.** Claude Code with a claude.ai login is the only setup that has run against its provider so far. API keys, the other agents, and Claude on AWS and Google Cloud each need a real session. They'd also show whether a provider ever bills a request it answered with a 429 or a 529. Failover assumes that none does.
-5. **A limit on the price of one request.** A token is at least one byte of text, so the size of a request, the context window and the output limit give a price it can't exceed. That's a guard against a runaway request. The real price is often ten times lower, since most input comes from the cache.
-6. **A Compose example**, and later a Helm chart.
+3. **Tests with the real services.** Claude Code with a claude.ai login is the only setup that has run against its provider so far. API keys, the other agents, and Claude on AWS and Google Cloud each need a real session. They'd also show whether a provider ever bills a request it answered with a 429 or a 529. Failover assumes that none does.
+4. **A Compose example**, and later a Helm chart.
 
 ## Smaller things
 
@@ -69,6 +67,8 @@ Others go against passing requests on as they are:
 - Adding cache markers to requests that have none. The report of wasted tokens will name them instead.
 - Repairing a broken stream by asking again. That can bill twice, and Claude Code retries by itself.
 - Judging prompts to choose a model, or changing it in the middle of a conversation. The agent knows much better than Wye what it is doing.
+
+I don't plan any limit on spending either, not even a highest price for one request. Your provider can [set a limit](teams.md#limits), and it knows what it really charges.
 
 ## Before 1.0
 
