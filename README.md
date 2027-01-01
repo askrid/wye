@@ -62,7 +62,7 @@ I measured five gateways on the same kind of AWS machine, with a stand-in for th
 | [Bifrost](https://github.com/maximhq/bifrost) 2.3 (Go) | 3.2 ms | 506 µs | 5,400 MB |
 | [LiteLLM](https://github.com/BerriAI/litellm) 1.105 (Python) | 107 ms | 13,800 µs | 3,700 MB |
 
-KrakenD is faster with large answers, and agentgateway with the first requests after it starts. I know Wye better than the others, so if I set one of them up badly, please [tell me](https://github.com/askrid/wye/issues). The [benchmarks page](https://askrid.github.io/wye/docs/benchmarks/) lists all the numbers and explains how to reproduce them.
+KrakenD is faster with large answers, and agentgateway with the first requests after it starts. A newer agentgateway may also do better than 1.7 did, because [since 1.8](https://github.com/agentgateway/agentgateway/releases/tag/v1.8.0) it passes these requests on without parsing them. I know Wye better than the others, so if I set one of them up badly, please [tell me](https://github.com/askrid/wye/issues). The [benchmarks page](https://askrid.github.io/wye/docs/benchmarks/) lists all the numbers and explains how to reproduce them.
 
 ## What it doesn't do
 

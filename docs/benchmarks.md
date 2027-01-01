@@ -22,6 +22,8 @@ Added time is how much longer a small request takes than it would without a gate
 
 Each number is the median of three fresh AWS machines (`c7i.4xlarge`), and every gateway had the same two cores. I didn't measure KrakenD's memory at the start. I also left it out of the tests with idle and stalled streams, so its memory at the end comes from less work.
 
+I had set agentgateway 1.7 to pass each request on without parsing it, but it parsed them all the same. [Version 1.8](https://github.com/agentgateway/agentgateway/releases/tag/v1.8.0) follows that setting, so it may well be faster than these numbers. I noticed this only in January 2027, and I haven't measured a newer version yet.
+
 KrakenD's free edition passes an answer on in pieces of 4 KB, so a small event waits for the ones after it. Its paid edition can stream without this wait.
 
 I also ran 1,000 streams together with large uploads, and again with 200 clients that had stopped reading. With LiteLLM, between 104 and 132 requests and streams failed on each machine. With Wye, agentgateway and Bifrost none did, and KrakenD didn't take part.
@@ -47,7 +49,7 @@ Two of the projects publish lower numbers for themselves, because they measure s
 
 I set each one up as its documentation suggests for this kind of traffic, and turned off what Wye doesn't do, so that all of them had about the same work.
 
-- agentgateway 1.7.0, the release binary, with one model in `detect` passthrough, no access log, and room for requests of 32 MiB.
+- agentgateway 1.7.0, the release binary, with one model in `detect` passthrough, which [had no effect](#results), no access log, and room for requests of 32 MiB.
 - Bifrost 2.3.2, the official binary, with the pools and buffers of its own published benchmark, no request log and no retries. The requests look like Claude Code's, because those are the ones it passes on byte for byte.
 - KrakenD CE 3.0.1, with `no-op` encoding and no access log.
 - LiteLLM 1.105.0 on CPython 3.12, with a pass-through endpoint, no database, and one worker per CPU.
