@@ -35,7 +35,9 @@ canvas { display: block; width: 100%; height: 120%; }
   pre:not(.run) { font-size: min(var(--small), (100cqi - 2rem) / 43); }
 }
 
-@media print, (scripting: none) {
+/* Paper and a page without its script have no threads, nor has a phone whose
+   text is so large that the words need the whole width. */
+@media print, (scripting: none), (max-width: 19.99rem) {
   .threads { display: none; }
   body > header { width: auto; min-height: 0; }
 }
