@@ -19,6 +19,8 @@ pub enum Gateway<'a> {
     Wye(&'a str, Variant),
     KrakenD(&'a str),
     LiteLlm(&'a str),
+    /// LiteLLM with its Rust server in front of its Python proxy.
+    LiteLlmRust(&'a str),
     Bifrost(&'a str),
     Agentgateway(&'a str),
 }
@@ -77,6 +79,7 @@ impl Gateway<'_> {
             Self::Wye(_, Variant::Refused) => ("wye-refused", "refused_"),
             Self::KrakenD(_) => ("krakend", "krakend_"),
             Self::LiteLlm(_) => ("litellm", "litellm_"),
+            Self::LiteLlmRust(_) => ("litellm-rust", "litellm_rust_"),
             Self::Bifrost(_) => ("bifrost", "bifrost_"),
             Self::Agentgateway(_) => ("agentgateway", "agentgateway_"),
         }
@@ -163,8 +166,9 @@ impl GatewayProcess {
             .unwrap_or_else(|e| panic!("cannot start {}: {e}", launch.program));
         let pid = child.id().unwrap();
         let target = launch.target;
-        // LiteLLM needs several seconds to import and start its workers.
-        for _ in 0..1_200 {
+        // LiteLLM needs up to half a minute to import and start its workers:
+        // wait two minutes at least.
+        for _ in 0..4_800 {
             if let Ok(res) = target.client().request(target.get(launch.health)).await
                 && res.status().is_success()
             {

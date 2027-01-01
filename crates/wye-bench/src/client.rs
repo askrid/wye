@@ -9,7 +9,7 @@ use std::{
 };
 
 use bytes::Bytes;
-use http::Request;
+use http::{Request, Response};
 use http_body_util::Full;
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::{
@@ -41,6 +41,8 @@ pub struct Target {
     anthropic_version: bool,
     /// Requests go to `/v1/responses` with an OpenAI Responses body.
     responses: bool,
+    /// The header that an answer must carry to count, and its value.
+    answer_mark: Option<(&'static str, &'static str)>,
     root: Option<CertificateDer<'static>>,
     clients: Arc<[HttpClient]>,
     next: Arc<AtomicUsize>,
@@ -90,6 +92,15 @@ impl Target {
         }
     }
 
+    /// Counts an answer without this header as failed: for a gateway that
+    /// hands some requests to another program, which isn't what is measured.
+    pub fn with_answer_mark(self, name: &'static str, value: &'static str) -> Self {
+        Self {
+            answer_mark: Some((name, value)),
+            ..self
+        }
+    }
+
     fn new(origin: String, root: Option<CertificateDer<'static>>) -> Self {
         Self {
             origin: origin.into(),
@@ -98,6 +109,7 @@ impl Target {
             control_prefix: "",
             anthropic_version: true,
             responses: false,
+            answer_mark: None,
             clients: pools(root.as_ref()),
             root,
             next: Arc::default(),
@@ -116,6 +128,15 @@ impl Target {
     /// The next client, round-robin over the pools.
     pub fn client(&self) -> &HttpClient {
         &self.clients[self.next.fetch_add(1, Ordering::Relaxed) % POOLS]
+    }
+
+    /// Whether `res` is an answer to measure: a success, with the mark of
+    /// [`Self::with_answer_mark`] if there is one.
+    pub fn accepts<B>(&self, res: &Response<B>) -> bool {
+        res.status().is_success()
+            && self
+                .answer_mark
+                .is_none_or(|(name, value)| res.headers().get(name).is_some_and(|v| v == value))
     }
 
     /// `POST /v1/messages` with the mock's control headers and a small body:
@@ -204,4 +225,32 @@ fn build_client(root: Option<&CertificateDer<'static>>) -> HttpClient {
     Client::builder(TokioExecutor::new())
         .pool_max_idle_per_host(4096)
         .build(https)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_counts_only_with_the_mark_asked_for() {
+        let plain = Target::plain("127.0.0.1:1".parse().unwrap());
+        let marked = plain.clone().with_answer_mark("x-by", "rust");
+        let answer = |status: u16, by: Option<&str>| {
+            let res = Response::builder().status(status);
+            match by {
+                Some(by) => res.header("x-by", by).body(()).unwrap(),
+                None => res.body(()).unwrap(),
+            }
+        };
+        assert!(plain.accepts(&answer(200, None)));
+        assert!(!plain.accepts(&answer(500, None)));
+        assert!(marked.accepts(&answer(200, Some("rust"))));
+        for refused in [
+            answer(500, Some("rust")),
+            answer(200, Some("python; reason=body")),
+            answer(200, None),
+        ] {
+            assert!(!marked.accepts(&refused), "{refused:?}");
+        }
+    }
 }

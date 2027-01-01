@@ -137,7 +137,7 @@ async fn timed(target: &Target, req: Request<Full<Bytes>>) -> Option<u64> {
     let start = Instant::now();
     let answered = async {
         let res = target.client().request(req).await.ok()?;
-        let ok = res.status().is_success();
+        let ok = target.accepts(&res);
         let complete = res.into_body().collect().await.is_ok();
         Some(ok && complete)
     };
@@ -213,7 +213,7 @@ async fn stream_events(target: &Target, events: u32, size: usize, interval_us: u
     let mut failed = false;
     // A gateway that drops streams is a result to report, not a reason to abort the run.
     let mut body = match target.client().request(req).await {
-        Ok(res) if res.status().is_success() => res.into_body(),
+        Ok(res) if target.accepts(&res) => res.into_body(),
         _ => return Stream::failed(),
     };
     while let Some(frame) = body.frame().await {

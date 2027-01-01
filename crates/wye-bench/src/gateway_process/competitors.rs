@@ -45,32 +45,59 @@ impl Launch {
         setup: &Setup<'_>,
         cpus: Option<usize>,
     ) -> Self {
+        // LiteLLM's production recommendation: one worker per core, here per
+        // CPU it may run on.
+        let workers =
+            cpus.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
+        let config = setup.config(gateway, "yaml", litellm_config(setup.upstream));
+        Self::litellm_proxy(program, setup, config, workers, LITELLM_API_PREFIX)
+    }
+
+    /// The Rust server answers every request of this benchmark, so the Python
+    /// proxy behind it gets one worker, the fewest it runs with. An answer
+    /// that Python gave all the same counts as failed.
+    pub(super) fn litellm_rust(program: &str, gateway: Gateway<'_>, setup: &Setup<'_>) -> Self {
+        let config = setup.config(gateway, "yaml", litellm_rust_config(setup.upstream));
+        let mut launch = Self::litellm_proxy(program, setup, config, 1, "");
+        launch.env.extend([
+            ("LITELLM_RUST_FIRST", "true".into()),
+            // It logs two lines per request otherwise.
+            ("RUST_LOG", "error".into()),
+        ]);
+        launch.target = launch.target.with_answer_mark("x-litellm-gateway", "rust");
+        launch
+    }
+
+    fn litellm_proxy(
+        program: &str,
+        setup: &Setup<'_>,
+        config: String,
+        workers: usize,
+        api_prefix: &str,
+    ) -> Self {
         Self {
             program: program.into(),
             args: vec![
                 "--config".into(),
-                setup.config(gateway, "yaml", litellm_config(setup.upstream)),
+                config,
                 "--port".into(),
                 setup.port.to_string(),
-                // LiteLLM's production recommendation: one worker per core,
-                // here per CPU it may run on.
                 "--num_workers".into(),
-                cpus.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
-                    .to_string(),
+                workers.to_string(),
             ],
             env: setup
                 .ca_file
                 .iter()
-                // Pass-through requests trust the CA path in SSL_VERIFY. Not
-                // SSL_CERT_FILE: it replaces the system roots for every client,
-                // breaking LiteLLM's other outbound HTTPS calls.
+                // Requests to the provider trust the CA path in SSL_VERIFY.
+                // Not SSL_CERT_FILE: it replaces the system roots for every
+                // client, breaking LiteLLM's other outbound HTTPS calls.
                 .map(|path| ("SSL_VERIFY", path.display().to_string()))
                 .chain([("LITELLM_LOG", "ERROR".into())])
                 .collect(),
             health: "/health/liveliness",
             target: Target::gateway(
                 setup.addr,
-                LITELLM_API_PREFIX,
+                api_prefix,
                 vec![("authorization", format!("Bearer {LITELLM_MASTER_KEY}"))],
             ),
         }
@@ -167,6 +194,19 @@ fn litellm_config(upstream_base_url: &str) -> String {
          - path: \"{LITELLM_API_PREFIX}/v1/messages\"\n      \
          target: \"{upstream_base_url}/v1/messages\"\n      \
          forward_headers: true\n      merge_query_params: true\n      timeout: 600\n"
+    )
+}
+
+/// LiteLLM's Anthropic API with the one model that requests name, which its
+/// Rust server answers itself: it leaves pass-through endpoints to Python.
+/// The mock's control headers go along as a client's own headers.
+fn litellm_rust_config(upstream_base_url: &str) -> String {
+    format!(
+        "general_settings:\n  master_key: {LITELLM_MASTER_KEY}\n  \
+         forward_client_headers_to_llm_api: true\nmodel_list:\n  \
+         - model_name: claude-opus-5-5\n    litellm_params:\n      \
+         model: anthropic/claude-opus-5-5\n      api_key: sk-bench-upstream\n      \
+         api_base: \"{upstream_base_url}\"\n"
     )
 }
 

@@ -175,7 +175,7 @@ A push to `main` publishes the website.
 
 ### Published benchmarks
 
-[`bench/reference/run.sh`](bench/reference/run.sh) runs all five gateways on new AWS machines, and the comment at its top says how. The results go in `bench/reference/results`, and the numbers in [Benchmarks](docs/benchmarks.md) and in the README's table.
+[`bench/reference/run.sh`](bench/reference/run.sh) runs all the gateways on new AWS machines, and the comment at its top says how. The results go in `bench/reference/results`, and the numbers in [Benchmarks](docs/benchmarks.md) and in the README's table.
 
 ### Review rounds
 

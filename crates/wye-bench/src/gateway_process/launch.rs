@@ -100,6 +100,7 @@ impl Launch {
                 let cpus = cpus.as_ref().map(|c| c.count);
                 Self::litellm(program, gateway, setup, cpus)
             }
+            Gateway::LiteLlmRust(program) => Self::litellm_rust(program, gateway, setup),
             Gateway::Bifrost(program) => Self::bifrost(program, setup),
             Gateway::Agentgateway(program) => Self::agentgateway(program, gateway, setup),
         };

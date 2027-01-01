@@ -94,6 +94,7 @@ fn main() -> ExitCode {
                     },
                     "--krakend" => others.push(Gateway::KrakenD(value)),
                     "--litellm" => others.push(Gateway::LiteLlm(value)),
+                    "--litellm-rust" => others.push(Gateway::LiteLlmRust(value)),
                     "--bifrost" => others.push(Gateway::Bifrost(value)),
                     "--agentgateway" => others.push(Gateway::Agentgateway(value)),
                     "--wye-alloc" => wye_alloc = Some(*value),
@@ -212,7 +213,7 @@ fn allowed(flags: &[&str]) -> Option<compare::Allowed> {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  wye-bench run --wye <path> --out <results.json> [--repeat N] [--wye-alloc <path>] [--krakend <path>] [--litellm <path>] [--bifrost <path>] [--agentgateway <path>]\n  \
+        "usage:\n  wye-bench run --wye <path> --out <results.json> [--repeat N] [--wye-alloc <path>] [--krakend <path>] [--litellm <path>] [--litellm-rust <path>] [--bifrost <path>] [--agentgateway <path>]\n  \
          wye-bench compare <reference.json> <results.json> [--accept <pattern,...>] [--allow-new]\n  \
          wye-bench alternate --side <name>=<wye-bench>,<wye>[,<alloc-stats wye>]... [--rounds N] [--repeat R] --out <dir>\n  \
          wye-bench gate --reference <checkout> --current <checkout> --out <dir> [compare flags]\n  \
