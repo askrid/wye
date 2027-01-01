@@ -9,7 +9,7 @@
 # shell's profile. It leaves nothing else behind.
 set -eu
 
-version=0.2.0
+version=0.3.0-rc.1
 
 fail() {
     echo "wye-installer: $1, so nothing was installed" >&2
