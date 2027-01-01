@@ -1,12 +1,12 @@
 //! Reads the secrets that the config names: from the environment, a file, a
-//! command, or Google's metadata server. The last two can be read again while
-//! the gateway runs.
+//! command, or the cloud that Wye runs in. The last two can be read again
+//! while the gateway runs.
 
 use std::path::Path;
 
 use gateway_core::config::Secret;
 
-use super::{Renewable, StartupError, command, file_error, google};
+use super::{Renewable, StartupError, aws, command, file_error, google};
 
 /// What `make` makes of `secret`, such as a header. It's read again if it has
 /// an `every`. `what` names the setting in an error.
@@ -50,6 +50,9 @@ fn read(secret: &Secret, config_dir: &Path, what: &'static str) -> Result<String
             .map_err(|reason| StartupError::NoSecret { what, reason }),
         Secret::GoogleAccount => {
             google::token().map_err(|reason| StartupError::NoSecret { what, reason })
+        }
+        Secret::AwsRole { service, region } => {
+            aws::key(service, region).map_err(|reason| StartupError::NoSecret { what, reason })
         }
     }
 }

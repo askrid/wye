@@ -2,10 +2,11 @@
 
 use super::*;
 
-/// How often one of Google's access tokens is read again, if the config
-/// doesn't say. Its metadata servers give out the same one again and again,
-/// and those on GKE do so until four minutes before its end.
-pub(super) const NEXT_GOOGLE_TOKEN: Duration = Duration::from_secs(3 * 60);
+/// How often a key that a machine has of its own is read again. Google's
+/// metadata servers give out the same token again and again, and those on GKE
+/// do so until four minutes before its end. At AWS, the next credentials are
+/// there five minutes before the old ones end.
+pub(super) const NEXT_OWN_KEY: Duration = Duration::from_secs(3 * 60);
 
 /// A secret config names: `{ env = "NAME" }`, `{ file = "path" }` or
 /// `{ command = "..." }`. The binary reads it, never this crate.
@@ -26,6 +27,14 @@ pub enum Secret {
     /// An access token for the account that the gateway's machine has in
     /// Google Cloud. An entry for Google without a key gets it.
     GoogleAccount,
+    /// A short-term key that Wye signs as the role that its machine has at
+    /// AWS. An entry for AWS without a key gets it.
+    AwsRole {
+        /// The service that takes the key, as signatures name it.
+        service: &'static str,
+        /// The region whose servers take it.
+        region: String,
+    },
 }
 
 impl Secret {
@@ -33,7 +42,7 @@ impl Secret {
     pub fn every(&self) -> Option<Duration> {
         match self {
             Self::Command { every, .. } => *every,
-            Self::GoogleAccount => Some(NEXT_GOOGLE_TOKEN),
+            Self::GoogleAccount | Self::AwsRole { .. } => Some(NEXT_OWN_KEY),
             Self::Env(_) | Self::File(_) => None,
         }
     }
@@ -48,6 +57,7 @@ impl fmt::Display for Secret {
             Self::File(path) => write!(f, "{}", path.display()),
             Self::Command { .. } => f.write_str("a command"),
             Self::GoogleAccount => f.write_str("Google's metadata server"),
+            Self::AwsRole { .. } => f.write_str("this machine's role at AWS"),
         }
     }
 }

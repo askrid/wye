@@ -3,12 +3,11 @@
 
 use std::{path::Path, sync::Arc, time::Duration};
 
-use bytes::Bytes;
 use gateway_core::{
     config::{Algorithm, IdentityProvider, KeySource},
     token::{IssuerKeys, keys_address},
 };
-use http::{Request, StatusCode, Uri};
+use http::{Request, Uri};
 
 use super::{Renewable, StartupError, file_error};
 use crate::{
@@ -72,17 +71,10 @@ fn published(
 ) -> Result<IssuerKeys, String> {
     fetch::block_on(async {
         let fetcher = Fetcher::new(&[], proxy)?;
-        let read = async |uri: &Uri| -> Result<Bytes, String> {
-            let answer = fetcher.fetch(Request::get(uri.clone())).await;
-            let answer = answer.map_err(|why| format!("{uri}: {why}"))?;
-            match answer.status() {
-                StatusCode::OK => Ok(answer.into_body()),
-                status => Err(format!("{uri} answered {}", status.as_u16())),
-            }
-        };
-        let keys = keys_address(&read(document).await?, issuer);
+        let keys = keys_address(&fetcher.read(Request::get(document)).await?, issuer);
         let keys = keys.map_err(|e| format!("{document}: {e}"))?;
-        IssuerKeys::parse(&read(&keys).await?, algorithm).map_err(|e| format!("{keys}: {e}"))
+        IssuerKeys::parse(&fetcher.read(Request::get(&keys)).await?, algorithm)
+            .map_err(|e| format!("{keys}: {e}"))
     })?
 }
 

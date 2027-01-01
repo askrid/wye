@@ -472,8 +472,8 @@ mod tests {
         }
     }
 
-    /// A command may ask for a password, and an identity provider or Google's
-    /// metadata server be out of reach.
+    /// A command may ask for a password, and an identity provider or the
+    /// cloud that Wye runs in be out of reach.
     #[test]
     fn others_are_asked_before_a_start_and_not_for_a_look() {
         let dir = wye_testkit::TempDir::new("service-asks");

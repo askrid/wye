@@ -1,11 +1,12 @@
-//! Small requests of Wye's own: to a gateway, to what `wye check` checks, and
-//! to the identity providers that publish their keys.
+//! Small requests of Wye's own: to a gateway, to what `wye check` checks, to
+//! the identity providers that publish their keys, and to the cloud that Wye
+//! runs in, for a key.
 
 use std::{error::Error, sync::Arc, time::Duration};
 
 use bytes::Bytes;
-use http::{HeaderValue, Method, Response, Uri, header::CONTENT_LENGTH, request};
-use http_body_util::{BodyExt, Empty, LengthLimitError, Limited};
+use http::{HeaderValue, Method, Response, StatusCode, Uri, header::CONTENT_LENGTH, request};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper_rustls::HttpsConnector;
 use hyper_util::{
     client::legacy::{Client, connect::HttpConnector},
@@ -21,10 +22,12 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 /// The longest answer that is read. Those that count here have a few KB.
 const MAX_ANSWER_BYTES: usize = 1024 * 1024;
 
-/// An HTTP and HTTPS client for requests without a body, built once for any
-/// number of them.
+/// How many characters of a server's own words an error repeats.
+const MOST_SAID: usize = 500;
+
+/// An HTTP and HTTPS client, built once for any number of requests.
 pub(crate) struct Fetcher {
-    client: Client<HttpsConnector<ViaProxy<HttpConnector>>, Empty<Bytes>>,
+    client: Client<HttpsConnector<ViaProxy<HttpConnector>>, Full<Bytes>>,
     proxy: Option<Arc<Proxy>>,
 }
 
@@ -47,11 +50,40 @@ impl Fetcher {
         self.proxy.as_deref().filter(|proxy| proxy.leads_to(uri))
     }
 
+    /// The body of a 200 to `request`. An error names the address, and says
+    /// what the server said instead, unless that's a page for a browser.
+    pub(crate) async fn read(&self, request: request::Builder) -> Result<Bytes, String> {
+        let address = request.uri_ref().map(Uri::to_string).unwrap_or_default();
+        let answer = self.fetch(request).await;
+        let answer = answer.map_err(|why| format!("{address}: {why}"))?;
+        if answer.status() == StatusCode::OK {
+            return Ok(answer.into_body());
+        }
+        let mut why = format!("{address} answered {}", answer.status().as_u16());
+        let said = String::from_utf8_lossy(answer.body());
+        let said = said.trim();
+        if !said.is_empty() && !said.starts_with('<') {
+            why.push_str(": ");
+            why.extend(said.chars().take(MOST_SAID));
+        }
+        Err(why)
+    }
+
+    /// The answer to `request`, which has no body.
+    pub(crate) async fn fetch(&self, request: request::Builder) -> Result<Response<Bytes>, String> {
+        self.send(request, Bytes::new()).await
+    }
+
     /// The answer to `request`, read to its end within [`TIMEOUT`]; else why
     /// there is none. A redirect is an answer too.
-    pub(crate) async fn fetch(&self, request: request::Builder) -> Result<Response<Bytes>, String> {
-        let mut request = request.body(Empty::new()).map_err(|e| e.to_string())?;
-        if request.method() == Method::POST {
+    pub(crate) async fn send(
+        &self,
+        request: request::Builder,
+        body: Bytes,
+    ) -> Result<Response<Bytes>, String> {
+        let without_body = body.is_empty();
+        let mut request = request.body(Full::new(body)).map_err(|e| e.to_string())?;
+        if without_body && request.method() == Method::POST {
             // Without it some servers answer 411, whatever the path.
             let none = HeaderValue::from_static("0");
             request.headers_mut().insert(CONTENT_LENGTH, none);

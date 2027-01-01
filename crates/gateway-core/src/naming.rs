@@ -84,7 +84,8 @@ fn at_vertex(wanted: &Wanted, name: &str) -> Naming {
         } else {
             ":rawPredict"
         };
-        let path = [VERTEX_MODELS, "/", &segment(name), method].concat();
+        // The caller chose the name, but not the rest of the address.
+        let path = [VERTEX_MODELS, "/", &escaped(name), method].concat();
         (version, path)
     };
     Naming {
@@ -125,11 +126,11 @@ fn version(header: Option<&HeaderValue>) -> &str {
         .unwrap_or("vertex-2023-10-16")
 }
 
-/// `name` as one segment of a path. The caller chose it, and could otherwise
-/// choose the rest of the address too.
-fn segment(name: &str) -> String {
-    let mut out = String::with_capacity(name.len());
-    for &b in name.as_bytes() {
+/// `text` as one part of an address, where it changes nothing else. All but
+/// letters, digits and `-._~@` are written like `%2F`, which is a slash.
+pub fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for &b in text.as_bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'@') {
             out.push(char::from(b));
         } else {
@@ -276,7 +277,7 @@ mod tests {
             ("a%2Fb;c d", "a%252Fb%3Bc%20d"),
             ("é\n", "%C3%A9%0A"),
         ] {
-            assert_eq!(segment(name), there);
+            assert_eq!(escaped(name), there);
         }
     }
 }

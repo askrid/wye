@@ -188,6 +188,19 @@ pub(crate) fn is_googles(host: &str) -> bool {
     host.ends_with(".googleapis.com")
 }
 
+/// The service of AWS at `host` and its region, if it takes short-term keys:
+/// `bedrock` and `us-west-2` for `bedrock-runtime.us-west-2.amazonaws.com`.
+pub(crate) fn aws_service(host: &str) -> Option<(&'static str, &str)> {
+    let (name, rest) = host.split_once('.')?;
+    let (region, domain) = rest.split_once('.')?;
+    let service = match name {
+        "bedrock-runtime" | "bedrock-runtime-fips" | "bedrock-mantle" => "bedrock",
+        "aws-external-anthropic" => "aws-external-anthropic",
+        _ => return None,
+    };
+    matches!(domain, "amazonaws.com" | "api.aws").then_some((service, region))
+}
+
 /// What an upstream puts in front of a model's name, for a provider that has
 /// the model under a longer one: `anthropic.`, `us.anthropic.`, `openai/`.
 #[derive(Debug, Clone, PartialEq, Eq)]

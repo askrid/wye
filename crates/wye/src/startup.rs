@@ -18,6 +18,7 @@ use http::{HeaderMap, HeaderValue};
 
 use crate::{auth::LiveVerifier, proxy::Proxy};
 
+mod aws;
 mod certificate;
 mod command;
 mod google;
@@ -45,8 +46,8 @@ pub enum StartupError {
         path: PathBuf,
         reason: String,
     },
-    /// A command printed no secret, or Google's metadata server gave none, by
-    /// the setting that it's for.
+    /// A command printed no secret, or the cloud that Wye runs in gave none,
+    /// by the setting that it's for.
     NoSecret { what: &'static str, reason: String },
     /// The OTLP headers are not `key=value,...`.
     InvalidOtlpHeaders,
@@ -267,7 +268,7 @@ fn secret_files(config: &Config) -> impl Iterator<Item = (&'static str, &PathBuf
         .into_iter()
         .filter_map(|(what, secret)| match secret {
             Secret::File(path) => Some((what, path)),
-            Secret::Env(_) | Secret::Command { .. } | Secret::GoogleAccount => None,
+            _ => None,
         })
         .chain(certificate.map(|certificate| ("server.key_file", &certificate.key_file)))
 }
@@ -298,7 +299,7 @@ pub(crate) fn env_secrets(config: &Config) -> Vec<String> {
         .into_iter()
         .filter_map(|(_, secret)| match secret {
             Secret::Env(name) => Some(name.clone()),
-            Secret::File(_) | Secret::Command { .. } | Secret::GoogleAccount => None,
+            _ => None,
         })
         .collect();
     names.sort();
@@ -355,13 +356,13 @@ pub(crate) fn otlp_headers(
 }
 
 /// Whether [`Resources::resolve`] depends on more than files: on a command,
-/// which could ask for a password, or on Google's metadata server or an
+/// which could ask for a password, or on the cloud that Wye runs in or an
 /// identity provider, which could be out of reach. `wye status` waits for none
 /// of them.
 pub(crate) fn asks_others(config: &Config) -> bool {
     let mut providers = config.auth.iter().flat_map(|auth| &auth.identity_providers);
     let mut secrets = secrets(config).into_iter();
-    secrets.any(|(_, secret)| matches!(secret, Secret::Command { .. } | Secret::GoogleAccount))
+    secrets.any(|(_, secret)| !matches!(secret, Secret::Env(_) | Secret::File(_)))
         || providers.any(|provider| matches!(provider.keys, KeySource::Published(_)))
 }
 

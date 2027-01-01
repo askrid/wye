@@ -603,6 +603,68 @@ fn in_google_cloud_an_entry_needs_no_key() {
     );
 }
 
+/// A machine at AWS can have a role, whose keys go only to the services there
+/// that take them.
+#[test]
+fn at_aws_an_entry_needs_no_key() {
+    let entry = |rest: &str, provider: &str, host: &str| {
+        Config::from_toml_str(&format!(
+            "{rest}[[upstreams]]\nprovider = \"{provider}\"\nbase_url = \"https://{host}/x\"\n\
+             workspace_id = \"wrkspc_1\"\n"
+        ))
+    };
+    for rest in ["", TOKEN] {
+        for (provider, host, service, region) in [
+            (
+                "bedrock",
+                "bedrock-runtime.us-west-2.amazonaws.com",
+                "bedrock",
+                "us-west-2",
+            ),
+            (
+                "bedrock",
+                "bedrock-runtime-fips.us-gov-west-1.amazonaws.com",
+                "bedrock",
+                "us-gov-west-1",
+            ),
+            (
+                "bedrock",
+                "bedrock-mantle.us-east-1.api.aws",
+                "bedrock",
+                "us-east-1",
+            ),
+            (
+                "claude-platform-aws",
+                "aws-external-anthropic.eu-central-1.api.aws",
+                "aws-external-anthropic",
+                "eu-central-1",
+            ),
+        ] {
+            let config = entry(rest, provider, host).unwrap();
+            let key = &anthropic(&config).upstreams()[0].provider_key;
+            let role = Secret::AwsRole {
+                service,
+                region: region.to_owned(),
+            };
+            assert_eq!(role.every(), Some(Duration::from_secs(180)));
+            assert_eq!(key, &ProviderKey::Secret(role), "{host}");
+            assert_eq!(key.to_string(), "this machine's role at AWS");
+        }
+        for host in [
+            // Those of a VPC and of another service, and a name that only
+            // looks like one of AWS's.
+            "vpce-1-2.bedrock-runtime.us-west-2.vpce.amazonaws.com",
+            "s3.us-west-2.amazonaws.com",
+            "bedrock-runtime.us-west-2.amazonaws.com.example",
+            "bedrock-runtime.amazonaws.com",
+        ] {
+            let error = entry(rest, "bedrock", host).unwrap_err();
+            let start = "upstreams \"bedrock\": set provider_key to";
+            assert!(error.to_string().starts_with(start), "{host}: {error}");
+        }
+    }
+}
+
 /// Each has its own rules for the address, and for where a key goes.
 #[test]
 fn an_address_in_a_cloud_names_its_region_or_project() {

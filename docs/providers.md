@@ -125,7 +125,7 @@ provider_key = { command = "security find-generic-password -s wye-claude -w" }
 
 With `-w` alone, the first command asks for the key instead, but keeps only 128 characters of it, and OpenAI's keys are longer. On Linux, [`secret-tool`](https://manpages.debian.org/bookworm/libsecret-tools/secret-tool.1.en.html) reads the keyring of your desktop, though I haven't tried it with Wye.
 
-Some keys end after a while. For those, `every` says how often Wye runs the command again, and the gateway goes on with the new key. AWS has [a Python package](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys-generate.html#api-keys-generate-short-term) that makes a key for Bedrock from your AWS credentials. I've tried this with made-up credentials and a stand-in for Bedrock, not with a real account yet:
+Some keys end after a while. For those, `every` says how often Wye runs the command again, and the gateway goes on with the new key. AWS has [a Python package](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys-generate.html#api-keys-generate-short-term) that makes a key for Bedrock from the AWS credentials on your machine. I've tried this with made-up credentials and a stand-in for Bedrock, not with a real account yet:
 
 ```toml wye.toml
 [[upstreams]]
@@ -141,9 +141,9 @@ from aws_bedrock_token_generator import provide_token
 print(provide_token(region="us-west-2"))
 ```
 
-[Another package](https://github.com/aws/token-generator-for-aws-external-anthropic-python) makes keys for Claude Platform on AWS. Such a key ends together with the credentials it was made from. AWS gives a machine its next credentials [at least five minutes](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instance-metadata-security-credentials.html) before the old ones end, so a new key every four minutes is always in time.
+[Another package](https://github.com/aws/token-generator-for-aws-external-anthropic-python) makes keys for Claude Platform on AWS. Such a key ends together with the credentials it was made from, so a new one every four minutes is in time. If Wye itself runs at AWS, it [needs no command](#claude-on-aws) for this.
 
-The command runs in `sh`, in the folder of the config, and has a minute to end. Wye looks for programs in `/usr/local/bin`, `/opt/homebrew/bin` and the system's own folders, so any other needs its whole path, like the Python above. A gateway in the background doesn't have your shell's variables, so write those that the command needs in front of it, as in `AWS_PROFILE=work`. The container image has no shell, so a key there comes from a variable or a file, or [from Google Cloud](#claude-on-google-cloud).
+The command runs in `sh`, in the folder of the config, and has a minute to end. Wye looks for programs in `/usr/local/bin`, `/opt/homebrew/bin` and the system's own folders, so any other needs its whole path, like the Python above. A gateway in the background doesn't have your shell's variables, so write those that the command needs in front of it, as in `AWS_PROFILE=work`. The container image has no shell, so a key there comes from a variable or a file, or from the cloud it runs in, [AWS](#claude-on-aws) or [Google's](#claude-on-google-cloud).
 
 If the command fails while the gateway runs, the old key stays in use and Wye tries again after a minute. The gateway's messages say why. `wye check` runs the command too, and tells you whether it printed a key. Wye 0.2 takes a key only from a variable or a file.
 
@@ -162,6 +162,21 @@ headers = { cf-aig-authorization = { env = "CF_AIG_AUTHORIZATION" } }
 The variable holds the whole value, which is the word `Bearer`, a space and the token. I know this gateway only from its documentation and haven't tried it with Wye yet.
 
 A value that isn't secret can stand in the config itself, as in `headers = { x-team = "search" }`. A secret can also come from a file or [a command](#a-key-from-a-command), as a key does. If a caller sends a header of the same name, the one in the config replaces it. Some headers differ from request to request, such as `host` and `anthropic-beta`, so Wye doesn't let a config set them. Wye 0.2 has no `headers`.
+
+## Claude on AWS
+
+AWS has Claude in two services, [Bedrock](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-messages-api.html), which Amazon runs, and [Claude Platform on AWS](https://platform.claude.com/docs/en/build-with-claude/claude-platform-on-aws), which Anthropic runs. Both take an API key from the AWS Console, or a short-term one that [a command](#a-key-from-a-command) makes. If Wye itself runs at AWS, leave `provider_key` out, and Wye makes its keys from the role of its machine:
+
+```toml wye.toml
+[[upstreams]]
+provider = "bedrock"
+base_url = "https://bedrock-runtime.us-west-2.amazonaws.com/anthropic"
+model_prefix = "us.anthropic."
+```
+
+I've tried this only with stand-ins so far. For the same credentials, Wye's signature is the one that AWS's own packages make. The role can be that of an EC2 instance, of a task on ECS or Fargate, or of a pod on EKS, by Pod Identity or IRSA. Such a key ends after 12 hours at most, and Wye makes the next one after three minutes. No command runs for this, so the container image can do it too.
+
+Besides [the permissions for the models](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-prereq.html), the role needs [`bedrock:CallWithBearerToken`](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys-permissions.html). For an address with `bedrock-mantle`, it needs `bedrock-mantle:CreateInference` and `bedrock-mantle:CallWithBearerToken` instead. If Wye runs in a container on an EC2 instance, set the instance's [hop limit](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instancedata-data-retrieval.md#imds-considerations) to 2, or the role's credentials don't reach the container.
 
 ## Claude on Google Cloud
 
@@ -212,8 +227,8 @@ I tried this with [mitmproxy](https://mitmproxy.org), but I don't work behind a 
 
 - `anthropic` is Anthropic, or with a `base_url` any service that has its API. Wye sends the key as `x-api-key`, and a short-lived access token as `Authorization: Bearer`. If your key isn't tied to a workspace, set `workspace_id`, which Wye 0.2 doesn't have here. In 0.2, an entry without `provider` is this one.
 - `openai` is OpenAI, or with a `base_url` any service that has its Responses or Chat Completions API. Wye sends the key as `Authorization: Bearer`.
-- `claude-platform-aws` needs the address with your region, a workspace id, and an API key from the AWS Console. AWS also has short-term keys, which end after 12 hours at most. [A command](#a-key-from-a-command) can make them from your AWS credentials.
-- `bedrock` takes a Bedrock API key, which can also [come from your AWS credentials](#a-key-from-a-command), and one of two addresses. AWS [recommends](https://docs.aws.amazon.com/bedrock/latest/userguide/endpoints.html) `https://bedrock-runtime.<region>.amazonaws.com/anthropic`. A model's name says there where it may run, so set `model_prefix = "us.anthropic."` for the US, or `"global.anthropic."` for anywhere. `https://bedrock-mantle.<region>.api.aws/anthropic` needs no `model_prefix`, but [doesn't have](https://docs.aws.amazon.com/bedrock/latest/userguide/models-endpoint-availability.html) Opus 5.6, Sonnet 5.6 and Fable 5.2. Wye 0.2 can use only this address. [Neither has](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-5.html) web search, web fetch or code execution.
+- `claude-platform-aws` is Claude Platform on AWS, where Anthropic runs [Claude on AWS](#claude-on-aws). It needs the address with your region and a workspace id.
+- `bedrock` is Amazon's [Claude on AWS](#claude-on-aws), at one of two addresses. AWS [recommends](https://docs.aws.amazon.com/bedrock/latest/userguide/endpoints.html) `https://bedrock-runtime.<region>.amazonaws.com/anthropic`. A model's name says there where it may run, so set `model_prefix = "us.anthropic."` for the US, or `"global.anthropic."` for anywhere. `https://bedrock-mantle.<region>.api.aws/anthropic` needs no `model_prefix`, but [doesn't have](https://docs.aws.amazon.com/bedrock/latest/userguide/models-endpoint-availability.html) Opus 5.6, Sonnet 5.6 and Fable 5.2. Wye 0.2 can use only this address. [Neither has](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-5.html) web search, web fetch or code execution.
 - `vertex` is Vertex AI, where Google runs [Claude on Google Cloud](#claude-on-google-cloud). It takes an access token of Google's.
 
 I haven't yet run Claude Platform on AWS, Bedrock or Vertex AI against the real services. Azure, and the service that Anthropic runs on Google Cloud, I know only from their documentation. With Ollama, I've had answers from a small model in Claude Code, Codex, Goose and Aider. At OpenRouter, Groq, Google's Gemini API and ten more I've only run `wye check`, which found the address right.

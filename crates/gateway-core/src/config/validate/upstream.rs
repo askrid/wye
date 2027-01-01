@@ -12,7 +12,10 @@ use serde::{
 
 use super::*;
 use crate::{
-    config::{secret::NEXT_GOOGLE_TOKEN, upstream::is_googles},
+    config::{
+        secret::NEXT_OWN_KEY,
+        upstream::{aws_service, is_googles},
+    },
     route::{MAX_UPSTREAMS, MAX_WEIGHT, share_a_model},
 };
 
@@ -410,7 +413,7 @@ fn validate_upstream(
             if let Secret::Command { every, .. } = &mut secret
                 && googles_token
             {
-                every.get_or_insert(NEXT_GOOGLE_TOKEN);
+                every.get_or_insert(NEXT_OWN_KEY);
             }
             ProviderKey::Secret(secret)
         }
@@ -426,6 +429,13 @@ fn validate_upstream(
         // In Google Cloud, the gateway's machine has an account of its own.
         None if googles_token && is_googles(authority.host()) => {
             ProviderKey::Secret(Secret::GoogleAccount)
+        }
+        // At AWS, it has a role.
+        None if let Some((service, region)) = aws_service(authority.host()) => {
+            ProviderKey::Secret(Secret::AwsRole {
+                service,
+                region: region.to_owned(),
+            })
         }
         // At the provider's own address, the key that its SDK would send, or
         // the login or key that the caller has for it.
