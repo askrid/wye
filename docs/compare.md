@@ -8,7 +8,7 @@ Wye leaves out a great deal that other gateways have, so for many teams one of t
 - For budgets, rate limits and filters there is [agentgateway](https://agentgateway.dev), which also handles MCP, A2A and Kubernetes' Gateway API. It is written in Rust as well, and of all these it is the closest to Wye. [Bifrost](https://github.com/maximhq/bifrost) has budgets and rate limits too, with a web page to set them.
 - If your team only uses Claude Code on Anthropic's API, everyone can sign in with a [Claude Console](https://platform.claude.com) account. Each person then has a key of their own, and you can set [a monthly limit for each of them](https://platform.claude.com/docs/en/manage-claude/workspaces#claude-code-workspace). You don't have to run anything for this either.
 - If people should sign in to Claude Code with their company accounts, [Anthropic's own gateway](https://code.claude.com/docs/en/claude-apps-gateway) is part of the `claude` program and is tested with each release. It can cap what each developer spends per day, week or month. It needs a PostgreSQL database.
-- To see only your own numbers, you don't need a gateway. [ccusage](https://github.com/ryoppippi/ccusage) adds up the logs that Claude Code already writes.
+- To see only your own numbers, you don't need a gateway. [ccusage](https://github.com/ccusage/ccusage) adds up the logs that Claude Code already writes.
 - With one app on one provider, you may not need a gateway either.
 
 ## When to use Wye
