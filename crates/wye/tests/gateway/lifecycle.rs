@@ -174,9 +174,7 @@ async fn a_connection_serves_requests_ten_minutes_apart() {
     let request = b"GET /healthz HTTP/1.1\r\nhost: localhost\r\n\r\n";
     let mut client = h.raw(request).await;
     assert_ne!(client.read(&mut [0; 512]).await.unwrap(), 0);
-    tokio::time::pause();
-    tokio::time::advance(Duration::from_secs(600)).await;
-    tokio::time::resume();
+    let_pass(Duration::from_secs(600)).await;
     client.write_all(request).await.unwrap();
     assert_ne!(client.read(&mut [0; 512]).await.unwrap(), 0, "closed");
 }

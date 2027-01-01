@@ -56,6 +56,15 @@ pub(crate) async fn assert_quiet<T: std::fmt::Debug>(rx: &mut mpsc::Receiver<T>,
     }
 }
 
+/// Moves the clock on by `time`. A test that left it paused would fail now and
+/// then, since a paused clock runs ahead of what's still on its way through a
+/// socket.
+pub(crate) async fn let_pass(time: Duration) {
+    tokio::time::pause();
+    tokio::time::advance(time).await;
+    tokio::time::resume();
+}
+
 /// A gateway serving on a loopback port in this process, in front of a mock
 /// upstream, with a client and the usage log's reading end.
 pub(crate) struct Harness {

@@ -157,17 +157,14 @@ async fn connections_that_ask_nothing_are_few_and_short() {
     drop(idle.pop());
     waiting.await;
 
-    tokio::time::pause();
-    let ten_seconds = Duration::from_secs(10);
-    let start = tokio::time::Instant::now();
-    let mut said = Vec::new();
+    let_pass(Duration::from_secs(5)).await;
+    let first = tokio::time::timeout(QUIET, idle[0].read_u8()).await;
+    assert!(first.is_err(), "closed after five seconds");
+    let_pass(Duration::from_secs(5)).await;
     for mut stream in idle {
-        tokio::time::timeout(ten_seconds, stream.read_to_end(&mut said))
-            .await
-            .expect("closed within ten seconds")
-            .unwrap();
+        let closed = tokio::time::timeout(WAIT, stream.read_to_end(&mut Vec::new())).await;
+        closed.expect("open after ten seconds").unwrap();
     }
-    assert!(start.elapsed() > ten_seconds / 2, "{:?}", start.elapsed());
 }
 
 /// The first message is where one learns the address, and `wye status` too.

@@ -71,6 +71,10 @@ mod tests {
         let mut client = TcpStream::connect(address).await.unwrap();
         client.write_all(bytes).await.unwrap();
         let (stream, _) = listener.accept().await.unwrap();
+        // The paused clock would run ahead of bytes that are still on their way.
+        if !bytes.is_empty() {
+            stream.peek(&mut [0]).await.unwrap();
+        }
         let started = Instant::now();
         (open(stream, https).await, started.elapsed().as_secs())
     }
