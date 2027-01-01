@@ -347,6 +347,7 @@ mod tests {
             (format!("```\n{line}\n```\n"), true),
             (format!("```bash\n{line}\n```\n\n{line}\n"), false),
             (format!("```console\n{line}\n```\n"), false),
+            (format!("```promql\n{line}\n```\n"), false),
             (format!("1. One:\n\n   ```toml\n{line}\n   ```\n"), true),
             (format!("```toml\n{}\n```\n{line}", &line[1..]), false),
         ] {

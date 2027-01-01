@@ -31,10 +31,10 @@ pub fn block(info: &str, text: &str) -> String {
 const PROMPT: &str = "$ ";
 
 /// Whether lines of code in the language `info` begins with wrap: commands,
-/// and what a terminal shows. A file is laid out by its author and scrolls,
-/// also when it is a script (`sh`).
+/// queries, and what a terminal shows. A file is laid out by its author and
+/// scrolls, also when it is a script (`sh`).
 pub fn wraps(info: &str) -> bool {
-    matches!(info.split(' ').next(), Some("bash" | "console"))
+    matches!(info.split(' ').next(), Some("bash" | "console" | "promql"))
 }
 
 /// The text of a block of code, as HTML.
