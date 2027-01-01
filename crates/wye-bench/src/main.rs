@@ -43,6 +43,7 @@
 //! - `WYE_BENCH_GATEWAY_CPUS`: the CPUs a gateway may use, such as
 //!   `0-3,8-11` (Linux)
 //! - `WYE_BENCH_GATEWAY_LOG`: keeps each gateway's output beside its config
+//!   (of Wye's, only what it writes to stderr)
 //! - `WYE_BENCH_GATEWAY_THREADS`: the gateway's threads in `load --scenario
 //!   capacity`, 1 if not set
 //! - `WYE_BENCH_EVENT_BYTES`: the size of an event in `load --scenario

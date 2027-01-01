@@ -144,12 +144,17 @@ impl GatewayProcess {
         };
         let launch = Launch::new(gateway, &setup).await;
 
-        // `WYE_BENCH_GATEWAY_LOG=1` keeps each gateway's output next to its config.
+        // `WYE_BENCH_GATEWAY_LOG=1` keeps each gateway's output next to its
+        // config, except for Wye's stdout, which is its usage log.
         let (stdout, stderr) = match std::env::var_os("WYE_BENCH_GATEWAY_LOG") {
             Some(_) => {
                 let log = dir.join(format!("bench-{name}-{}.log", gateway.name()));
                 let file = std::fs::File::create(log).unwrap();
-                (Stdio::from(file.try_clone().unwrap()), Stdio::from(file))
+                let stdout = match gateway {
+                    Gateway::Wye(..) => Stdio::null(),
+                    _ => Stdio::from(file.try_clone().unwrap()),
+                };
+                (stdout, Stdio::from(file))
             }
             None => (Stdio::null(), Stdio::null()),
         };

@@ -77,6 +77,6 @@ After the build it takes about three minutes, and the numbers are only good if n
 
 `--agentgateway`, `--bifrost`, `--krakend` and `--litellm` each add another gateway and take the path of its program. `--litellm-rust` takes the same program as `--litellm` and turns on its Rust server. Everything runs three times, and the result has the medians. For a quick first look there is `--repeat 1`.
 
-To reproduce the table at the top, [`run.sh`](../bench/reference/run.sh) starts a fresh AWS machine, runs all the gateways on it, copies the results and deletes the machine, for about $0.40. The table has the median of three such runs. The comment at the top of the script lists what it needs.
+To reproduce the table at the top, [`run.sh --commit 7a83fae`](../bench/reference/run.sh) starts a fresh AWS machine, runs the versions in the table on it, copies the results and deletes the machine, for about $0.40. The table has the median of three such runs. The comment at the top of the script lists what it needs.
 
 GitHub runs the same program after each push that changes how Wye handles a request, and compares it with the last release. If Wye got slower or heavier by more than a set margin, I fix that before the next release, or a commit says why it is worth it.

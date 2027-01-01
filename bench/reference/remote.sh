@@ -29,28 +29,24 @@ out=$work/out
 # load generator more room.
 gateway_cores=2
 
-# Pinned downloads: version, URL, and SHA-256. Where the project publishes a
-# checksum it is the published one; Bifrost published none before v2.3.3, so
-# its checksum is the one first downloaded (2026-11-05).
+# Pinned downloads: version, URL, and the SHA-256 that the project publishes.
 rustup_url=https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init
 rustup_sha256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
 # AWS publishes a PGP signature, no checksum: hashed at first download.
 awscli_url=https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.37.12.zip
 awscli_sha256=e6d3c672fb36ed4b12c354c39a993eee2b34da1437cafb10bac4480840cfa83f
-bifrost_version=v2.3.2
-bifrost_url=https://downloads.getmaxim.ai/bifrost/v2.3.2/linux/amd64/bifrost-http
-bifrost_sha256=29ba0456fdad1e4eeaadec36ca6034dd6a77c335882aad91a5e20fff26673d15
-# The release build of 26f5aeb, the commit earlier comparisons built from
-# source: release profile (fat LTO, one codegen unit), default features
-# (jemalloc), musl.
-agentgateway_version=v1.7.0
-agentgateway_url=https://github.com/agentgateway/agentgateway/releases/download/v1.7.0/agentgateway-linux-amd64
-agentgateway_sha256=1b2fc01a2de29ca113bbb6258b5cae7b1eb3c724071c09d687a449132f2f42f8
-krakend_version=3.0.1
-krakend_url=https://github.com/krakend/krakend-ce/releases/download/v3.0.1/krakend_3.0.1_amd64_generic-linux.tar.gz
-krakend_sha256=81bdbc9fd9a66dcd7d481b87f39bc2c975e9d67165aaa2e95c8705fe0155b2e2
-# Its dependencies are pinned by hash in the lock file.
-litellm_version=1.105.0
+bifrost_version=v2.10.0
+bifrost_url=https://downloads.getmaxim.ai/bifrost/v2.10.0/linux/amd64/bifrost-http
+bifrost_sha256=7de0babab3ef8b79260cf9475ed4530cfe25005ecc3379c77d711160d0ddc494
+agentgateway_version=v1.9.0
+agentgateway_url=https://github.com/agentgateway/agentgateway/releases/download/v1.9.0/agentgateway-linux-amd64
+agentgateway_sha256=7116cbf0095f142ed3c614aea80fb6738c917097038282fc30b0e30654d7c72c
+krakend_version=3.0.8
+krakend_url=https://github.com/krakend/krakend-ce/releases/download/v3.0.8/krakend_3.0.8_amd64_generic-linux.tar.gz
+krakend_sha256=61e5c6dea86099545d52f76b114f63f37ad07218d39c4d0277efa0a4094a2a28
+# Its dependencies are pinned by hash in the lock file, its Rust server among
+# them.
+litellm_version=1.116.0
 
 mkdir -p "$out"
 exec > >(tee -a "$out/remote.log") 2>&1
@@ -181,13 +177,31 @@ PY
 cat "$out/system.json"
 
 step "benchmark"
-export WYE_BENCH_GATEWAY_CPUS=$gateway_cpus
-# The metric tables (Wye against each competitor) go to table.txt; phase
-# durations stay in the log. Each gateway's configuration is written next to
-# results.json.
-taskset -c "$client_cpus" target/release/wye-bench run \
-  --wye target/release/wye --out "$out/results.json" --repeat 3 \
-  --wye-alloc target/alloc/release/wye \
+export WYE_BENCH_GATEWAY_CPUS=$gateway_cpus WYE_BENCH_GATEWAY_LOG=1
+# bench <folder> <flag>...: the metric tables (Wye against each competitor) go
+# to the folder's table.txt; phase durations stay in the log. Each gateway's
+# configuration is written next to results.json.
+bench() {
+  mkdir -p "$1"
+  taskset -c "$client_cpus" target/release/wye-bench run \
+    --wye target/release/wye --out "$1/results.json" "${@:2}" > "$1/table.txt"
+}
+bench "$out" --repeat 3 --wye-alloc target/alloc/release/wye \
   --bifrost "$bin/bifrost-http" --agentgateway "$bin/agentgateway" \
-  --litellm "$work/litellm/bin/litellm" --krakend "$bin/krakend" > "$out/table.txt"
+  --litellm "$work/litellm/bin/litellm" --litellm-rust "$work/litellm/bin/litellm" \
+  --krakend "$bin/krakend"
+# Once more with a setting that LiteLLM leaves off: many streams at once get
+# faster with it, and they fail next to clients that stopped reading.
+LITELLM_HTTP2=true bench "$out/litellm-http2" --repeat 1 \
+  --litellm-rust "$work/litellm/bin/litellm"
+
+step "what the gateways wrote"
+# The number of lines and the most frequent ones: a gateway that logs an
+# error for every request isn't measured at its best.
+for log in "$out"/bench-*.log "$out"/litellm-http2/bench-*.log; do
+  echo "== ${log#"$out"/}: $(wc -l < "$log") lines"
+  sort "$log" | uniq -c | sort -rn | sed -n 1,15p
+  rm "$log"
+done > "$out/gateway-logs.txt"
+grep '^==' "$out/gateway-logs.txt"
 step "done"
