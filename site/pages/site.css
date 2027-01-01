@@ -99,6 +99,9 @@ i { font-style: normal; }
 .code p { margin: 0; padding: 0.8rem 1rem 0; color: var(--quiet); font: var(--small)/1.6 var(--mono); }
 .code p ~ pre { grid-row: 2; padding-top: 0.3rem; }
 pre { margin: 0; padding: 0.8rem 1rem 0.9rem; overflow-x: auto; font-size: var(--small); line-height: 1.6; }
+/* Safari's code font is wider than the others'. A character takes as much
+   room in all of them, so the 79 that a line may have (docs.rs) always fit. */
+pre, .code p { font-size-adjust: ch-width 0.6; }
 /* Commands to run wrap, each line under itself. */
 .run { white-space: pre-wrap; }
 .run > span { display: block; padding-left: 3ch; text-indent: -3ch; }
