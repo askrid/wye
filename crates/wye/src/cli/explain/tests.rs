@@ -772,7 +772,7 @@ fn request_headers_take_curls_form() {
     let headers = request_headers(&lines).unwrap();
     assert_eq!(headers["origin"], "http://evil.example");
     assert_eq!(headers["x-a"], "b");
-    assert_eq!(session_id(&headers).unwrap(), "s-1");
+    assert_eq!(headers["x-session-id"], "s-1");
     assert!(request_headers(&["no colon"]).is_err());
     assert!(request_headers(&["bad name: x"]).is_err());
 }

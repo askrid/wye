@@ -35,7 +35,7 @@ use crate::{
     auth::token_from,
     proxy::Proxy,
     startup,
-    usage_log::session_id,
+    usage_log::AgentHeaders,
     utc::{self, readable},
 };
 
@@ -610,7 +610,8 @@ pub fn explain(
         let path = path.split_once('?').map_or(path, |(path, _)| path);
         let endpoint = out.endpoint(path, headers)?;
         let Endpoint { api, kind, .. } = endpoint;
-        let session = session_id(headers).map(HeaderValue::as_bytes);
+        let agent = AgentHeaders::from_headers(headers);
+        let session = agent.session_id.as_ref().map(HeaderValue::as_bytes);
         let headers = with_host(headers, config.server.listen);
         let identity = out.token(config, caller, &headers, now)?;
         let identity = identity.as_ref();

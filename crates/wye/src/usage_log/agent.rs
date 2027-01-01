@@ -60,6 +60,8 @@ const ORIGINATOR: HeaderName = HeaderName::from_static("originator");
 pub(crate) struct AgentHeaders {
     /// The whole `User-Agent`; the record keeps its first word.
     pub(super) user_agent: Option<HeaderValue>,
+    /// The session the request belongs to, from the first of [`SESSION_IDS`].
+    pub(crate) session_id: Option<HeaderValue>,
     pub(super) request_class: Option<RequestClass>,
     pub(super) compaction: Option<Compaction>,
     /// The first main-conversation request after a compaction
@@ -72,11 +74,6 @@ pub(crate) struct AgentHeaders {
     pub(super) prev_tool_durations: Option<HeaderValue>,
 }
 
-/// The session a request belongs to, from the first of [`SESSION_IDS`].
-pub(crate) fn session_id(headers: &HeaderMap) -> Option<&HeaderValue> {
-    SESSION_IDS.iter().find_map(|name| value(headers, name))
-}
-
 /// A header's value, unless it is empty: Grok Build sends its session header
 /// without one when it asks for a session's title.
 fn value<'h>(headers: &'h HeaderMap, name: &HeaderName) -> Option<&'h HeaderValue> {
@@ -84,40 +81,50 @@ fn value<'h>(headers: &'h HeaderMap, name: &HeaderName) -> Option<&'h HeaderValu
 }
 
 impl AgentHeaders {
-    /// Reads the names of every agent, on every API. No agent sends another's,
-    /// so at most one of the alternatives for a field has a value.
+    /// Reads the headers of every agent, on every API. Claude Code always
+    /// sends its session, and Codex its `originator`. Without them, their
+    /// other headers aren't looked up: each lookup hashes the name, and most
+    /// would find nothing.
     pub(crate) fn from_headers(headers: &HeaderMap) -> Self {
         let get = |name: HeaderName| value(headers, &name);
         let bytes = HeaderValue::as_bytes;
-        let codex_subagent = get(CODEX_SUBAGENT);
-        let is_codex = || {
-            get(ORIGINATOR)
-                .and_then(|name| bytes(name).get(..5))
-                .is_some_and(|name| name.eq_ignore_ascii_case(b"codex"))
-        };
-        let parent_session = get(PARENT_SESSION_ID);
-        Self {
+        let session = SESSION_IDS
+            .iter()
+            .find_map(|name| Some((name, value(headers, name)?)));
+        let named_by = |name: HeaderName| session.is_some_and(|(found, _)| *found == name);
+        let mut read = Self {
             user_agent: get(USER_AGENT).cloned(),
-            request_class: RequestClass::parse(get(REQUEST_CLASS).map(bytes))
-                .or_else(|| {
-                    RequestClass::from_codex_subagent(codex_subagent.map(bytes), is_codex())
-                })
-                .or(parent_session.map(|_| RequestClass::Subagent)),
-            compaction: Compaction::parse(get(COMPACTION).map(bytes)),
-            after_compaction: Compaction::parse(get(CONTEXT_COMPACTED).map(bytes)),
-            agent_id: get(AGENT_ID)
-                .or_else(|| get(CODEX_THREAD_ID))
-                .or_else(|| {
-                    parent_session.and_then(|_| get(OPENCODE_SESSION_ID).or(get(SESSION_ID)))
-                })
-                .cloned(),
-            parent_agent_id: get(PARENT_AGENT_ID)
-                .or_else(|| get(CODEX_PARENT_THREAD_ID))
-                .cloned(),
-            agent_type: get(AGENT_TYPE).or(codex_subagent).cloned(),
-            prompt_id: get(PROMPT_ID).cloned(),
-            prev_tool_durations: get(PREV_TOOL_DURATIONS).cloned(),
+            session_id: session.map(|(_, id)| id.clone()),
+            ..Self::default()
+        };
+        if named_by(CLAUDE_CODE_SESSION_ID) {
+            let compaction = |name| get(name).map(|cause| Compaction::parse(bytes(cause)));
+            read.request_class = get(REQUEST_CLASS).map(|class| RequestClass::parse(bytes(class)));
+            read.compaction = compaction(COMPACTION);
+            read.after_compaction = compaction(CONTEXT_COMPACTED);
+            read.agent_id = get(AGENT_ID).cloned();
+            read.parent_agent_id = get(PARENT_AGENT_ID).cloned();
+            read.agent_type = get(AGENT_TYPE).cloned();
+            read.prompt_id = get(PROMPT_ID).cloned();
+            read.prev_tool_durations = get(PREV_TOOL_DURATIONS).cloned();
+            return read;
         }
+        if let Some(originator) = get(ORIGINATOR) {
+            let start = bytes(originator).get(..5);
+            let is_codex = start.is_some_and(|start| start.eq_ignore_ascii_case(b"codex"));
+            let subagent = get(CODEX_SUBAGENT);
+            read.request_class = subagent
+                .map(|kind| RequestClass::from_codex_subagent(bytes(kind)))
+                .or(is_codex.then_some(RequestClass::Main));
+            read.agent_id = get(CODEX_THREAD_ID).cloned();
+            read.parent_agent_id = get(CODEX_PARENT_THREAD_ID).cloned();
+            read.agent_type = subagent.cloned();
+        }
+        if named_by(PARENT_SESSION_ID) {
+            read.request_class = Some(RequestClass::Subagent);
+            read.agent_id = get(OPENCODE_SESSION_ID).or(get(SESSION_ID)).cloned();
+        }
+        read
     }
 }
 
@@ -203,27 +210,39 @@ mod tests {
             "", "", ""),
     ];
 
+    /// The session, class, and agent id read from `headers`.
+    fn read(headers: &str) -> [String; 3] {
+        let headers: HeaderMap = headers
+            .split_whitespace()
+            .map(|header| {
+                let (name, value) = header.split_once('=').unwrap();
+                (name.parse::<HeaderName>().unwrap(), value.parse().unwrap())
+            })
+            .collect();
+        let text = |value: Option<&HeaderValue>| {
+            assert!(value.is_none_or(|v| !v.is_empty()), "an empty value counts");
+            value.map_or(String::new(), |v| v.to_str().unwrap().to_owned())
+        };
+        let read = AgentHeaders::from_headers(&headers);
+        [
+            text(read.session_id.as_ref()),
+            read.request_class.map_or("", RequestClass::as_str).into(),
+            text(read.agent_id.as_ref()),
+        ]
+    }
+
     #[test]
     fn reads_what_agents_really_send() {
         for (agent, headers, session, class, agent_id) in RECORDED {
-            let headers: HeaderMap = headers
-                .split_whitespace()
-                .map(|header| {
-                    let (name, value) = header.split_once('=').unwrap();
-                    (name.parse::<HeaderName>().unwrap(), value.parse().unwrap())
-                })
-                .collect();
-            let text = |value: Option<&HeaderValue>| {
-                value.map_or(String::new(), |v| v.to_str().unwrap().to_owned())
-            };
-            let read = AgentHeaders::from_headers(&headers);
-            let read = [
-                text(session_id(&headers)),
-                read.request_class.map_or("", RequestClass::as_str).into(),
-                text(read.agent_id.as_ref()),
-            ];
-            assert_eq!(read, [*session, class, agent_id], "{agent}");
+            assert_eq!(read(headers), [*session, class, agent_id], "{agent}");
         }
+    }
+
+    /// Kilo Code sends an `originator` on Responses, as Codex does.
+    #[test]
+    fn a_subagent_is_known_next_to_an_originator() {
+        let subagent = "originator=opencode session-id=a x-parent-session-id=s x-session-id=a";
+        assert_eq!(read(subagent), ["s", "subagent", "a"]);
     }
 
     #[test]

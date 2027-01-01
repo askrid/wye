@@ -143,6 +143,16 @@ async fn usage_records_carry_claude_code_agent_headers() {
     }
     assert_eq!(record["cache_miss"], "unexplained");
 
+    // A subagent's conversation is shortened.
+    let req = messages()
+        .header("x-claude-code-parent-agent-id", "a-0")
+        .header("x-claude-code-compaction", "auto");
+    read_body(h.send(req, "{}").await).await;
+    let record = h.usage_record().await;
+    assert_eq!(record["parent_agent_id"], "a-0");
+    assert_eq!(record["compaction"], "auto");
+    assert_eq!(record["cache_miss"], "compaction");
+
     // A summary that Claude Code writes in the background says only its class.
     let req = messages().header("x-claude-code-request-class", "compaction");
     read_body(h.send(req, "{}").await).await;

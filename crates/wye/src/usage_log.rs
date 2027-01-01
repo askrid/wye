@@ -37,7 +37,7 @@ use tokio::{
 
 use crate::{scanned_body::UpgradeSlot, upstream::UpstreamError};
 
-pub(crate) use agent::{AgentHeaders, CLAUDE_CODE_SESSION_ID, session_id};
+pub(crate) use agent::{AgentHeaders, CLAUDE_CODE_SESSION_ID};
 pub use file::UsageFile;
 use line::Line;
 pub(crate) use line::NO_USAGE;
@@ -99,10 +99,9 @@ pub(crate) struct RequestInfo {
     pub endpoint: Endpoint,
     /// `POST`, but for endpoints Wye doesn't know.
     pub method: Method,
-    pub session_id: Option<HeaderValue>,
     /// W3C `traceparent`, the parent of the request's OTLP span.
     pub traceparent: Option<HeaderValue>,
-    /// What the agent says about the request besides its session.
+    /// What the agent says about the request.
     pub agent: AgentHeaders,
     /// Verified gateway token, when tokens are configured.
     pub identity: Option<Arc<Identity>>,

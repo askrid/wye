@@ -67,7 +67,7 @@ impl Gateway {
         let info = pending.info();
         // Cache affinity: prompt caches are per provider account.
         let key = affinity_key(
-            info.session_id.as_ref().map(HeaderValue::as_bytes),
+            info.agent.session_id.as_ref().map(HeaderValue::as_bytes),
             info.identity.as_ref().map(|i| &*i.subject),
         )
         .unwrap_or_default();
@@ -195,7 +195,7 @@ impl Gateway {
             && info.endpoint.kind != Kind::Other
             && sampled(
                 affinity_key(
-                    info.session_id.as_ref().map(HeaderValue::as_bytes),
+                    info.agent.session_id.as_ref().map(HeaderValue::as_bytes),
                     info.identity.as_ref().map(|i| &*i.subject),
                 ),
                 check.sample_percent,

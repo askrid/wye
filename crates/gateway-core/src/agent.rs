@@ -30,31 +30,28 @@ pub enum RequestClass {
 }
 
 impl RequestClass {
-    /// `None` when the header is absent.
-    pub fn parse(value: Option<&[u8]>) -> Option<Self> {
-        Some(match value? {
+    /// The class that the header names.
+    pub fn parse(value: &[u8]) -> Self {
+        match value {
             b"main" => Self::Main,
             b"subagent" => Self::Subagent,
             b"workflow" => Self::Workflow,
             b"compaction" => Self::Compaction,
             b"auxiliary" => Self::Auxiliary,
             _ => Self::Other,
-        })
+        }
     }
 
     /// The class of a Codex request from its `x-openai-subagent` value.
     /// Codex sends the header for every subagent request (review,
     /// compaction, memory consolidation, spawned threads) and never for the
-    /// main thread, so its absence means `main`, but only from Codex
-    /// (`is_codex`: its `originator` header): other OpenAI clients send
-    /// neither.
-    pub fn from_codex_subagent(value: Option<&[u8]>, is_codex: bool) -> Option<Self> {
+    /// main thread, so a request of Codex without it is [`Self::Main`].
+    pub fn from_codex_subagent(value: &[u8]) -> Self {
         match value {
-            Some(b"collab_spawn") => Some(Self::Subagent),
-            Some(b"compact") => Some(Self::Compaction),
-            Some(b"review" | b"memory_consolidation") => Some(Self::Auxiliary),
-            Some(_) => Some(Self::Other),
-            None => is_codex.then_some(Self::Main),
+            b"collab_spawn" => Self::Subagent,
+            b"compact" => Self::Compaction,
+            b"review" | b"memory_consolidation" => Self::Auxiliary,
+            _ => Self::Other,
         }
     }
 
@@ -87,14 +84,14 @@ pub enum Compaction {
 }
 
 impl Compaction {
-    /// `None` when the header is absent.
-    pub fn parse(value: Option<&[u8]>) -> Option<Self> {
-        Some(match value? {
+    /// The trigger that the header names.
+    pub fn parse(value: &[u8]) -> Self {
+        match value {
             b"auto" => Self::Auto,
             b"manual" => Self::Manual,
             b"reactive" => Self::Reactive,
             _ => Self::Other,
-        })
+        }
     }
 
     /// Its name in usage records and telemetry.
@@ -231,24 +228,12 @@ mod tests {
 
     #[test]
     fn vocabularies_are_closed() {
-        assert_eq!(RequestClass::parse(None), None);
-        assert_eq!(
-            RequestClass::parse(Some(b"subagent")),
-            Some(RequestClass::Subagent)
-        );
-        assert_eq!(
-            RequestClass::parse(Some(b"Main")),
-            Some(RequestClass::Other),
-            "case-sensitive, as sent"
-        );
-        assert_eq!(
-            Compaction::parse(Some(b"reactive")),
-            Some(Compaction::Reactive)
-        );
-        assert_eq!(
-            Compaction::parse(Some(b"x".repeat(5000).as_slice())),
-            Some(Compaction::Other)
-        );
+        assert_eq!(RequestClass::parse(b"subagent"), RequestClass::Subagent);
+        let case_sensitive = RequestClass::parse(b"Main");
+        assert_eq!(case_sensitive, RequestClass::Other);
+        assert_eq!(Compaction::parse(b"reactive"), Compaction::Reactive);
+        let long = Compaction::parse(&b"x".repeat(5000));
+        assert_eq!(long, Compaction::Other);
     }
 
     /// What agents and SDKs sent on December 30, 2026.
@@ -283,25 +268,11 @@ mod tests {
     #[test]
     fn codex_subagent_kinds_map_to_request_classes() {
         let class = RequestClass::from_codex_subagent;
-        assert_eq!(
-            class(Some(b"collab_spawn"), true),
-            Some(RequestClass::Subagent)
-        );
-        assert_eq!(
-            class(Some(b"compact"), true),
-            Some(RequestClass::Compaction)
-        );
-        assert_eq!(class(Some(b"review"), true), Some(RequestClass::Auxiliary));
-        assert_eq!(
-            class(Some(b"memory_consolidation"), false),
-            Some(RequestClass::Auxiliary)
-        );
-        assert_eq!(
-            class(Some(b"something-new"), true),
-            Some(RequestClass::Other)
-        );
-        assert_eq!(class(None, true), Some(RequestClass::Main));
-        assert_eq!(class(None, false), None, "not Codex: no inference");
+        assert_eq!(class(b"collab_spawn"), RequestClass::Subagent);
+        assert_eq!(class(b"compact"), RequestClass::Compaction);
+        assert_eq!(class(b"review"), RequestClass::Auxiliary);
+        assert_eq!(class(b"memory_consolidation"), RequestClass::Auxiliary);
+        assert_eq!(class(b"something-new"), RequestClass::Other);
     }
 
     #[test]

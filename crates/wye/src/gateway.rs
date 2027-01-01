@@ -37,9 +37,7 @@ use crate::{
     server::same_machine,
     startup::Tried,
     upstream::{PoolClock, Upstream, UpstreamBody, watch_for_sleep},
-    usage_log::{
-        AgentHeaders, Metrics, Observed, OtlpTarget, RequestInfo, Sinks, UsageLog, session_id,
-    },
+    usage_log::{AgentHeaders, Metrics, Observed, OtlpTarget, RequestInfo, Sinks, UsageLog},
 };
 
 mod admit;
@@ -359,7 +357,6 @@ impl Gateway {
         let mut info = RequestInfo {
             endpoint,
             method: req.method().clone(),
-            session_id: session_id(req.headers()).cloned(),
             traceparent: req.headers().get(TRACEPARENT).cloned(),
             agent: AgentHeaders::from_headers(req.headers()),
             identity: None,

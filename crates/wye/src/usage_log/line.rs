@@ -321,7 +321,7 @@ pub(super) fn line<'a>(r: &'a Record, context: &Context<'a>) -> Line<'a> {
             .user_agent
             .as_ref()
             .and_then(|v| agent::client(v.as_bytes())),
-        session_id: label(r.info.session_id.as_ref()),
+        session_id: label(r.info.agent.session_id.as_ref()),
         traceparent: r.info.traceparent.as_ref().and_then(|v| v.to_str().ok()),
         request_class: headers.request_class.map(|c| c.as_str()),
         agent_type: label(headers.agent_type.as_ref()),
