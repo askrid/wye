@@ -68,8 +68,10 @@ jobs:
       - if: runner.os == 'macOS'
         run: sudo sysctl -w net.inet.tcp.autorcvbufmax=131072
       # The gateway tests open several hundred sockets; macOS allows 256 by default.
-      - run: ulimit -n 8192 && cargo test --locked
-      - run: scripts/service-smoke.sh
+      # After a failure the rest still runs, so that one push shows all of them.
+      - run: ulimit -n 8192 && cargo test --locked --no-fail-fast
+      - if: ${{ !cancelled() }}
+        run: scripts/service-smoke.sh
 
   # A push to main is compared with the last release, so that small losses
   # can't add up unnoticed, and a pull request with main, the first parent of
