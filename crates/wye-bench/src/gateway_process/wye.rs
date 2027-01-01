@@ -95,8 +95,6 @@ fn wye_config(
         "provider_key = \"caller\"".to_owned()
     };
     let upstream = match variant {
-        // Requests come in at `/v1/responses`. The address has no `/v1`, so
-        // the path that Wye asks for has none either.
         Variant::Openai => "[[upstreams]]\nprovider = \"openai\"\nid = \"openai\"".to_owned(),
         // Model ids get the provider's prefix.
         Variant::Bedrock => "[[upstreams]]\nid = \"bedrock\"\nprovider = \"bedrock\"".to_owned(),
@@ -115,9 +113,14 @@ fn wye_config(
         }
         _ => "[[upstreams]]\nprovider = \"anthropic\"".to_owned(),
     };
+    // As in OpenAI's own address, so the requests' paths go on as they came.
+    let version = match variant {
+        Variant::Openai => "/v1",
+        _ => "",
+    };
     let mut config = format!(
         "[server]\nlisten = \"127.0.0.1:{port}\"\nshutdown_grace = \"0s\"\n\n\
-         {upstream}\nbase_url = \"{upstream_base_url}\"\n{credential}\n"
+         {upstream}\nbase_url = \"{upstream_base_url}{version}\"\n{credential}\n"
     );
     if let Some(path) = ca_file {
         config.push_str(&format!("ca_file = {:?}\n", path.display().to_string()));
