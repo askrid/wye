@@ -188,7 +188,7 @@ fn agentgateway_config(port: u16, upstream_base_url: &str, ca_file: Option<&Path
          \x20 logging:\n    level: error\n\
          frontendPolicies:\n  accessLog:\n    filter: \"false\"\n\
          \x20 http:\n    maxBufferSize: 33554432\n\
-         llm:\n  port: {port}\n  models:\n  - name: anthropic/bench\n    provider: anthropic\n\
+         llm:\n  port: {port}\n  models:\n  - name: claude-opus-5-5\n    provider: anthropic\n\
          \x20   passthrough: detect\n    params:\n      apiKey: sk-bench-upstream\n\
          \x20     baseUrl: {upstream_base_url}\n{tls}",
         free(),
@@ -230,7 +230,7 @@ fn bifrost_config(upstream_base_url: &str, ca_pem: Option<&str>) -> String {
         "logs_store": {"enabled": false},
         "providers": {
             "anthropic": {
-                "keys": [{"name": "bench", "value": "sk-bench-upstream", "models": ["bench"], "weight": 1.0}],
+                "keys": [{"name": "bench", "value": "sk-bench-upstream", "models": ["claude-opus-5-5"], "weight": 1.0}],
                 "network_config": network,
                 "concurrency_and_buffer_size": {
                     "concurrency": 4_000,

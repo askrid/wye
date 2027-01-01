@@ -121,18 +121,20 @@ impl Target {
     /// `POST /v1/messages` with the mock's control headers and a small body:
     /// `"stream":true` unless the mock is asked for a unary (JSON) response,
     /// as a real client would, since gateways that parse requests honor it.
+    /// The model is a real one, which every gateway's price list has: LiteLLM
+    /// logs an error with a stack trace for each request without a price.
     pub fn messages(&self, headers: &[(&'static str, String)]) -> Request<Full<Bytes>> {
         let unary = headers.iter().any(|(name, _)| *name == "x-bench-unary");
         let body: &'static [u8] = if self.responses {
             if unary {
-                br#"{"model":"openai/bench","input":"x"}"#
+                br#"{"model":"gpt-5.5","input":"x"}"#
             } else {
-                br#"{"model":"openai/bench","stream":true,"input":"x"}"#
+                br#"{"model":"gpt-5.5","stream":true,"input":"x"}"#
             }
         } else if unary {
-            br#"{"model":"anthropic/bench","max_tokens":1,"messages":[{"role":"user","content":"x"}]}"#
+            br#"{"model":"claude-opus-5-5","max_tokens":1,"messages":[{"role":"user","content":"x"}]}"#
         } else {
-            br#"{"model":"anthropic/bench","max_tokens":1,"stream":true,"messages":[{"role":"user","content":"x"}]}"#
+            br#"{"model":"claude-opus-5-5","max_tokens":1,"stream":true,"messages":[{"role":"user","content":"x"}]}"#
         };
         self.messages_with_body(headers, Bytes::from_static(body))
     }

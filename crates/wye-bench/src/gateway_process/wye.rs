@@ -96,8 +96,12 @@ fn wye_config(
     };
     let upstream = match variant {
         Variant::Openai => "[[upstreams]]\nprovider = \"openai\"\nid = \"openai\"".to_owned(),
-        // Model ids get the provider's prefix.
-        Variant::Bedrock => "[[upstreams]]\nid = \"bedrock\"\nprovider = \"bedrock\"".to_owned(),
+        // A prefix that no request needs: Bedrock's own would change each
+        // model, which takes three allocations more than in the last release's
+        // runs, whose requests name a model that stays as it is.
+        Variant::Bedrock => "[[upstreams]]\nid = \"bedrock\"\nprovider = \"bedrock\"\n\
+                             model_prefix = \"claude\""
+            .to_owned(),
         // Two upstreams (both the mock, unless refusing), which fail over:
         // every request body is kept for resending.
         Variant::Failover | Variant::Refused => {
@@ -132,12 +136,11 @@ fn wye_config(
         config.push('\n');
     }
     if variant.auth() {
-        // Requests name model "anthropic/bench" (Bifrost relays bytes unchanged
-        // only for a provider-qualified model): allowed by both lists.
+        // Both lists allow the model that requests name.
         let (all, own) = match variant {
             Variant::Models => (
-                r#"models = ["anthropic/bench*", "claude-*"]"#,
-                r#"models = ["anthropic/bench"]"#,
+                r#"models = ["claude-opus-*", "claude-haiku-*"]"#,
+                r#"models = ["claude-opus-5-5"]"#,
             ),
             _ => ("", ""),
         };

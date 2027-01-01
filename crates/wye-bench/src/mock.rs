@@ -14,8 +14,9 @@
 //! its body, like a rate-limited provider, for failover under load.
 //!
 //! With [`use_anthropic_frames`], streams are valid Anthropic Messages streams
-//! (`message_start` first, deltas as `text_delta`, `message_stop` last), for
-//! gateways that parse events and drop what is not Anthropic-shaped.
+//! (`message_start` first, deltas as `text_delta`, `message_stop` last) of
+//! ordinary text, for gateways that parse events and drop what is not
+//! Anthropic-shaped.
 
 use std::{
     convert::Infallible,
@@ -44,19 +45,40 @@ static ANTHROPIC_FRAMES: AtomicBool = AtomicBool::new(false);
 /// Frames every SSE stream as a complete Anthropic Messages stream, and gives
 /// every unary Messages reply the fields a real one has (`model`,
 /// `stop_reason`, `stop_sequence`): a gateway that parses responses rejects
-/// one without.
+/// one without. Messages and answers hold [`PROSE`] instead of a run of one
+/// letter: LiteLLM's Rust server took 1,575 µs over an event of 4 KB made of
+/// one letter, and 675 µs over one of words.
 pub fn use_anthropic_frames() {
     ANTHROPIC_FRAMES.store(true, Ordering::Relaxed);
 }
 
-const STREAM_START: &[u8] = b"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_bench\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"bench\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n\
+/// Repeated to the size asked for. It needs no escapes in JSON.
+const PROSE: &str = "The parser reads one token at a time, so memory stays small even when a file is large. If the next line fails, it keeps the position and says what it expected there. ";
+
+/// Text of `size` bytes, for a message or an answer.
+fn text(size: usize) -> Vec<u8> {
+    if ANTHROPIC_FRAMES.load(Ordering::Relaxed) {
+        words(size)
+    } else {
+        vec![b'x'; size]
+    }
+}
+
+/// `size` bytes of [`PROSE`].
+fn words(size: usize) -> Vec<u8> {
+    let mut words = PROSE.repeat(size.div_ceil(PROSE.len())).into_bytes();
+    words.truncate(size);
+    words
+}
+
+const STREAM_START: &[u8] = b"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_bench\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-5-5\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n\
 event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n";
 const STREAM_END: &[u8] = b"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n\
 event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\n\
 event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
 
-const RESPONSES_START: &[u8] = b"event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_bench\",\"model\":\"openai/bench\",\"output\":[],\"usage\":null}}\n\n";
-const RESPONSES_END: &[u8] = b"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_bench\",\"model\":\"openai/bench\",\"output\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n";
+const RESPONSES_START: &[u8] = b"event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_bench\",\"model\":\"gpt-5.5\",\"output\":[],\"usage\":null}}\n\n";
+const RESPONSES_END: &[u8] = b"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_bench\",\"model\":\"gpt-5.5\",\"output\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n";
 
 /// Receives drop times of streams that asked for it; installed by the cancel scenario.
 static BODY_DROPPED: Mutex<Option<mpsc::UnboundedSender<u64>>> = Mutex::new(None);
@@ -114,12 +136,12 @@ async fn handle(req: Request<Incoming>) -> Response<Either<Full<Bytes>, SseBody>
     if let Some(size) = header_u64(&headers, "x-bench-unary") {
         let (head, tail) = if responses {
             (
-                r#"{"id":"resp_bench","object":"response","model":"openai/bench","output":[{"type":"message","content":[{"type":"output_text","text":""#,
+                r#"{"id":"resp_bench","object":"response","model":"gpt-5.5","output":[{"type":"message","content":[{"type":"output_text","text":""#,
                 r#""}]}],"usage":{"input_tokens":1,"output_tokens":1}}"#,
             )
         } else if ANTHROPIC_FRAMES.load(Ordering::Relaxed) {
             (
-                r#"{"id":"msg_bench","type":"message","role":"assistant","model":"bench","stop_reason":"end_turn","stop_sequence":null,"content":[{"type":"text","text":""#,
+                r#"{"id":"msg_bench","type":"message","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","stop_sequence":null,"content":[{"type":"text","text":""#,
                 r#""}],"usage":{"input_tokens":1,"output_tokens":1}}"#,
             )
         } else {
@@ -133,7 +155,7 @@ async fn handle(req: Request<Incoming>) -> Response<Either<Full<Bytes>, SseBody>
     let size = header_u64(&headers, "x-bench-size").unwrap_or(64) as usize;
     let mut res = Response::new(Either::Right(SseBody {
         remaining: header_u64(&headers, "x-bench-events").unwrap_or(1) as u32,
-        payload: Bytes::from(vec![b'x'; size]),
+        payload: Bytes::from(text(size)),
         interval: Duration::from_micros(header_u64(&headers, "x-bench-interval-us").unwrap_or(0)),
         sleep: None,
         report_drop: headers.contains_key("x-bench-report-drop"),
@@ -153,11 +175,11 @@ fn json_response(body: Bytes) -> Response<Either<Full<Bytes>, SseBody>> {
     res
 }
 
-/// A Messages request of exactly `size` bytes whose one user message is
-/// filler: an agent-sized context as one long string.
+/// A Messages request of exactly `size` bytes with one user message: an
+/// agent-sized context as one long string.
 pub fn message_json(size: usize) -> Bytes {
     padded_json(
-        r#"{"model":"anthropic/bench","max_tokens":1,"messages":[{"role":"user","content":""#,
+        r#"{"model":"claude-opus-5-5","max_tokens":1,"messages":[{"role":"user","content":""#,
         r#""}]}"#,
         size,
     )
@@ -184,7 +206,7 @@ pub fn agent_json(size: usize) -> Bytes {
         })
         .collect();
     let mut body = format!(
-        r#"{{"model":"anthropic/bench","max_tokens":32000,"stream":{stream},"system":[{{"type":"text","text":{words}}},{{"type":"text","text":{words},"cache_control":{{"type":"ephemeral"}}}}],"tools":[{}],"messages":["#,
+        r#"{{"model":"claude-opus-5-5","max_tokens":32000,"stream":{stream},"system":[{{"type":"text","text":{words}}},{{"type":"text","text":{words},"cache_control":{{"type":"ephemeral"}}}}],"tools":[{}],"messages":["#,
         tools.join(",")
     );
     let mut turn = 0;
@@ -202,15 +224,11 @@ pub fn agent_json(size: usize) -> Bytes {
 }
 
 /// Valid JSON of exactly `size` bytes (at least the fixed parts): `head`, then
-/// filler text, then `tail`. Gateways that parse bodies must not fail on the
+/// [`text`], then `tail`. Gateways that parse bodies must not fail on the
 /// benchmark's payloads where real traffic would pass.
 fn padded_json(head: &str, tail: &str, size: usize) -> Bytes {
-    let filler = size.saturating_sub(head.len() + tail.len());
-    let mut body = Vec::with_capacity(head.len() + filler + tail.len());
-    body.extend_from_slice(head.as_bytes());
-    body.resize(head.len() + filler, b'x');
-    body.extend_from_slice(tail.as_bytes());
-    Bytes::from(body)
+    let text = text(size.saturating_sub(head.len() + tail.len()));
+    Bytes::from([head.as_bytes(), &text, tail.as_bytes()].concat())
 }
 
 /// The header `name` as a number.
@@ -298,4 +316,32 @@ impl Drop for SseBody {
             let _ = tx.send(now_nanos());
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_has_the_size_asked_for() {
+        for size in [200, 4_096, UPLOAD] {
+            let body = message_json(size);
+            assert_eq!(body.len(), size);
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap();
+        }
+    }
+
+    #[test]
+    fn words_need_no_escapes() {
+        for size in [0, 1, PROSE.len(), 4_096] {
+            let words = String::from_utf8(words(size)).unwrap();
+            assert_eq!(words.len(), size);
+            assert_eq!(
+                serde_json::to_string(&words).unwrap(),
+                format!("\"{words}\"")
+            );
+        }
+    }
+
+    const UPLOAD: usize = 1024 * 1024;
 }
