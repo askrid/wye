@@ -6,11 +6,7 @@
 //! (`rsa-test-key*.pk8`, PKCS#8 DER, made with `openssl genpkey`). They sign
 //! test tokens only and protect nothing.
 
-use std::{
-    io::{BufRead, BufReader, Write},
-    net::{TcpListener, TcpStream},
-    sync::{Arc, Mutex},
-};
+use std::sync::{Arc, Mutex};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use ring::{
@@ -152,25 +148,36 @@ struct Published {
     reads: usize,
 }
 
+impl Published {
+    fn answer(&mut self, request: &str) -> (u16, String) {
+        match request.split(' ').nth(1) {
+            Some("/.well-known/openid-configuration") => (200, self.document.clone()),
+            Some("/keys") => {
+                self.reads += 1;
+                match &self.jwks {
+                    Some(jwks) => (200, jwks.clone()),
+                    None => (503, String::new()),
+                }
+            }
+            _ => (404, String::new()),
+        }
+    }
+}
+
 impl Publisher {
     /// One that publishes `jwks`.
     pub fn of(jwks: String) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
-        let address = listener.local_addr().expect("its address");
-        let issuer = format!("http://{address}");
         let published = Arc::new(Mutex::new(Published {
-            document: format!(r#"{{"issuer":"{issuer}","jwks_uri":"{issuer}/keys"}}"#),
+            document: String::new(),
             jwks: Some(jwks),
             reads: 0,
         }));
         let answers = Arc::clone(&published);
-        std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                // A client that left early gets no answer.
-                let _ = answer(stream, &answers);
-            }
-        });
-        Self { issuer, published }
+        let issuer = crate::serve(move |request| answers.lock().expect("a lock").answer(request));
+        let document = format!(r#"{{"issuer":"{issuer}","jwks_uri":"{issuer}/keys"}}"#);
+        let publisher = Self { issuer, published };
+        publisher.describe(&document);
+        publisher
     }
 
     /// Publishes `jwks` from now on, or answers 503 if there is none.
@@ -187,34 +194,4 @@ impl Publisher {
     pub fn reads(&self) -> usize {
         self.published.lock().expect("a lock").reads
     }
-}
-
-fn answer(mut stream: TcpStream, published: &Mutex<Published>) -> std::io::Result<()> {
-    let mut head = Vec::new();
-    for line in BufReader::new(&stream).lines() {
-        match line? {
-            line if line.is_empty() => break,
-            line => head.push(line),
-        }
-    }
-    let path = head.first().and_then(|line| line.split(' ').nth(1));
-    let (status, body) = {
-        let mut published = published.lock().expect("a lock");
-        match path {
-            Some("/.well-known/openid-configuration") => (200, published.document.clone()),
-            Some("/keys") => {
-                published.reads += 1;
-                match &published.jwks {
-                    Some(jwks) => (200, jwks.clone()),
-                    None => (503, String::new()),
-                }
-            }
-            _ => (404, String::new()),
-        }
-    };
-    write!(
-        stream,
-        "HTTP/1.1 {status} \r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-        body.len()
-    )
 }

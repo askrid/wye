@@ -6,6 +6,7 @@
 //!   identity provider that publishes its keys.
 //! - [`spawn_upstream`]: a mock upstream over plain HTTP/1.1, or over TLS with
 //!   HTTP/2 or HTTP/1.1 negotiated by ALPN, like a real provider.
+//! - [`serve`]: a server for tests that have no runtime.
 //! - [`TempDir`]: a fresh directory, removed on drop.
 //!
 //! Not for production use: keys are generated per process (the RSA ones are
@@ -19,6 +20,7 @@ use std::{
     convert::Infallible,
     error::Error,
     future::Future,
+    io::{BufRead, BufReader, Read, Write},
     net::SocketAddr,
     ops::{Deref, Range},
     path::{Path, PathBuf},
@@ -194,6 +196,48 @@ where
         }
     });
     addr
+}
+
+/// A server on this machine for tests that have no runtime, over plain
+/// HTTP/1.1; returns its address. `answer` gets each request as it came and
+/// says the status and the body of the answer. It runs on a thread of its own
+/// until the process ends.
+pub fn serve(mut answer: impl FnMut(&str) -> (u16, String) + Send + 'static) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+    let address = listener.local_addr().expect("its address");
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            // A client that left early gets no answer.
+            let _ = reply(&stream, &mut answer);
+        }
+    });
+    format!("http://{address}")
+}
+
+fn reply(
+    mut stream: &std::net::TcpStream,
+    answer: &mut impl FnMut(&str) -> (u16, String),
+) -> std::io::Result<()> {
+    let mut reader = BufReader::new(stream);
+    let mut request = String::new();
+    while !request.ends_with("\r\n\r\n") {
+        if reader.read_line(&mut request)? == 0 {
+            return Ok(());
+        }
+    }
+    let length = request.lines().find_map(|line| {
+        let (name, value) = line.split_once(": ")?;
+        let length = name.eq_ignore_ascii_case("content-length");
+        length.then(|| value.parse().ok())?
+    });
+    let length = length.unwrap_or_default();
+    reader.take(length).read_to_string(&mut request)?;
+    let (status, body) = answer(&request);
+    write!(
+        stream,
+        "HTTP/1.1 {status} \r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    )
 }
 
 /// A fresh directory under the system's, removed on drop, so tests running in
