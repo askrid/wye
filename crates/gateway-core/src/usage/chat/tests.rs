@@ -94,6 +94,11 @@ fn output_begins_with_text_thinking_or_a_tool_call() {
             assert_eq!(scan(chunk.as_bytes()).has_output(), expected, "{chunk}");
         }
     }
+    // One that can't be read, and two lines that are no chunks.
+    for (data, expected) in [(r#"{"choices":0}"#, true), ("[DONE]", false), ("", false)] {
+        let line = format!("data: {data}\n\n");
+        assert_eq!(scan(line.as_bytes()).has_output(), expected, "{line}");
+    }
 }
 
 /// Azure's first chunk is about the prompt, and names no model.

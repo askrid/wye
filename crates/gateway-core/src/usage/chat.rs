@@ -70,11 +70,14 @@ impl ChatUsageScanner {
             self.corrupt |= has_usage;
             return;
         }
-        if !self.has_output
-            && let Ok(chunk) = serde_json::from_slice::<StartChunk<'_>>(data)
-        {
-            record_model(&mut self.model, chunk.model);
-            self.has_output = chunk.choices.iter().any(|c| c.delta.0 || c.text.0);
+        if !self.has_output && data.starts_with(b"{") {
+            // One that can't be read isn't known to be empty. To go on looking
+            // would cost time with every chunk of such a stream.
+            self.has_output =
+                serde_json::from_slice::<StartChunk<'_>>(data).map_or(true, |chunk| {
+                    record_model(&mut self.model, chunk.model);
+                    chunk.choices.iter().any(|c| c.delta.0 || c.text.0)
+                });
         }
         // Some services send it with each chunk.
         if has_usage {

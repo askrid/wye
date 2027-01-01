@@ -124,9 +124,12 @@ impl MessagesUsageScanner {
                     count_tool(&mut self.tools, block.name.unwrap_or_default());
                 }
             }
+            // One that can't be read isn't known to be empty. To go on looking
+            // would cost time with every event of such a stream.
             Event::ContentBlockDelta => {
-                let block = serde_json::from_slice::<BlockDeltaData>(data);
-                self.has_output |= block.is_ok_and(|block| block.delta.0);
+                let block = serde_json::from_slice::<BlockDeltaData>(data).ok();
+                let output = block.and_then(|block| block.delta);
+                self.has_output |= output.is_none_or(|output| output.0);
             }
             Event::Other => {}
         }

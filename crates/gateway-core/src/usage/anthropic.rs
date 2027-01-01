@@ -54,7 +54,7 @@ pub(super) struct ContentBlock<'a> {
 
 #[derive(Deserialize)]
 pub(super) struct BlockDeltaData {
-    pub(super) delta: Output,
+    pub(super) delta: Option<Output>,
 }
 
 #[derive(Deserialize)]

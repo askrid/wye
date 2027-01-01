@@ -174,7 +174,9 @@ fn output_begins_with_text_thinking_or_a_tool_call() {
             delta(r#""type":"citations_delta","citation":{"cited_text":"x"}"#),
             true,
         ),
-        (delta(r#""type":["#), false),
+        // Two that can't be read.
+        (delta(r#""type":["#), true),
+        (("content_block_delta", r#""text":"Hi""#.to_owned()), true),
     ] {
         let event = format!("event: {event}\ndata: {{\"index\":0,{part}}}\n\n");
         let s = scan(&[start.as_bytes(), event.as_bytes()]);
