@@ -2,10 +2,11 @@
 
 body { display: flow-root; position: relative; }
 body > :first-child { padding-top: 1.4rem; }
-/* On a phone the threads stand beside the name, and the words begin below. */
-body > header { display: block; width: 54%; min-height: 18.5rem; margin-inline: 0; padding-bottom: 1.6rem; }
+/* On a phone the threads stand beside the name, and the words begin below.
+   The links are level with the foot of the wye that the threads end in. */
+body > header { flex-direction: column; align-items: stretch; gap: 0; width: 54%; min-height: 18.5rem; margin-inline: 0; padding-bottom: 3rem; }
 h1 { font-size: 4rem; line-height: 1; letter-spacing: -0.04em; text-indent: -0.03em; }
-.tagline { margin-block: 0.6rem 1rem; font-size: clamp(1.2rem, 0.55rem + 3.2vw, 1.5rem); line-height: 1.2; letter-spacing: -0.01em; text-wrap: balance; }
+.tagline { flex: 1; margin-block: 0.6rem 1rem; font-size: 1.5rem; line-height: 1.2; letter-spacing: -0.01em; text-wrap: balance; }
 
 /* The threads come from the top edge of the page and are drawn by index.js in
    these colours. A browser finds the place of a reopened page by what stood at
@@ -26,7 +27,7 @@ canvas { display: block; width: 100%; height: 120%; }
   body > header { display: grid; grid-template-columns: 1fr auto; align-items: baseline; min-height: 0; padding-bottom: 0; }
   body > header, main { width: var(--words); margin-left: var(--left); }
   h1 { font-size: 4.5rem; }
-  .tagline { grid-area: 2 / 1 / auto / span 2; margin-bottom: 1.6rem; }
+  .tagline { grid-area: 2 / 1 / auto / span 2; margin-block: 1.6rem; }
   .threads { width: calc(100% - var(--left) - var(--words) - min(2.5rem, 3.5%)); height: 100%; min-height: 100vh; }
   canvas { height: 120vh; height: 120svh; }
   /* The report has 69 characters to a line, and all of them fit. */
