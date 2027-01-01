@@ -115,6 +115,29 @@ fn tokens_compare_by_their_hash() {
 }
 
 #[test]
+fn a_token_that_works_for_longer_widens() {
+    let alice = |expires: &str| tokens("", &[("alice", expires)]);
+    let never = alice("");
+    let [april, may] = ["04", "05"].map(|month| alice(&format!("expires = 2027-{month}-01")));
+    const APRIL: &str = "2027-04-01 00:00:00 UTC";
+    const MAY: &str = "2027-05-01 00:00:00 UTC";
+    for (old, new, effect, ends) in [
+        (&never, &april, "narrows", ["never", APRIL]),
+        (&may, &april, "narrows", [MAY, APRIL]),
+        (&april, &may, "widens", [APRIL, MAY]),
+        (&may, &never, "widens", [MAY, "never"]),
+    ] {
+        let line = format!(
+            "{effect}: [[auth.tokens]] alice expires: {}\n",
+            ends.join(" -> ")
+        );
+        let report = between_auths(old, new);
+        assert!(report.starts_with(&line), "{report}");
+        assert_eq!(report.lines().count(), 2, "{report}");
+    }
+}
+
+#[test]
 fn more_exposure_and_no_tokens_widen() {
     let old = config("127.0.0.1:8080", Some(&own("")), "");
     let new = config("0.0.0.0:8080", Some(&own("")), "");

@@ -131,8 +131,9 @@ pub const COMMANDS: &[Command] = &[
         arity: (1, 1),
         options: &[CONFIG],
         notes: "Prints the token, and adds its hash to the config, as [[auth.tokens]] with \
-                the name. The gateway takes the token until you delete that entry. An entry \
-                can have models and max_output_tokens of its own.",
+                the name. The gateway takes the token until you delete that entry, or until \
+                the day in it, if you add one, as in expires = 2027-04-01. An entry can also \
+                have models and max_output_tokens of its own.",
         missing: "who gets the token, as in `wye token alice`",
         ..BASE
     },

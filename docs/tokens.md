@@ -18,7 +18,7 @@ sha256 = "2cc8b201be057073104f40b7511231b64590ad743259e743e2afb06a5d83b22d"
 
 Copy the token now, because it's shown only this once. The config has nothing but its hash, which lets nobody in, so the config can go into a repository. A gateway that runs with this config accepts the token within two seconds, and its log has the name with each of Alice's requests.
 
-A token is valid until you [delete its entry](#ending-a-token). The entry can have [`models`](#models) and [`max_output_tokens`](#output-tokens) of its own, which allow this token less than the others.
+A token is valid until you [delete its entry](#ending-a-token), or until [a day that you write there](#ending-a-token). The entry can also have [`models`](#models) and [`max_output_tokens`](#output-tokens) of its own, which allow this token less than the others.
 
 A client sends the token where it would send an API key, in `Authorization: Bearer` or in `x-api-key`. Wye puts the provider's key in its place and never passes the token on.
 
@@ -82,6 +82,17 @@ A valid token that asks for too much gets a 403 instead, which names the model o
 ## Ending a token
 
 Delete its entry from the config. Within two seconds, the gateway refuses the token, while an answer in progress goes on to its end. The other tokens stay valid.
+
+If a token should end by itself, write the day into its entry:
+
+```toml wye.toml
+[[auth.tokens]]
+name = "alice"
+sha256 = "2cc8b201be057073104f40b7511231b64590ad743259e743e2afb06a5d83b22d"
+expires = 2027-04-01
+```
+
+The gateway refuses the token from the beginning of that day in UTC. A later day gives Alice more time, and she keeps her token.
 
 To replace a token while it's in use, run `wye token alice` again. A name can have several tokens, so both work until you delete the old one's entry.
 

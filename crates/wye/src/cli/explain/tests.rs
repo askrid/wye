@@ -1,4 +1,8 @@
-use gateway_core::token;
+use gateway_core::{
+    config::Algorithm,
+    token::{self, IssuerKeys},
+};
+use wye_testkit::jwt::{IdpKey, jwks};
 
 use super::*;
 
@@ -434,6 +438,51 @@ fn explains_responses_on_the_openai_route() {
              provider = \"anthropic\""
         )
     );
+}
+
+/// Whose token it is, where the gateway knows it from, and when it ends.
+#[test]
+fn explains_a_token() {
+    let config = Config::from_toml_str(&format!(
+        "[[upstreams]]\nprovider = \"anthropic\"\n\
+         [[auth.tokens]]\nname = \"alice\"\nsha256 = \"{}\"\nexpires = 2027-04-01\n\
+         [[auth.identity_providers]]\nissuer = \"https://idp.example\"\naudience = \"wye\"\n\
+         jwks_file = \"idp.jwks\"\n",
+        token::hash("wye_a")
+    ))
+    .unwrap();
+    let key = IdpKey::rs256();
+    let jwks = jwks(&[(&key, "k1")]);
+    let keys = IssuerKeys::parse(jwks.as_bytes(), Algorithm::Rs256).unwrap();
+    let verifier = Verifier::new(config.auth.as_ref().unwrap(), [keys]);
+    let claims = format!(
+        r#"{{"iss":"https://idp.example","aud":"wye","sub":"carol","iat":{NOW},"exp":{}}}"#,
+        NOW + 3600
+    );
+    let carols = key.token("k1", &claims);
+    let at = |token: &str, now| {
+        let caller = CallerToken::Token(token, &verifier);
+        let body = br#"{"model":"claude-haiku-4-5"}"#;
+        explain(&config, "/v1/messages", caller, &none(), body, now, &[]).report()
+    };
+    for (token, line) in [
+        (
+            "wye_a",
+            "gateway token: alice, from [[auth.tokens]], until 2027-04-01 00:00:00 UTC",
+        ),
+        (
+            &carols,
+            "gateway token: carol, from an identity provider, until 2027-01-15 09:00:00 UTC",
+        ),
+    ] {
+        let report = at(token, NOW);
+        assert!(report.contains(&format!("\n{line}\n")), "{report}");
+        let later = at(token, NOW + 90 * 86_400);
+        assert!(
+            later.ends_with("decision: refuse 401 authentication_error: token has expired\n"),
+            "{later}"
+        );
+    }
 }
 
 /// Two providers of the OpenAI API, the first of which lists its models. With

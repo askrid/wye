@@ -19,6 +19,7 @@ fn a_token_lets_other_machines_in() {
     let expected = Token {
         name: "alice".into(),
         sha256: crate::token::hash("wye_a"),
+        expires_at: None,
         models: None,
         max_output_tokens: None,
     };
@@ -93,6 +94,32 @@ fn a_token_has_a_name_a_hash_and_maybe_limits() {
         error(&entry("bot", &hash, "max_output_tokens = 0")),
         "auth.tokens.max_output_tokens must be greater than zero"
     );
+}
+
+/// It ends as the day begins, in UTC.
+#[test]
+fn a_token_may_end_on_a_day() {
+    let expires = |value: &str| {
+        with_auth(&format!("{TOKEN}expires = {value}")).map(|auth| auth.tokens[0].expires_at)
+    };
+    for day in ["2027-04-01", "\"2027-04-01\""] {
+        assert_eq!(expires(day).unwrap(), Some(1_806_537_600), "{day}");
+    }
+    for not_a_day in [
+        "2027-04-01T12:00:00Z",
+        "2027-04-01T12:00:00",
+        "12:00:00",
+        "\"2027-02-29\"",
+        "\"90d\"",
+        "90",
+        "true",
+    ] {
+        assert_eq!(
+            expires(not_a_day).unwrap_err().to_string(),
+            "auth: token \"alice\": expires must be a day, such as 2027-04-01",
+            "{not_a_day}"
+        );
+    }
 }
 
 /// Callers have a gateway token, so the login or key of their own that an

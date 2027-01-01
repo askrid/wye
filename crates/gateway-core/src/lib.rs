@@ -13,6 +13,7 @@ pub mod agent;
 pub mod alias;
 pub mod api;
 pub mod config;
+pub mod date;
 pub mod duration;
 mod json;
 pub mod naming;

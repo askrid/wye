@@ -118,12 +118,15 @@ http_version = "auto"
 #max_output_tokens = 32000
 
 # Lets in one person or service. `wye token alice` makes the token and adds this
-# entry, and the token works until you delete the entry.
+# entry.
 #[[auth.tokens]]
 # Whose it is, for the usage log. Several tokens can have the same name.
 #name = "alice"
 # The SHA-256 of the token, in hexadecimal.
 #sha256 = "2cc8b201be057073104f40b7511231b64590ad743259e743e2afb06a5d83b22d"
+# The day from which the token is refused, in UTC. If you leave it out, the token
+# works until you delete the entry.
+#expires = 2027-04-01
 # These two limit the token further than `[auth]` does. It can't get more.
 #models = ["claude-haiku-*"]
 #max_output_tokens = 8000

@@ -17,6 +17,7 @@ use std::{
 
 use gateway_core::{
     agent::{CacheMiss, RequestClass},
+    date::midnight,
     pricing::{CostStatus, PICO_PER_USD, parse_usd},
 };
 use serde::Deserialize;
@@ -332,7 +333,7 @@ impl Window {
     fn parse(since: Option<&str>, now: u64) -> Result<Self, String> {
         let since = since
             .map(|when| {
-                utc::midnight(when)
+                midnight(when)
                     .or_else(|| duration_secs(when).map(|ago| now.saturating_sub(ago)))
                     .map(|secs| secs.saturating_mul(1000))
                     .ok_or_else(|| {

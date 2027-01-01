@@ -128,10 +128,11 @@ fn verify(
 
 #[cfg(test)]
 mod tests {
+    use gateway_core::date::midnight;
     use wye_testkit::{TempDir, TestCa};
 
     use super::*;
-    use crate::{tls, utc::midnight};
+    use crate::tls;
 
     fn files() -> Certificate {
         Certificate {

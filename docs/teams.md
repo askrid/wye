@@ -137,6 +137,8 @@ sha256 = "0c651aa63a9c0d1ecd69f20d9c957ef561c801b4c636720ad96b5c48d5d881e4"
 models = ["claude-sonnet-*", "claude-haiku-*"]
 ```
 
+If Bob helps only until the end of March, add `expires = 2027-04-01`, and his token [ends by itself](tokens.md#ending-a-token).
+
 People who sign in with company accounts get their models from `grants`, for example by group ([the rules](tokens.md#tokens-from-somebody-else)).
 
 There is no budget per person. Wye keeps no running totals, since its replicas would have to share them. To cap spending, give the gateway an API key from a workspace of its own in the Claude Console and set that workspace's [monthly limit](https://platform.claude.com/docs/en/manage-claude/workspaces#setting-workspace-limits).

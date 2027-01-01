@@ -1,7 +1,10 @@
 //! `[auth]`: tokens and identity providers.
 
 use super::*;
-use crate::token::{self, TokenHash};
+use crate::{
+    date::midnight,
+    token::{self, TokenHash},
+};
 
 /// Issuers that everyone with an account there shares, and where the caller
 /// picks the audience (their docs, read on 2026-12-31): GitHub Actions,
@@ -30,6 +33,7 @@ pub(super) struct RawAuth {
 struct RawToken {
     name: String,
     sha256: String,
+    expires: Option<toml::Value>,
     models: Option<Vec<String>>,
     max_output_tokens: Option<u64>,
 }
@@ -111,8 +115,20 @@ fn validate_token(raw: RawToken, index: usize) -> Result<Token, ConfigError> {
     if sha256 == token::hash("") {
         return Err(err("sha256 is the hash of nothing, not of a token".into()));
     }
+    // With quotes or without: there is nothing else that it could mean.
+    let day = |value: toml::Value| match value {
+        toml::Value::Datetime(day) => midnight(&day.to_string()),
+        toml::Value::String(day) => midnight(&day),
+        _ => None,
+    };
     Ok(Token {
         sha256,
+        expires_at: raw
+            .expires
+            .map(|value| {
+                day(value).ok_or_else(|| err("expires must be a day, such as 2027-04-01".into()))
+            })
+            .transpose()?,
         models: models(raw.models).map_err(err)?,
         max_output_tokens: raw
             .max_output_tokens

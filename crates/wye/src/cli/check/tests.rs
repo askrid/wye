@@ -1,4 +1,5 @@
 use bytes::Bytes;
+use gateway_core::date::midnight;
 use http::Method;
 
 use super::*;
@@ -329,7 +330,7 @@ fn a_certificate_is_checked_with_its_dates_and_its_key() {
     let at = |date| {
         let shown = format!("{}/", dir.display());
         let shorter = |line: String| line.replace(&shown, "");
-        certificate_of(&files, &dir, utc::midnight(date).unwrap())
+        certificate_of(&files, &dir, midnight(date).unwrap())
             .map(shorter)
             .map_err(shorter)
     };

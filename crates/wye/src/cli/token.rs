@@ -66,7 +66,7 @@ fn notes(config: &Config, name: &str) -> String {
         .count();
     if has > 1 {
         notes.push_str(&format!(
-            " {name} has {has} tokens now, and each works until you delete its entry."
+            " {name} has {has} tokens now. To end one, delete its entry."
         ));
     }
     notes.push_str(" The token itself isn't in there, so copy it now:");

@@ -2,8 +2,8 @@
 //!
 //! There are two kinds. A token of the config (`[[auth.tokens]]`) is a random
 //! string, of which the gateway knows only the SHA-256. It is valid for as
-//! long as its entry is there. A token of an identity provider is a JWT that
-//! the provider has signed (`jwt`).
+//! long as its entry is there, or until the day that the entry names. A token
+//! of an identity provider is a JWT that the provider has signed (`jwt`).
 //!
 //! Verification is pure: the caller passes the current time.
 
@@ -35,9 +35,8 @@ pub struct Identity {
     /// The token's name in the config, or the identity provider's subject
     /// claim.
     pub subject: Box<str>,
-    /// The `exp` claim, in Unix seconds: the token is valid strictly before
-    /// it. `None` for a token of the config, which is valid until its entry
-    /// goes.
+    /// When the token ends, in Unix seconds: it is valid strictly before that.
+    /// `None` for a token of the config that ends only with its entry.
     pub expires_at: Option<u64>,
     /// Models this token may use (its entry's, or an identity provider's
     /// matching grants); `None` leaves the configured list in charge. An empty
@@ -67,7 +66,7 @@ pub enum TokenError {
     BadSignature,
     /// `aud` does not name the issuer's audience.
     WrongAudience,
-    /// Past `exp`.
+    /// It has ended ([`Identity::expires_at`]).
     Expired,
     /// `iat` or `nbf` is in the future, beyond the clock skew allowed.
     NotYetValid,
@@ -170,7 +169,10 @@ impl Verifier {
             return Err(TokenError::TooLarge);
         }
         if let Some(identity) = self.tokens.get(&hash(token)) {
-            return Ok(Arc::clone(identity));
+            return match identity.expires_at {
+                Some(end) if now >= end => Err(TokenError::Expired),
+                _ => Ok(Arc::clone(identity)),
+            };
         }
         if self.providers.is_empty() || token.starts_with(PREFIX) {
             return Err(TokenError::Unknown);

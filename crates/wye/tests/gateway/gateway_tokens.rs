@@ -62,6 +62,23 @@ async fn missing_or_foreign_tokens_never_reach_upstream() {
     );
 }
 
+/// A gateway starts with an entry whose day is over, since it may have started
+/// with it before.
+#[tokio::test]
+async fn a_token_ends_on_the_day_in_its_entry() {
+    let others = entry("bob", "expires = 2026-12-31") + &entry("carol", "expires = 9999-12-31");
+    let (h, _seen) = Harness::recorded(|seen| seen.headers, &auth_section(&others)).await;
+    for (name, status) in [
+        ("alice", StatusCode::OK),
+        ("bob", StatusCode::UNAUTHORIZED),
+        ("carol", StatusCode::OK),
+    ] {
+        let res = h.send(bearer(&token(name)), "{}").await;
+        assert_eq!(res.status(), status, "{name}");
+    }
+    assert_eq!(h.upstream_hits.load(Ordering::Relaxed), 2);
+}
+
 /// Gateway with these lines in `[auth]`, a token for `alice`, and one for `bob`
 /// that is only for Haiku, recording the request bodies the upstream receives.
 async fn body_harness(auth: &str) -> (Harness, mpsc::Receiver<Bytes>) {

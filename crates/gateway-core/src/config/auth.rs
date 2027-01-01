@@ -28,6 +28,9 @@ pub struct Token {
     pub name: String,
     /// What the config has in place of the token itself.
     pub sha256: TokenHash,
+    /// When it ends, in Unix seconds: as the day begins that its entry names.
+    /// `None` if it ends only with the entry.
+    pub expires_at: Option<u64>,
     /// Models it may use; `None` leaves [`Auth::models`] in charge.
     pub models: Option<Vec<ModelPattern>>,
     /// Largest output-token maximum it may ask for.
@@ -39,7 +42,7 @@ impl Token {
     pub fn identity(&self) -> Identity {
         Identity {
             subject: self.name.as_str().into(),
-            expires_at: None,
+            expires_at: self.expires_at,
             models: self.models.as_deref().map(Into::into),
             max_output_tokens: self.max_output_tokens,
         }

@@ -8,6 +8,7 @@ fn entry(name: &str, token: &str) -> Token {
     Token {
         name: name.into(),
         sha256: hash(token),
+        expires_at: None,
         models: None,
         max_output_tokens: None,
     }
@@ -67,6 +68,21 @@ fn a_token_of_the_config_is_its_owners_and_has_its_limits() {
         v.verify(&"a".repeat(MAX_TOKEN_BYTES + 1), NOW),
         Err(TokenError::TooLarge)
     );
+}
+
+#[test]
+fn a_token_of_the_config_ends_when_its_entry_says() {
+    let old = Token {
+        expires_at: Some(NOW),
+        ..entry("alice", "wye_a")
+    };
+    let v = Verifier::new(&auth(vec![old, entry("alice", "wye_a2")], Vec::new()), None);
+    let last_second = v.verify("wye_a", NOW - 1).unwrap();
+    assert_eq!(last_second.expires_at, Some(NOW));
+    for now in [NOW, NOW + 1, u64::MAX] {
+        assert_eq!(v.verify("wye_a", now), Err(TokenError::Expired), "{now}");
+        assert!(v.verify("wye_a2", now).is_ok(), "her other token at {now}");
+    }
 }
 
 mod jwt;

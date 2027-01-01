@@ -27,6 +27,7 @@ use crate::{
         text::model_list,
     },
     startup::keys_in,
+    utc::readable,
 };
 
 use Effect::{Changes, Narrows, Widens};
@@ -286,6 +287,10 @@ fn auth(diff: &mut Comparison, old: &Auth, new: &Auth) {
             continue;
         };
         allowed(diff, &at, limits(was), limits(token));
+        let ends = [was.expires_at, token.expires_at];
+        limit(diff, &format!("{at} expires"), ends, |end| {
+            end.map_or("never".to_owned(), readable)
+        });
         if was.name != token.name {
             diff.change(format!("{at}: the token was {}'s", was.name));
         }
@@ -324,10 +329,23 @@ fn allowed(
 ) {
     let what = format!("{at} models");
     models(diff, &what, old.0.as_deref(), new.0.as_deref());
-    let show = |limit: Option<u64>| limit.map_or("no limit".to_owned(), |n| n.to_string());
-    let line = format!("{at} max_output_tokens: {} -> {}", show(old.1), show(new.1));
+    let what = format!("{at} max_output_tokens");
+    limit(diff, &what, [old.1, new.1], |limit| {
+        limit.map_or("no limit".to_owned(), |n| n.to_string())
+    });
+}
+
+/// A limit that was and is, as `show` writes it: a higher one allows more, and
+/// `None` the most.
+fn limit(
+    diff: &mut Comparison,
+    what: &str,
+    [old, new]: [Option<u64>; 2],
+    show: impl Fn(Option<u64>) -> String,
+) {
+    let line = format!("{what}: {} -> {}", show(old), show(new));
     let most = |limit: Option<u64>| limit.unwrap_or(u64::MAX);
-    match most(new.1).cmp(&most(old.1)) {
+    match most(new).cmp(&most(old)) {
         Ordering::Greater => diff.widen(line),
         Ordering::Less => diff.narrow(line),
         Ordering::Equal => {}

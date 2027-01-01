@@ -19,7 +19,7 @@ use gateway_core::{
     policy::{self, PolicyError},
     pricing::{self, Pico, PriceEntry, Usd},
     route::{self, FAILOVER_MAX_BODY_BYTES, FailoverReason, Route},
-    token::{Identity, PREFIX, Verifier},
+    token::{self, Identity, PREFIX, Verifier},
     upgrade::{Rule, Target, UpgradeScanner},
 };
 
@@ -261,7 +261,7 @@ impl Explanation {
         headers: &HeaderMap,
         now: u64,
     ) -> Stage<Option<Identity>> {
-        if config.auth.is_none() {
+        let Some(auth) = &config.auth else {
             if let Err(refusal) = admission::check_local_client(headers) {
                 return Err(self.refuse_policy(&refusal));
             }
@@ -271,18 +271,27 @@ impl Explanation {
                     .into(),
             );
             return Ok(None);
-        }
+        };
         match caller {
             CallerToken::None => {
                 Err(self.refuse_as(&Refusal::Unauthenticated, "no gateway token".into()))
             }
             CallerToken::Token(token, verifier) => match verifier.verify(token, now) {
                 Ok(identity) => {
-                    let kind = match identity.expires_at {
-                        None => "from [[auth.tokens]]".to_owned(),
-                        Some(exp) => format!("from an identity provider, until {}", readable(exp)),
+                    let hash = token::hash(token);
+                    let from = if auth.tokens.iter().any(|known| known.sha256 == hash) {
+                        "[[auth.tokens]]"
+                    } else {
+                        "an identity provider"
                     };
-                    self.step(format!("gateway token: {}, {kind}", identity.subject));
+                    let until = identity
+                        .expires_at
+                        .map(|end| format!(", until {}", readable(end)))
+                        .unwrap_or_default();
+                    self.step(format!(
+                        "gateway token: {}, from {from}{until}",
+                        identity.subject
+                    ));
                     Ok(Some(Arc::unwrap_or_clone(identity)))
                 }
                 Err(e) => Err(self.refuse_as(&Refusal::Unauthenticated, e.to_string())),

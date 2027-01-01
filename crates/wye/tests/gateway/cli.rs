@@ -969,8 +969,7 @@ fn a_shared_gateway_starts_with_two_commands() {
     let second = run(&["token", "alice", "-c", "wye.toml"]);
     assert_ne!(out(&second), token);
     assert!(
-        err(&second)
-            .contains(" alice has 2 tokens now, and each works until you delete its entry."),
+        err(&second).contains(" alice has 2 tokens now. To end one, delete its entry."),
         "{}",
         err(&second)
     );
