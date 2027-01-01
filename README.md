@@ -52,7 +52,7 @@ The class `main` is the conversation itself, without its subagents. [102 of its 
 
 ## Speed
 
-I measured five gateways on the same kind of AWS machine, with a stand-in for the provider. These are the medians.
+I measured these gateways on the same kind of AWS machine, with a stand-in for the provider. The numbers are medians.
 
 | Gateway | Added time | CPU per request | Memory after load |
 |---|--:|--:|--:|
@@ -60,9 +60,8 @@ I measured five gateways on the same kind of AWS machine, with a stand-in for th
 | [KrakenD](https://github.com/krakend/krakend-ce) 3.0 CE (Go) | 0.46 ms | 105 µs | 279 MB |
 | [agentgateway](https://github.com/agentgateway/agentgateway) 1.7 (Rust) | 0.91 ms | 118 µs | 405 MB |
 | [Bifrost](https://github.com/maximhq/bifrost) 2.3 (Go) | 3.2 ms | 506 µs | 5,400 MB |
-| [LiteLLM](https://github.com/BerriAI/litellm) 1.105 (Python) | 107 ms | 13,800 µs | 3,700 MB |
 
-KrakenD is faster with large answers, and agentgateway with the first requests after it starts. A newer agentgateway may also do better than 1.7 did, because [since 1.8](https://github.com/agentgateway/agentgateway/releases/tag/v1.8.0) it passes these requests on without parsing them. I know Wye better than the others, so if I set one of them up badly, please [tell me](https://github.com/askrid/wye/issues). The [benchmarks page](https://askrid.github.io/wye/docs/benchmarks/) lists all the numbers and explains how to reproduce them.
+KrakenD is faster with large answers, and agentgateway with the first requests after it starts. A newer agentgateway may also do better than 1.7 did, because [since 1.8](https://github.com/agentgateway/agentgateway/releases/tag/v1.8.0) it passes these requests on without parsing them. I measured LiteLLM too, but [a mistake of mine](https://askrid.github.io/wye/docs/benchmarks/#results) slowed it down, so it's missing here until I have measured it again. I know Wye better than the others, so if I set one of them up badly, please [tell me](https://github.com/askrid/wye/issues). The [benchmarks page](https://askrid.github.io/wye/docs/benchmarks/) lists all the numbers and explains how to reproduce them.
 
 ## What it doesn't do
 

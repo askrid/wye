@@ -22,15 +22,19 @@ Added time is how much longer a small request takes than it would without a gate
 
 Each number is the median of three fresh AWS machines (`c7i.4xlarge`), and every gateway had the same two cores. I didn't measure KrakenD's memory at the start. I also left it out of the tests with idle and stalled streams, so its memory at the end comes from less work.
 
-I had set agentgateway 1.7 to pass each request on without parsing it, but it parsed them all the same. [Version 1.8](https://github.com/agentgateway/agentgateway/releases/tag/v1.8.0) follows that setting, so it may well be faster than these numbers. I noticed this only in January 2027, and I haven't measured a newer version yet.
+I had set agentgateway 1.7 to pass each request on without parsing it, but it parsed them all the same. [Version 1.8](https://github.com/agentgateway/agentgateway/releases/tag/v1.8.0) follows that setting, so it may well be faster than these numbers.
+
+LiteLLM's times and CPU are too high, and that is my mistake. My requests named a model that doesn't exist. LiteLLM looks up a price for each request, and when it found none for mine, it wrote an error of more than 50 lines to its log. On my laptop, such a request took it 14 ms of CPU, and one that named a real model took 6.
+
+I noticed both only in January 2027. The next run will have the newer versions and a real model.
 
 KrakenD's free edition passes an answer on in pieces of 4 KB, so a small event waits for the ones after it. Its paid edition can stream without this wait.
 
-I also ran 1,000 streams together with large uploads, and again with 200 clients that had stopped reading. With LiteLLM, between 104 and 132 requests and streams failed on each machine. With Wye, agentgateway and Bifrost none did, and KrakenD didn't take part.
+I also ran 1,000 streams together with large uploads, and again with 200 clients that had stopped reading. With LiteLLM, between 104 and 132 requests and streams failed on each machine, and the errors in its log may have caused that too. With Wye, agentgateway and Bifrost none did, and KrakenD didn't take part.
 
 ## Does it matter
 
-If you work alone, you will hardly notice the difference between these gateways. A model takes seconds to answer, and even the slowest of them adds about 0.1 seconds. It starts to matter when many agents share a small machine.
+If you work alone, you will hardly notice the difference between these gateways. A model takes seconds to answer, and even the slowest of them adds no more than about 0.1 seconds. It starts to matter when many agents share a small machine.
 
 ## Where the others are better
 
