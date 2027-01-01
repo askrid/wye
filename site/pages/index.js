@@ -13,8 +13,10 @@
 
 // From one point of a thread to the next.
 const STEP = 0.12;
-// A thread is drawn in parts of so many points, too short to cross themselves.
+// A thread is drawn in parts of so many points, too short to cross themselves,
+// and around each point as a curve of so many straight lines.
 const PART = 12;
+const LINES = 4;
 // Half the width of a thread, and with the rim of paper around it.
 const INK = 0.2;
 const RIM = 0.304;
@@ -79,8 +81,8 @@ function* lay(corners, way) {
     yield* run(before, end, corners[i]);
   }
   yield* run(end, corners.at(-1));
-  // It never gets here. The round end of the thread is drawn on the way.
-  yield [...between(end, corners.at(-1), 1.5), Infinity, false];
+  // It never gets this far. The round end of the thread is drawn on the way.
+  for (const far of [2, 3]) yield [...between(end, corners.at(-1), far), Infinity, false];
 }
 
 // The four threads. The pipe of the wye ends at the floor, and its two arms
@@ -100,34 +102,28 @@ function threads(joint, floor) {
     .map(([sign, wall], i) => ({ rest: lay(wall.map(([x, y]) => [sign * x, y]), 1.57 * i), points: [], at: 0 }));
 }
 
-// Lays the threads up to this place of the belt and gives the triangles of what
-// is new, thread by thread and part by part. A point has a corner at either edge
-// of the thread. A corner has its point, how long the thread is by then, the way
-// from the point to the edge, and the number of the thread plus half its width.
-// A part that still folds is there twice, first with its rim, which hides what
-// it crosses. The first and the last corner of a strip are repeated, so that
-// nothing is drawn between two strips.
+// Lays the threads up to this place of the belt and gives the points of what is
+// new, thread by thread and part by part: where a point is, how long the thread
+// is by then, and the number of the thread plus half its width. A part that
+// still folds is there twice, first with its rim, which hides what it crosses.
+// The rim is a point ahead of the ink, or specks of it would show between two
+// parts.
 function pour(all, to) {
   const data = [];
   for (const [k, { rest, points }] of all.entries()) {
-    const start = Math.max(points.length - 1, 0);
-    while (!(points.at(-1)?.[3] > to)) {
+    const start = Math.max(points.length - 3, 0);
+    while (!(points.at(-2)?.[3] > to)) {
       const [x, y, belt, folds] = rest.next().value;
-      const [a, b, way] = points.at(-1) ?? [x, y - 1, 0];
-      const long = Math.hypot(x - a, y - b) || 1;
-      points.push([x, y, way + long, belt, (b - y) / long, (x - a) / long, folds]);
+      const [a, b, long] = points.at(-1) ?? [x, y, 0];
+      points.push([x, y, long + Math.hypot(x - a, y - b), belt, folds]);
     }
-    for (let from = start; from < points.length - 1; from += PART) {
-      const part = points.slice(from, from + PART + 1);
-      for (const wide of part.at(-1)[6] ? [RIM, INK] : [INK]) {
-        const corner = ([x, y, way, , a, b], side) => data.push(x, y, way, side * a, side * b, k + wide);
-        corner(part[0], 1);
-        for (const point of part) {
-          corner(point, 1);
-          corner(point, -1);
-        }
-        corner(part.at(-1), -1);
-      }
+    for (let from = start; from < points.length - 3; from += PART) {
+      const past = Math.min(from + PART + 2, points.length - 1);
+      const strip = (ahead, wide) => {
+        for (const [x, y, long] of points.slice(from + ahead, past + ahead)) data.push(x, y, long, k + wide);
+      };
+      if (points[from + 1][4]) strip(1, RIM);
+      strip(0, INK);
     }
   }
   return new Float32Array(data);
@@ -143,30 +139,43 @@ function tip(thread, belt) {
   return between(a, b, clamp((belt - a[3]) / (b[3] - a[3]))).slice(0, 3);
 }
 
-// A corner goes to where the page has its point, out of the way of the mouse,
-// and out to the edge of the thread, where the ink ends softly within a pixel.
-// Past the end of its thread there is only what makes the end round.
+// Draws a thread past one of its points, b, as a curve that begins halfway from
+// the point before it and ends halfway to the next one. To either side the ink
+// ends softly within a pixel. Past the end of its thread there is only what
+// makes the end round, and between two strips there is nothing.
+//
+// A thread gives way to the mouse, but less right under it, or it would jump as
+// the mouse crosses it, and never as far as the edge of the canvas.
 //
 // page: from radii to the canvas, across and down, where on the page the canvas
 // begins, and the size of a pixel. hand: the mouse, and how far it pushes. ends:
 // where each of the threads ends, and how long it is.
 const VERTEX = `#version 300 es
-layout(location = 0) in vec3 place;
-layout(location = 1) in vec3 side;
+layout(location = 0) in vec4 a;
+layout(location = 1) in vec4 b;
+layout(location = 2) in vec4 c;
 uniform vec4 page;
 uniform vec3 hand, ends[4];
 out vec4 at;
 flat out vec3 end;
 vec2 push(vec2 at) {
   vec2 away = at - hand.xy;
-  float far = length(away) + .001;
-  return at + away / far * pow(max(1. - far / 2.7, 0.), 2.) * hand.z;
+  float far = length(vec3(away, .3));
+  away *= pow(max(1. - far / 2.7, 0.), 2.) * hand.z / far;
+  float room = 1. / page.x - ${INK} - at.x * sign(away.x);
+  away.x /= length(vec2(1, away.x / room / .8));
+  return at + away;
 }
 void main() {
-  end = ends[int(side.z)];
-  float wide = fract(side.z);
-  float edge = wide + page.w;
-  at = vec4(push(place.xy) + side.xy * edge, float(gl_VertexID % 2 * 2 - 1) * edge, place.z - end.z);
+  end = ends[int(a.w)];
+  float wide = fract(a.w);
+  float edge = float(gl_VertexID % 2 * 2 - 1) * (wide + page.w);
+  float part = a.w == c.w && a.z < c.z ? float(gl_VertexID / 2) / ${LINES}. : 0.;
+  float left = 1. - part;
+  vec3 here = (left * left * a + (1. + 2. * left * part) * b + part * part * c).xyz / 2.;
+  vec2 way = .1 * (left * (b - a) + part * (c - b)).xy;
+  way = normalize(push(here.xy + way) - push(here.xy - way));
+  at = vec4(push(here.xy) + vec2(-way.y, way.x) * edge, edge, here.z - end.z);
   end = vec3(push(end.xy), wide);
   gl_Position = vec4(at.x * page.x, 1. - (at.y - page.z) * page.y, 0, 1);
 }`;
@@ -197,9 +206,9 @@ function prepare(gl) {
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  for (const i of [0, 1]) {
+  for (const i of [0, 1, 2]) {
     gl.enableVertexAttribArray(i);
-    gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 24, 12 * i);
+    gl.vertexAttribDivisor(i, 1);
   }
   const places = {};
   return (name, ...values) => {
@@ -253,7 +262,7 @@ function start() {
       const floor = (length + 0.84 * height) / radius;
       laid = { key, all: threads(floor - 0.28 * height / radius, floor), stretches: [], to: 0, size: 0 };
       // Room for the threads if they were coils down to the floor.
-      gl.bufferData(gl.ARRAY_BUFFER, Math.ceil((floor + 20) / 0.24 / STEP) * 4 * 5 * 24, gl.STATIC_DRAW);
+      gl.bufferData(gl.ARRAY_BUFFER, Math.ceil((floor + 20) / 0.24 / STEP) * 4 * 2.5 * 16, gl.STATIC_DRAW);
     }
 
     // How far down the belt is, and to where the threads are laid by now. The
@@ -290,8 +299,8 @@ function start() {
     while (laid.to < end + 0.5) {
       laid.to += 2;
       const data = pour(laid.all, laid.to);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 24 * laid.size, data);
-      laid.stretches.push({ first: laid.size, past: laid.size += data.length / 6, to: laid.to });
+      gl.bufferSubData(gl.ARRAY_BUFFER, 16 * laid.size, data);
+      laid.stretches.push({ first: laid.size, past: laid.size += data.length / 4, to: laid.to });
     }
     // A loop lands up to 4 above and 2 below its place on the belt.
     const { first } = laid.stretches.find(({ to }) => to > top / radius - 2);
@@ -306,7 +315,8 @@ function start() {
     set("ink", ...ink);
     set("paper", ...paper);
     laid.all.forEach((thread, k) => set(`ends[${k}]`, ...tip(thread, end)));
-    gl.drawArrays(gl.TRIANGLE_STRIP, first, past - first);
+    for (const i of [0, 1, 2]) gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 16, 16 * (first + i));
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 2 * LINES + 2, past - first - 2);
   }
 
   const watch = new ResizeObserver(ask);
