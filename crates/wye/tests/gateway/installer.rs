@@ -178,11 +178,11 @@ fn what_fails_leaves_the_old_program() {
         assert_eq!(machine.read(".local/bin/wye"), "#!/bin/sh\necho new\n");
         err(&output)
     };
-    machine.publish(LINUX, "echo GLIBC_2.35 not found >&2; exit 1");
+    machine.publish(LINUX, "echo GLIBC_2.34 not found >&2; exit 1");
     assert_eq!(
         fails(1),
-        "GLIBC_2.35 not found\n\
-         wye-installer: the program doesn't run here (on Linux it needs glibc 2.35 or newer), \
+        "GLIBC_2.34 not found\n\
+         wye-installer: the program doesn't run here (on Linux it needs glibc 2.34 or newer), \
          so nothing was installed\n"
     );
     machine.publish(LINUX, "echo newer");

@@ -51,7 +51,7 @@ main() {
     tar -xoJf "$tmp/archive" -C "$tmp"
     new=$tmp/wye-$target/wye
     "$new" --version >/dev/null ||
-        fail "the program doesn't run here (on Linux it needs glibc 2.35 or newer)"
+        fail "the program doesn't run here (on Linux it needs glibc 2.34 or newer)"
     mv -f "$new" "$dir/wye"
     echo "Installed $dir/wye"
 
