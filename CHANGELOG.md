@@ -2,110 +2,117 @@
 
 ## Unreleased
 
-- Breaking, CLI: `wye run <program>` takes the place of `wye claude` and `wye codex`, and starts any program with the gateway's address. Claude Code, Codex, Goose, Kilo Code and OpenCode each get it in their own way, any other program in `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL`. Everything after the program's name goes to it, so `wye claude -- --resume` is `wye run claude --resume`. The name can be a path, so `WYE_CLAUDE_BIN` and `WYE_CODEX_BIN` are gone.
-- Breaking: `wye token alice` makes a token, and takes the place of `wye token keygen` and `wye token issue`. It prints a random token and adds an entry with the token's SHA-256 to the config, as `[[auth.tokens]]`. The token is valid until you delete the entry, or until the day you add to it as `expires`. It used to be signed and to end after 7 to 30 days, and nothing could end it sooner. Tokens of Wye 0.2 don't work any more, and a config with `signing_keys`, `audience` or `max_gateway_token_ttl` under `[auth]` doesn't start. A service of yours that signs tokens becomes an `[[auth.identity_providers]]` entry.
-- Breaking, CLI: `wye init` writes a config that you can start with and then edit. For your own machine it has the defaults, and `--shared` writes the one for a server. Each has Anthropic and OpenAI, so `--openai` is gone, and so is `--provider-key`, since the config has a line for each key. `wye init` writes no signing key and no sample policy tests any more.
-- Breaking: a policy test names a token of the config, as in `token = "alice"`. For a token of an identity provider, `[token]` has its claims in place of `subject` and `models`, so the test covers the grants too.
-- Breaking, config: each `[[upstreams]]` entry has to name its `provider`. An entry without one used to be `anthropic`. The entries that `wye init` wrote for your own login can go, since Wye now does the same without them. To any other, add its `provider`. Until then the new version doesn't start, and says what is wrong.
-- Breaking, config: `base_url` is the address that the provider gives for its SDK, for `openai` with the version. OpenRouter's is now `https://openrouter.ai/api/v1`, which Wye used to refuse, and no longer `https://openrouter.ai/api`. Addresses with another version work too, such as `https://api.z.ai/api/paas/v4` and Google's `https://generativelanguage.googleapis.com/v1beta/openai`. For the Anthropic API nothing changes, only that a `/v1` at the end does no harm. An entry without `base_url` stays as it is.
-- Breaking, config: the prices `cache_write_5m` and `cache_write_1h` are now called `cache_write` and `cache_write_long`, since they are for OpenAI too, where a write lasts 30 minutes or 12 hours.
-- Breaking, config: an identity provider where anyone can get a token needs a grant that says whose to accept. Those are GitHub Actions, GitLab.com, Buildkite and Google. Without a grant, everyone with an account there could use the gateway.
-- What OpenAI's models write to the cache is in the log, as `cache_creation_input_tokens`, and has its own price. From GPT-5.6 on, OpenAI charges 1.25 or 2.5 times the input price for it. Wye used to count it as ordinary input, so the cost was too low and still said `complete`.
-- A provider on the gateway's own machine, such as Ollama, needs no key. It doesn't get the caller's key or token either.
-- An `[[upstreams]]` entry can list the `models` it serves. One gateway can then send Claude's models to Anthropic and others to a server on your machine, on the same API. An entry without a list gets the models that no other one lists, a request moves only between providers that serve its model, and a model that nobody serves gets a 404 that says so. `wye explain` shows the choice, and `wye check --against` reports a model that wasn't served before as wider access.
-- `model_prefix` in an `[[upstreams]]` entry goes in front of a model's name, such as `openai/` for OpenRouter. With `us.anthropic.` or `global.anthropic.`, Wye can use Bedrock's `bedrock-runtime`, which AWS recommends, and which alone has Opus 5.6, Sonnet 5.6 and Fable 5.2. A name of Bedrock's own, such as `global.anthropic.claude-opus-5-6`, now goes there as it is. Wye used to put `anthropic.` in front of it.
-- `headers` in an `[[upstreams]]` entry adds headers to its requests, such as the token of another gateway in front of the provider. What a header says is text, or comes from a variable, a file or a command.
-- Claude on Google's Vertex AI works, with `provider = "vertex"`. The key is a Google access token, which a command prints, and Wye runs that command again before the token ends. In Google Cloud itself, the entry needs no key, since Wye gets the token of the service account it runs as. Agents and SDKs need no setting for it, since they talk to Wye as they would to Anthropic.
-- At AWS, an entry for `bedrock` or `claude-platform-aws` needs no key. Wye makes short-term keys from the role of the EC2 instance, the ECS task or the EKS pod that it runs in, and a new one every three minutes.
-- With `provider = "anthropic"`, a short-lived access token goes to the provider as `Authorization: Bearer`, the only header in which Anthropic takes one. Wye 0.2 sent it as `x-api-key`, like a key.
-- With a key for Bedrock or Vertex AI in the gateway, Claude Code with a claude.ai login no longer gets a 400 for every request. The login adds a beta to each of them, `oauth-2025-04-20`, which both providers refuse. Wye now drops it with the login.
-- Breaking, config: `[cache_diagnostics]` is gone, and a config that has it doesn't start. It put hashes of a prompt's parts into the records, as `prompt_hashes`, and no command ever read them.
-- Of several entries with one `provider`, one can go without an `id`. Its name is the provider's.
-- Wye starts without a config. It then serves the programs on this machine, and passes on to Anthropic or OpenAI the login or key that each of them sends. An `[[upstreams]]` entry for one of the two needs nothing but its `provider`. With `[auth]`, its key is the one in `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`.
-- The rest of both APIs goes through too, such as embeddings, images, sound, files, batches and the provider's list of models. Until now, everything but four endpoints got a 404. With `[auth]`, all callers share the account behind the gateway's key, so there Wye still refuses what would let one of them list or delete what another has stored. Without `[auth]`, every program on the machine can now do that, if the gateway has the key.
-- Embeddings have a cost in the log.
-- A WebSocket gets a 426. Codex's built-in provider tries one first, and then goes on over HTTP at once. After the 404 of Wye 0.2 it tried six more times.
-- Breaking, config: the default address is `127.0.0.1:9930`. Port 8080, the old one, is popular with development servers. If your agents' settings name it, change it there, or keep it with `listen = "127.0.0.1:8080"` under `[server]`. `wye run` reads the address from the config.
-- Breaking, config: `provider_key = "caller"` takes the place of `forward_caller_credential = true`. Only a provider with a `base_url` needs it. Such an entry can now stand beside others for the same API, if they serve other models.
-- Breaking, CLI: the variable `WYE_CONFIG` is gone. Name the config with `-c`, or its folder with `WYE_HOME`.
-- Breaking, CLI: `wye serve` keeps the usage log in `~/.wye/usage.jsonl`, where `wye report` looks for it. `--usage-log -` prints the lines, which used to be the default. The container image still prints them.
-- Breaking, CLI: `wye start`, `wye stop` and `wye status` take the place of `wye service` and `wye probe`. `wye start` runs the gateway in the background with the config in `~/.wye`, and restarts it after an update. It asks nothing, and `wye stop` undoes it. For a container's health check, use `wye status`.
-- A change to the config, or to a file that it names, applies within two seconds and without a restart, while answers in progress go on. If the new config has a mistake, the gateway keeps the old one and says why. Only a new `listen` or `prometheus_listen` and new values of environment variables need a restart.
-- A key can come from a command that prints it, such as one that asks your keychain, as in `provider_key = { command = "security find-generic-password -s wye-claude -w" }`. With `every = "4m"`, the command runs again every four minutes, for keys that end, and the gateway goes on with the new key. If it fails, the old key stays in use. `otlp_headers` can come from a command too.
-- An identity provider needs no `jwks_file` and no `algorithm` in the config. Wye reads its public keys at the address in `issuer`, when it starts and every five minutes after that, so new keys no longer need you or a restart. With a `jwks_file`, Wye uses that file as before. Two identity providers can now have the same key, as the tenants of Entra ID do.
-- With `cert_file` and `key_file` under `[server]`, Wye speaks HTTPS itself, and nothing has to stand in front of it. Programs on other machines then have to use `https://`. A renewed certificate applies within two seconds, and `wye check` says until when it's valid.
-- `wye run` and `wye status` trust the CAs in `NODE_EXTRA_CA_CERTS` and `SSL_CERT_FILE`, so the certificate of the gateway that `WYE_URL` names can come from your company's own CA.
-- Costs need no prices in the config. Wye knows what Anthropic and OpenAI charged for their models on December 31, 2026, and uses the prices in `[pricing]` before these. The prices at Bedrock and Vertex AI still have to be in the config, since AWS and Google set them. An entry covers a model's dated versions too, such as `claude-haiku-4-5-20251001`. A request whose answer has no token counts, such as an error, no longer has a `cost_status`.
-- `wye report` has a table by model and one by caller, and names the list of prices it used.
-- `wye run` offers to start the gateway when none runs.
-- What `wye run` starts needs no key or login of its own if the gateway has the provider's key. It gets a stand-in, since many programs don't start without a key.
-- `wye run claude` no longer goes past the gateway when Claude Code is set up for Amazon Bedrock, Google Cloud or Microsoft Foundry. If the gateway has the key, that setting is off for the session. If it doesn't, `wye run` says so and starts nothing.
-- The gateway goes through a company proxy if `HTTPS_PROXY` names one, except to the hosts in `NO_PROXY`. `wye start` takes both from the shell it runs in. Wye 0.2 ignored them, so if your shell has them, requests take another way after the update.
-- If your shell names a company proxy, such as in `HTTPS_PROXY`, `wye run` puts the gateway's address into the program's `NO_PROXY`. Without that, Claude Code and several others send the proxy what is meant for the gateway, with your login in it.
-- `wye run` no longer starts a program with a token in `WYE_TOKEN` that the gateway refuses. The program used to start, and then show the refusal to every prompt.
-- Breaking, installer: it's now short enough to read first. It leaves only the program, and a line in your shell's profile if your shell doesn't look in `~/.local/bin` yet. `XDG_BIN_HOME` picks another folder, in place of `WYE_INSTALL_DIR`. What the old one left in `~/.config/wye` can go.
-- Breaking, CLI: `--url` and `--token-file` are gone. The variables `WYE_URL` and `WYE_TOKEN` hold the address of another gateway and the token for it.
-- Breaking, CLI: `wye check` takes the place of `wye doctor`, `wye policy-test` and `wye policy-diff`. It checks the config, its keys and providers, and runs the policy tests in the folder next to it. `--offline` leaves out the keys and the providers, for CI, and `--against <old config>` lists what a change allows or forbids.
-- Breaking, CLI: `wye explain` has no `--session` any more. Give it the header that your client sends, as in `-H 'x-session-id: 7f2c4a10'`.
-- The gateway's messages begin with the time, except on a terminal.
-- `wye check` finds a wrong `base_url`, unlike `wye doctor` before it, if the provider answers 404 there. It sends an empty request without a key to the API itself, no longer to the start of the address. No model runs.
-- `/v1/models` can be read by clients of OpenAI's API too, and each model has a `display_name`.
-- Breaking: `[upgrade_check]` and `wye explain --target-model` refuse a model that Wye has no rules for, and say which it knows. Such a model used to look as if it took every request, a mistyped name too.
-- The upgrade check knows Opus 5.6, Sonnet 5.6, Fable 5.2 and Mythos 5.2, and finds the thinking type `between_tools`, which only Sonnet 5.5 takes.
-- `wye start` finds more mistakes than `wye service install` did before it stops the old gateway, such as a `ca_file` that holds no certificate or an address that this machine doesn't have.
-- `wye check --against` lists every setting that differs. `wye policy-diff` left out `[[aliases]]`, `[pricing]`, `[telemetry]`, `workspace_id`, weights, time limits and more. It also exits with 3 now if requests or usage records go to an address that got none before, or if an entry with another `id` starts to use the gateway's key where callers brought their own.
-- A policy test fails when one of its two files is missing. It used to be skipped if only the request was gone. A `status` or `error` that you expect of a request that goes through fails the test too, no longer ignored.
-- `wye check` accepts a collector whose certificate comes from an upstream's `ca_file`, as the gateway does. `wye doctor` called such a collector unreachable.
-- An empty argument is refused, such as in `wye token "$NAME"` when `NAME` isn't set. In Wye 0.2 that made a token for nobody.
-- `wye explain` shows what the provider gets in place of the model's name, for an alias or a provider that has names of its own.
-- `wye explain` reads the gateway token from a header given with `-H`, as the gateway does. It used to say that the request had no token.
-- `wye run` and `wye status` notice if another program answers at the gateway's address, such as a development server on port 8080. An agent could send its login there.
-- Breaking, OpenTelemetry: `gen_ai.usage.input_tokens` counts the whole prompt, as OpenTelemetry defines it. Until now it left out what was read from the cache or written to it. `gen_ai.usage.cache_creation.input_tokens` is `gen_ai.usage.cache_write.input_tokens` now, which is the name OpenTelemetry has today.
-- `%20` in `otlp_headers` is a space, as in the lines that OpenTelemetry backends publish for their users. Until now it was sent as written.
-- A trace shows a tool call once, also if its request is tried again.
-- Metrics of several gateways no longer mix. Each sends a `service.instance.id` of its own.
-- Prometheus can read the metrics without a collector, at the address in `prometheus_listen` under `[telemetry]`. That address wants no token, so keep it inside your own network.
-- The record of a streamed answer says how long its first token took, in `first_token_ms`. OpenTelemetry and Prometheus get the same as `wye.time_to_first_token`, for each model and provider.
-- Breaking, OpenTelemetry: `wye.request.duration` is in seconds, as OpenTelemetry recommends, and no longer in milliseconds. `wye.upgrade.issues` no longer has the caller's name, so no metric does. The records still have it, and `wye report` lists the callers.
-- If a collector doesn't take the records, the gateway's messages say why. Until now they were only counted.
-- `wye explain` refuses what the gateway refuses with a 415, which is a compressed body or one in another character set than UTF-8, when `-H` gives it that header. It said the request would be forwarded.
-- A client that sends `Connection: keep-alive`, as Node and Python do, costs Wye 26 memory allocations a request instead of 28.
-- Without streaming, the tokens of an answer that took the provider many model calls, such as a long web search, are counted. From about the eighth call on, the record said `unknown`.
-- With a second provider, Wye no longer keeps the rest of an upload that has its answer already. It counted against the 256 MiB for all requests.
-- An identity provider's token is accepted when its header has an escaped character, such as the `\/` that PHP writes for a slash. It got a 401.
-- The cache miss of a summary that Claude Code writes in the background is `compaction` in the record and the metrics too. It was `unexplained`.
-- An HTTP/1.1 answer that ends in trailers is recorded as `completed`. It was `cancelled`, though the client had got all of it.
-- An upstream error over HTTP/2 that Wye has no name for is written out among the gateway's messages, as it is over HTTP/1.1. Broken chunks and broken TLS records are now `protocol`, and a connection whose local address is gone is `lost`. All of them were `other`.
-- A second Ctrl-C stops `wye serve` at once. The first one says how long open requests have to finish. Until now it said nothing, and the second did nothing.
-- A key of an identity provider that anyone can sign for, such as one of only zeros, is an error.
-- A port in an address that isn't 1 to 65535 is an error. Wye took `https://example.com:99999` for port 443.
-- An error at the start always names the upstream it is about.
-- On Linux, a gateway in the background that can't start yet is tried again every five seconds. systemd used to give up on it after five tries in one second, for example while another program still had its port.
-- A collector that hangs no longer makes a clean stop look like a crash to launchd or systemd, and the records it didn't take are counted.
-- `wye explain` shows the date until which a token is valid, no longer a number of seconds. It refuses `--target-model` for a request to OpenAI's API, which it used to ignore.
-- `/healthz` and `/readyz` answer a `HEAD` request too, which some uptime checkers send. It got a 404.
-- If `listen` isn't an IP address and a port, as in `localhost:8080`, the error shows what it should look like.
-- Errors and `wye check` speak of the Anthropic API and the OpenAI API instead of the Claude route and the OpenAI route.
-- `wye run claude` turns on Claude Code's streaming of tool input, which it leaves off at any address but Anthropic's own. Without it, a long file write looks like a hang.
-- The gateway's address works with and without `/v1` at its end, for every API and for the model list. Some clients add the `/v1` themselves and others expect it in the address, and the wrong one of the two used to answer every request with a 404.
-- The log has the session of most agents, on every API. OpenCode, Kilo Code, Crush, Goose, Grok Build and Mistral Vibe send it in headers that Wye didn't read before, Hermes Agent, Pi, Qwen Code and OpenClaw do so with a setting, and an app can send `x-session-id`. Requests of OpenCode's and Kilo Code's subagents count toward the session that started them, with the class `subagent`. With several providers for one API, a session of these agents now stays with one provider by its own id instead of the token's. One that is open while you update can move once, and then pays for its cache again.
-- The log says which program sent a request, in a new field `client` (`wye.client` in OpenTelemetry). It's the first word of the request's `User-Agent`, such as `claude-cli/2.1.358`. `wye report` has a table by client once there are two, and one by class only if a request has a class.
-- `wye report` no longer adds up the sessions of two people that have the same id, and each gets a trace of its own. Goose counts the sessions of a day on each machine, so everyone's first is `20261230_1`.
-- `wye report` cuts the ids of sessions and prompts where they differ, no longer always after eight characters.
-- `wye report` counts the time of a tool once. It used to count it again each time a request was sent again after an error, which made the time up to several times too long.
-- `wye report` gives the reason of each cache miss, with how often it came up and how many tokens were written. A pause, a change of model and a request without a session id used to count as unexplained.
-- `wye report` goes on after a damaged line, says how many records the gateway couldn't write, and leaves copies such as `usage-backup.jsonl` out. A broken character used to stop it, and copies were counted twice.
-- A `+` behind a cost in `wye report` means that a request had no cost, or only part of it. An error or a token count costs nothing and no longer sets it. Long times and large numbers no longer push the columns out of line.
-- On the OpenAI APIs, a chunked request of exactly `max_request_body_bytes` got around the output limit if it didn't say its own maximum. Now it's refused like any other.
-- An error in the config gives the number of the line and the setting, and no longer the line itself. A key pasted in the wrong place used to end up in the message log that way.
-- A cost is `partial` when it leaves out US-only inference at Anthropic, or the tokens of compaction, the advisor tool or a model that refused before another answered. It used to look complete. After such a refusal, the log has the model that answered.
-- After a failed write to the usage log, such as on a full disk, Wye goes on with the next records, and its messages say what happened. It used to write no more until a restart, and said nothing.
-- If you move or delete the usage log, Wye starts a new one. It used to go on writing to the old file.
-- Breaking: with a provider key, a caller can no longer name the workspace that pays (`anthropic-workspace-id`), and answers don't show it. `workspace_id` sets it, now for `anthropic` and `bedrock` too.
-- With a provider key, cookies and what a proxy in front of Wye adds about the caller, such as `X-Forwarded-For` or the token of a sign-in, no longer go on to the provider.
-- Idle client connections stay open for 620 seconds, no longer 30, so that a load balancer closes them first. When Wye did, the balancer now and then answered with a 502.
-- A client that is still uploading when Wye answers, such as with a 413 or a 529, gets the answer now. Before, it often saw a broken connection.
-- With three or more providers for one API, a request could go to the third after the second had received all of it and its connection broke. Both may have run and billed it. Now such a request ends with a 502, as it always has with two providers.
+This release makes Wye easier to set up, and it works with more agents and providers. On your own machine, you don't write a config any more. You install Wye, and then type `wye run` and the name of your agent:
+
+```bash
+curl -LsSf https://github.com/askrid/wye/releases/latest/download/wye-installer.sh | sh
+wye run claude
+```
+
+I renamed a good many things on the way there, some of them for the second time, so an update from Wye 0.2 takes a few steps.
+
+### Updating from 0.2
+
+1. Install the new version with the first line above. The gateway that runs stays at 0.2 until step 3.
+2. If your config is still the one that `wye init` or `wye init --openai` wrote, delete `~/.wye/wye.toml`, because Wye now does the same without it. Otherwise, run `wye check --offline -c <config>`, change what it names, and run it again until it passes. If your callers have tokens, it also asks for new ones, because Wye no longer signs them. `wye token <name>` makes one and adds it to the config.
+3. Hand out the new tokens, if you have any, and run `wye start`, or restart the gateway in your own way. From then on, it refuses the old ones.
+4. Start your agents with `wye run claude` instead of `wye claude`. The port is now 9930 and no longer 8080, so change it in each agent that has the gateway's address in its settings. To keep the old port, write `listen = "127.0.0.1:8080"` under `[server]`.
+
+The check can't tell you about these changes, so please read them too:
+
+- If the gateway has the provider's key and no `[auth]`, every program on its machine can now list and delete what is stored in that account, such as files and batches. [Tokens](https://askrid.github.io/wye/docs/tokens/) prevent that.
+- With `provider = "openai"`, the `base_url` now includes the version, as in the address that a service gives for OpenAI's SDK. For OpenRouter, write `https://openrouter.ai/api/v1`. Without `--offline`, `wye check` notices the old address.
+- The gateway goes through the proxy in `HTTPS_PROXY`, except to the hosts in `NO_PROXY`. `wye start` takes both from your shell. Wye 0.2 ignored them.
+- If the gateway has the provider's key, Wye drops the header `anthropic-workspace-id`, with which a caller could choose the workspace that pays. Set `workspace_id` in the provider's entry instead.
+- `wye serve` writes the usage log to `~/.wye/usage.jsonl`. To print the lines as before, add `--usage-log -`. The container image still prints them.
+- In OpenTelemetry, `wye.request.duration` is in seconds and no longer in milliseconds, `gen_ai.usage.input_tokens` includes what was read from the cache or written to it, and `gen_ai.usage.cache_creation.input_tokens` is now `gen_ai.usage.cache_write.input_tokens`. The metric `wye.upgrade.issues` no longer has the caller's name, which the log and `wye report` still have.
+- The new installer leaves only the program, and a line in your shell's profile if it's needed. You can delete `~/.config/wye`, where the old one kept its receipt.
+
+If you type an old command, Wye tells you the new one. These are all the new names:
+
+| Wye 0.2 | Now |
+|---|---|
+| `wye claude`, `wye codex` | `wye run claude`, `wye run codex` |
+| `wye claude -- --resume` | `wye run claude --resume` |
+| `wye service install`, `wye service restart` | `wye start` |
+| `wye service uninstall` | `wye stop` |
+| `wye service status`, `wye probe <address>` | `wye status`, which reads the address from the config |
+| `wye doctor` | `wye check` |
+| `wye policy-test` | `wye check --offline` |
+| `wye policy-diff <old> <new>` | `wye check --offline -c <new> --against <old>`, unless the old one is from 0.2 |
+| `wye token keygen`, `wye token issue alice` | `wye token alice` |
+| `--ttl`, `--models`, `--max-output-tokens` of `wye token issue` | `expires`, `models`, `max_output_tokens` in [the token's entry](https://askrid.github.io/wye/docs/tokens/#making-a-token) |
+| `wye init --openai`, `wye init --provider-key` | `wye init`, whose config has a line for each provider's key |
+| `wye explain --session <id>` | `wye explain -H 'x-session-id: <id>'` |
+| `--url`, `--token-file` of `wye claude` | the variable `WYE_URL`, and `WYE_TOKEN` with the token itself |
+| `WYE_CONFIG` | `-c <config>`, or `WYE_HOME` for the folder |
+| `WYE_CLAUDE_BIN`, `WYE_CODEX_BIN` | a path that ends in the name, as in `wye run ~/nightly/codex` |
+| `WYE_INSTALL_DIR` | `XDG_BIN_HOME` |
+| `[[upstreams]]` without a `provider` | `provider = "anthropic"` |
+| `forward_caller_credential = true` | delete it, or write `provider_key = "caller"` if the `[[upstreams]]` entry has a `base_url` |
+| `signing_keys`, `audience`, `max_gateway_token_ttl` under `[auth]` | delete them |
+| a service of your own that signs tokens | [an identity provider](https://askrid.github.io/wye/docs/tokens/#tokens-from-somebody-else) |
+| `cache_write_5m`, `cache_write_1h` | `cache_write`, `cache_write_long` |
+| `[cache_diagnostics]` | delete it, since no command ever read what it recorded |
+| `[token]` in a policy test | `token = "alice"`, or [the claims](https://askrid.github.io/wye/docs/commands/#wye-check) from an identity provider |
+
+### New
+
+- `wye run` starts [any program](https://askrid.github.io/wye/docs/commands/#wye-run). Claude Code, Codex, Goose and OpenCode each get the gateway's address in their own way, and every other program gets it in `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL`. Some agents read neither of the two and need the address [in their settings](https://askrid.github.io/wye/docs/coding-agents/). If no gateway runs, `wye run` offers to start one.
+- Without a config, the gateway passes on the login or API key that each program sends. If the gateway has the provider's key, a program that `wye run` starts needs none of its own.
+- Embeddings, images, audio, files, batches and nearly everything else in the APIs of Anthropic and OpenAI go through. Wye 0.2 passed on four endpoints and answered 404 to all others. OpenAI's Realtime API still doesn't go through, because it needs a WebSocket. With tokens, neither does [what would let one caller list or delete](https://askrid.github.io/wye/docs/apps/#what-goes-through) what another has stored.
+- Costs need no prices in the config. Wye knows what Anthropic and OpenAI charged on December 31, 2026, for embeddings too, and uses [your own prices](https://askrid.github.io/wye/docs/usage/#prices) first. You still need those for Bedrock and Vertex AI.
+- A change to the config [applies within two seconds](https://askrid.github.io/wye/docs/config/), and so does a change to a file that it names, such as a key. Answers in progress go on. If the new config has a mistake, the gateway keeps the old one and says why.
+- One gateway can send [some models to one provider and the rest to another](https://askrid.github.io/wye/docs/providers/#models-from-several-providers), for example Claude's to Anthropic and Qwen's to Ollama on your own machine. Each `[[upstreams]]` entry can list the `models` it serves. A provider on the gateway's own machine needs no key.
+- Wye supports Claude on [Google's Vertex AI](https://askrid.github.io/wye/docs/providers/#claude-on-google-cloud), with `provider = "vertex"`, and on [Bedrock](https://askrid.github.io/wye/docs/providers/#claude-on-aws) also through `bedrock-runtime`, the endpoint that AWS recommends and the only one with Opus 5.6, Sonnet 5.6 and Fable 5.2. If Wye itself runs in Google Cloud or on AWS, it needs no key for these. So far I have tested all of this only against mock servers, and not at Google or AWS.
+- `model_prefix` puts something in front of each model's name, like the `openai/` that OpenRouter wants. [`headers`](https://askrid.github.io/wye/docs/providers/#extra-headers) adds headers to the requests for a provider, for example the token of another gateway in between.
+- A key can come from [a command that prints it](https://askrid.github.io/wye/docs/providers/#a-key-from-a-command), for example one that asks your keychain. If the key expires, `every = "4m"` runs the command again every four minutes.
+- With `cert_file` and `key_file` under `[server]`, Wye [speaks HTTPS itself](https://askrid.github.io/wye/docs/server/#a-certificate-of-your-own) and needs no proxy in front of it.
+- A [token](https://askrid.github.io/wye/docs/tokens/) is an entry in the config now and needs no signing key. To revoke it, [delete the entry](https://askrid.github.io/wye/docs/tokens/#ending-a-token). A token of Wye 0.2 was valid until its time was up, and nothing could end it sooner.
+- Wye fetches the public keys of an identity provider from its `issuer`, when it starts and every five minutes. The config needs no `jwks_file` for that, and new keys need no restart.
+- The log has the session of [most agents](https://askrid.github.io/wye/docs/coding-agents/#what-the-log-says), not only of Claude Code and Codex, and the name of the program that sent a request. An app can name a conversation in the header `x-session-id`.
+- `wye report` has a table by model, one by caller and one by program. It gives the reason for each cache miss, with the tokens that were written again.
+- The log and the metrics have [the time to the first token](https://askrid.github.io/wye/docs/usage/#time-to-the-first-token) of a streamed answer. Prometheus can read the metrics [from the gateway itself](https://askrid.github.io/wye/docs/opentelemetry/#prometheus), without a collector.
+- `wye check` finds a wrong `base_url`, if the provider answers 404 there. With `--against`, it lists every setting that differs, and also exits with 3 if requests or usage records go to an address that got none before.
+- The upgrade check knows Opus 5.6, Sonnet 5.6, Fable 5.2 and Mythos 5.2.
+
+### Security
+
+These went wrong in Wye 0.2, and are reasons to update:
+
+- `wye claude` took whatever answered at the gateway's address for the gateway, for example a development server on port 8080. Claude Code could send your login there. `wye run` notices such a server and doesn't start the agent.
+- If your shell named a company proxy, Claude Code and several other agents sent that proxy what was meant for the gateway, with your login in it. `wye run` puts the gateway's address into `NO_PROXY` now. For an agent that you start without `wye run`, [set `NO_PROXY` yourself](https://askrid.github.io/wye/docs/coding-agents/#address-and-key).
+- An identity provider where anyone can get a token, such as GitHub Actions, GitLab.com, Buildkite or Google, needed no grant. Without one, everyone with an account there could use the gateway. Now the gateway doesn't start without [a grant](https://askrid.github.io/wye/docs/teams/#github-actions) that says whose tokens to accept.
+- The config accepted a public key for which anyone can forge a signature, such as one of only zeros.
+- An error in the config quoted the line, so a key that was pasted in the wrong place ended up in the gateway's messages. If that has happened to you, replace the key.
+- If the gateway had the provider's key, the provider also got the caller's cookies, and what a proxy in front of Wye adds about the caller, such as `X-Forwarded-For` or a sign-in token.
+- On the OpenAI APIs, a request of exactly `max_request_body_bytes` got around `max_output_tokens`, if it came in chunks and named no maximum of its own.
+
+### Fixed
+
+These went wrong in Wye 0.2 too:
+
+- With three or more providers for one API, a request could go to the third after the second had received all of it and then lost the connection. Both may have run and billed it. Such a request ends with a 502 now, as it always has with two providers.
+- If Claude Code was set up for Amazon Bedrock, Google Cloud or Microsoft Foundry, `wye claude` started it and it went past the gateway. `wye run claude` turns that setting off for the session, or starts nothing if the gateway doesn't have the key.
+- With a key for Bedrock in the gateway, Claude Code with a claude.ai login got a 400 for every request.
+- If the `provider_key` was an access token instead of a key, such as Anthropic's that begin with `sk-ant-oat`, Wye sent it as `x-api-key`, where Anthropic doesn't take it.
+- An agent got a 404 for every request if the gateway's address in its settings had an extra `/v1` or lacked one. Both addresses work now.
+- Behind a load balancer, a request now and then got a 502, because Wye closed idle connections after 30 seconds and the balancer had just picked one. They stay open for 620 seconds now.
+- A client that was still uploading when Wye answered, for example with a 413 or a 529, often saw a broken connection instead of the answer.
+- When Wye refused a request before all of it had arrived, its answer didn't say that the connection ends. The next request on that connection got no answer.
+- Claude Code showed a long file write only once all of it was there, which looks like a hang. `wye run claude` turns on its streaming of tool input, and [a line in its settings](https://askrid.github.io/wye/docs/coding-agents/#claude-code) does the same.
+- Codex tried a WebSocket seven times before it went on over HTTP. Wye now answers the first one with a 426, and Codex goes on at once.
+- Some costs were too low and still looked complete. What OpenAI charges for writing to the cache, from GPT-5.6 on, is part of them now. If a cost leaves something out, such as US-only inference or compaction at Anthropic, it says `partial`.
+- An answer without streaming had no token counts if the provider needed many model calls for it, as for a long web search.
+- `wye report` added up the sessions of two people that had the same id, counted copies such as `usage-backup.jsonl`, and stopped at a broken character. If a request was sent again after an error, the report counted the time of a tool again, and a trace showed the tool's call twice.
+- `[upgrade_check]` and `wye explain --target-model` passed every request for a model that Wye has no rules for, such as a mistyped name. They refuse such a model now.
+- After a failed write to the usage log, for example on a full disk, Wye wrote no more records until a restart, and said nothing. If you moved or deleted the log, it went on writing to the old file.
+- On Linux, systemd gave up on the gateway after five tries within a second, for example while another program still had its port. It now tries again every five seconds.
+- In OpenTelemetry, the metrics of several gateways got mixed up. A collector that hung made a clean stop look like a crash to launchd or systemd, and if it refused records, Wye didn't say why.
+- A token from an identity provider got a 401 if its header had an escaped character, such as the `\/` that PHP writes for a slash.
+- `wye policy-test` skipped a test whose request was missing, and ignored a `status` or `error` that the test expected of a request that goes through.
+- A second Ctrl-C did nothing. It now stops `wye serve` at once.
+- `/healthz` and `/readyz` answered 404 to a `HEAD` request, which some uptime checkers send.
 
 ## 0.2.0
 
