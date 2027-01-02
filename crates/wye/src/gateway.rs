@@ -341,6 +341,24 @@ impl Gateway {
         log: &UsageLog,
         exposed: bool,
     ) -> Response<ResBody> {
+        let answer = self.answer(req, log, exposed).await;
+        // Wye's own answer can be ready before the rest of the request has
+        // come. hyper then closes the connection, and the answer says so only
+        // if hyper gets to look for the rest before it sends the answer. A
+        // load balancer that isn't told can send the next caller's request
+        // there.
+        if matches!(answer.body(), Either::Left(_)) {
+            tokio::task::yield_now().await;
+        }
+        answer
+    }
+
+    async fn answer(
+        &self,
+        req: Request<Incoming>,
+        log: &UsageLog,
+        exposed: bool,
+    ) -> Response<ResBody> {
         let path = req.uri().path();
         let known = match *req.method() {
             Method::POST => api::endpoint(path),

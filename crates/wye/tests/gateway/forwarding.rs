@@ -286,6 +286,25 @@ async fn a_client_reads_its_refusal_after_the_whole_upload() {
     }
 }
 
+/// Whoever isn't told that the connection ends can send the next request on
+/// it, and gets no answer.
+#[tokio::test]
+async fn a_refusal_says_whether_its_connection_ends() {
+    use tokio::io::AsyncReadExt;
+
+    let h = Harness::provider_key(ok()).await;
+    let head = "POST /unknown HTTP/1.1\r\nhost: localhost\r\ncontent-length: 2\r\n";
+    let whole = format!("{head}\r\n{{}}{head}connection: close\r\n\r\n{{}}");
+    let without_its_body = format!("{head}\r\n");
+    for (sent, answers) in [(whole, 2), (without_its_body, 1)] {
+        let mut client = h.raw(sent.as_bytes()).await;
+        let mut read = String::new();
+        client.read_to_string(&mut read).await.unwrap();
+        assert_eq!(read.matches("HTTP/1.1 404 ").count(), answers, "{read}");
+        assert_eq!(read.matches("connection: close\r\n").count(), 1, "{read}");
+    }
+}
+
 /// curl waits for a 100 before it uploads a large body.
 #[tokio::test]
 async fn a_body_with_a_length_over_the_limit_is_refused_before_it_is_sent() {
