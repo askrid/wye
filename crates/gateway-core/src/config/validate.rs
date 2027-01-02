@@ -83,9 +83,10 @@ struct RawServer {
 /// The config `raw` describes, every section validated and the sections
 /// checked against each other.
 pub(super) fn config(raw: RawConfig) -> Result<Config, ConfigError> {
-    let auth = raw.auth.map(validate_auth).transpose()?;
-    let server = validate_server(raw.server, auth.is_some())?;
-    let routes = validate_routes(raw.upstreams, auth.is_some())?;
+    // The upstreams come first and `[auth]` last: an error about tokens asks for
+    // `wye token`, which adds one only to a config without another mistake.
+    let routes = validate_routes(raw.upstreams, raw.auth.is_some())?;
+    let server = validate_server(raw.server, raw.auth.is_some())?;
     let telemetry = match raw.telemetry {
         Some(telemetry) => validate_telemetry(telemetry, server.listen)?,
         None => Telemetry::default(),
@@ -106,6 +107,7 @@ pub(super) fn config(raw: RawConfig) -> Result<Config, ConfigError> {
         ));
     }
     let upgrade_check = raw.upgrade_check.map(validate_upgrade_check).transpose()?;
+    let auth = raw.auth.map(validate_auth).transpose()?;
     Ok(Config {
         server,
         routes,

@@ -36,6 +36,22 @@ fn a_token_lets_other_machines_in() {
     );
 }
 
+/// `wye token`, which the errors about tokens ask for, adds one only to a
+/// config without another mistake.
+#[test]
+fn another_mistake_is_named_before_a_missing_token() {
+    for no_tokens in ["[server]\nlisten = \"0.0.0.0:8080\"", "[auth]"] {
+        let error = |rest: &str| {
+            let config =
+                format!("{no_tokens}\n[[upstreams]]\nprovider_key = {{ env = \"K\" }}\n{rest}");
+            Config::from_toml_str(&config).unwrap_err().to_string()
+        };
+        assert!(error("").contains("set provider to"), "{}", error(""));
+        let tokens = error("provider = \"anthropic\"");
+        assert!(tokens.contains("`wye token <name>`"), "{tokens}");
+    }
+}
+
 #[test]
 fn a_token_has_a_name_a_hash_and_maybe_limits() {
     let entry = |name: &str, sha256: &str, more: &str| {

@@ -222,7 +222,10 @@ fn an_error_does_not_repeat_what_may_be_a_secret() {
             "line 6: invalid type: string",
         ),
         (
-            section("[[auth.tokens]]\nname = \"a\"\nsha256 = \"wye_SECRET\""),
+            upstream(
+                "provider_key = { env = \"K\" }\n[[auth.tokens]]\nname = \"a\"\n\
+                 sha256 = \"wye_SECRET\"",
+            ),
             "auth: token \"a\": sha256 must be",
         ),
         (
