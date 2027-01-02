@@ -608,6 +608,12 @@ mod tests {
         let elsewhere = ("WYE_URL", "http://127.0.0.1:9000");
         for (config, vars, off) in [
             (entry("anthropic", own), vec![], true),
+            // The gateway that answers has read the config all the same.
+            (
+                entry("anthropic", own),
+                vec![("WYE_CONFIG", "of-0.2.toml")],
+                true,
+            ),
             (entry("anthropic", callers), vec![], false),
             // The caller's login still matters for some of the models.
             (

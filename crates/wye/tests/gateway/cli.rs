@@ -19,10 +19,16 @@ const OUTPUT_WAIT: Duration = Duration::from_secs(30);
 const STOPPING: &str =
     "wye: stopping; open requests have 30s to finish (a second Ctrl-C ends them now)";
 
-/// `wye`, without the caller's gateway, token and proxy.
+/// `wye`, without the caller's gateway, token, proxy and config of 0.2.
 pub(super) fn wye() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_wye"));
-    for name in ["WYE_URL", "WYE_TOKEN", "HTTPS_PROXY", "https_proxy"] {
+    for name in [
+        "WYE_URL",
+        "WYE_TOKEN",
+        "WYE_CONFIG",
+        "HTTPS_PROXY",
+        "https_proxy",
+    ] {
         command.env_remove(name);
     }
     command

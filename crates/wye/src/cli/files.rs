@@ -62,7 +62,7 @@ impl Found {
 
     /// The config in the home directory, else the defaults.
     pub fn home(env: &impl Env) -> Result<Self, String> {
-        let path = in_home(CONFIG_FILE, env)?;
+        let path = home_config(env)?;
         // A link to a file that is gone is a config that can't be read.
         if path.symlink_metadata().is_ok() {
             return Self::at(path);
@@ -100,8 +100,19 @@ impl Found {
 pub fn config_path(parsed: &Parsed<'_>, env: &impl Env) -> Result<PathBuf, String> {
     match parsed.value("config") {
         Some(path) => Ok(path.into()),
-        None => in_home(CONFIG_FILE, env),
+        None => home_config(env),
     }
+}
+
+/// The config's file in the home directory, whether it's there or not.
+/// `WYE_CONFIG` named another one for Wye 0.2. Whoever still sets it means
+/// that one, and not the defaults.
+fn home_config(env: &impl Env) -> Result<PathBuf, String> {
+    if env.var("WYE_CONFIG").is_some() {
+        let error = "$WYE_CONFIG is gone: name the config with -c, or its folder with WYE_HOME";
+        return Err(error.to_owned());
+    }
+    in_home(CONFIG_FILE, env)
 }
 
 /// Says that the config in the working directory has to be named, if there is
@@ -244,5 +255,17 @@ mod tests {
             find(&[], &|_: &str| None).err().unwrap(),
             "no home directory: set WYE_HOME"
         );
+
+        let written = dir.join("mine.toml");
+        std::fs::write(&written, "").unwrap();
+        let of_0_2 = env(&[("WYE_HOME", &dir), ("WYE_CONFIG", &written)]);
+        let error = find(&[], &of_0_2).err().unwrap();
+        assert!(error.starts_with("$WYE_CONFIG is gone: "), "{error}");
+        let (serve, _) = Command::find(&["serve"]).unwrap();
+        let path = |line| config_path(&serve.parse(line).unwrap(), &of_0_2);
+        assert_eq!(path(&[]), Err(error));
+        let named = written.display().to_string();
+        assert_eq!(path(&["-c", &named]), Ok(written.clone()));
+        assert!(find(&["-c", &named], &of_0_2).is_ok());
     }
 }

@@ -56,7 +56,8 @@ pub fn has_keys(gateway: &str, route: RouteId, env: &impl Env) -> bool {
     if gateway != own_url(env) {
         return false;
     }
-    let Ok(found) = files::Found::home(env) else {
+    // Without a config there, the defaults have no keys.
+    let Ok(found) = files::in_home(files::CONFIG_FILE, env).and_then(files::Found::at) else {
         return false;
     };
     found.config.routes.route(route).is_some_and(|route| {
