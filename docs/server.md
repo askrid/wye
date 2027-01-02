@@ -85,4 +85,4 @@ With this, a gateway that is told to stop keeps working for ten seconds while `/
 
 ## Sizing
 
-I haven't measured a large team. By [my benchmarks](benchmarks.md), which ran against a stand-in for the provider, someone who has five answers streaming at once takes about 0.4% of a vCPU and 270 KB of memory. That is 14 µs for each of 250 pieces a second, and 53 KB for each stream. The programs talked to Wye over plain HTTP there. I haven't measured what [a certificate of your own](#a-certificate-of-your-own) adds.
+I haven't measured a large team. By [my benchmarks](benchmarks.md), which ran against a mock provider, someone who has five answers streaming at once takes about 0.4% of a vCPU and 270 KB of memory. That is 14 µs for each of 250 pieces a second, and 53 KB for each stream. The programs talked to Wye over plain HTTP there. I haven't measured what [a certificate of your own](#a-certificate-of-your-own) adds.

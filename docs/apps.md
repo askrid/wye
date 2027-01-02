@@ -53,7 +53,7 @@ wye token support-bot -c wye.toml
 
 The log then says which service sent a request, and `models` and `max_output_tokens` in the token's entry limit what it may ask for. [On a server](server.md) explains how to run the gateway.
 
-In Wye 0.2, the second command is `wye token issue support-bot -c wye.toml --out bot.token`. Its tokens end after 30 days at the latest, so there you need a job that makes new ones.
+In Wye 0.2, the second command is `wye token issue support-bot -c wye.toml --out bot.token`. Its tokens expire after 30 days at the latest, so there you need a job that makes new ones.
 
 A service can also ask for a name such as `support-reply` and leave the choice of model to the gateway's config. [Changing models](models.md) shows how.
 
@@ -83,7 +83,7 @@ Without tokens, Wye passes on every ordinary request in Anthropic's API and in O
 | `/v1/chat/completions`, `/v1/completions` | OpenAI's older APIs, and everything that copies them |
 | `/v1/embeddings`, `/v1/rerank` | Search. OpenAI itself has no `rerank`, but other services do |
 | `/v1/images/generations`, `/v1/images/edits`, `/v1/images/variations` | Images |
-| `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/audio/translations` | Sound |
+| `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/audio/translations` | Audio |
 | `/v1/moderations`, `/v1/decisions` | Classification |
 
 Anything else gets a 404 there. All callers share your account at the provider, so through the other endpoints one service could list or delete the files and batches of another. If a service needs these, run [a gateway of its own](#one-gateway-for-one-app) without tokens for it, or let it call the provider directly. `/v1/models` answers if the config has [a list of models](models.md#a-list-of-models).
@@ -94,7 +94,7 @@ OpenAI's Realtime API doesn't go through, with tokens or without, because it nee
 
 Anthropic's SDKs read the results of a batch straight from Anthropic, at the address that its answer names. If only the gateway has the key, ask the gateway for `/v1/messages/batches/<id>/results` instead.
 
-The log has the tokens of each answer that reports them. For text and embeddings it also has the cost, but [not for images, sound and batches](usage.md#what-a-cost-leaves-out). A streamed chat completion reports its tokens only if the request has `stream_options={"include_usage": True}`. Wye doesn't add that, so without it the log has the request but no tokens.
+The log has the tokens of each answer that reports them. For text and embeddings it also has the cost, but [not for images, audio and batches](usage.md#what-a-cost-leaves-out). A streamed chat completion reports its tokens only if the request has `stream_options={"include_usage": True}`. Wye doesn't add that, so without it the log has the request but no tokens.
 
 Wye 0.2 passes on only `/v1/messages`, `/v1/messages/count_tokens`, `/v1/responses` and `/v1/chat/completions`, with tokens and without.
 

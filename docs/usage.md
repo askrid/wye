@@ -115,7 +115,7 @@ Wye can't see these, so a cost that looks complete can still be wrong:
 
 These have no cost in the log:
 
-- images and sound, which have several prices, such as one for the words in a prompt and another for the pictures (the log has their tokens if the provider reports them)
+- images and audio, which have several prices, such as one for the words in a prompt and another for the pictures (the log has their tokens if the provider reports them)
 - batches, videos and fine-tuning, which the provider bills some time after the request that started them, so the report can't add a `+` for them either
 
 ## Time to the first token

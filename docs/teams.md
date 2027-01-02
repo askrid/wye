@@ -2,7 +2,7 @@
 
 One gateway can serve a whole team. It holds the provider's API key, each developer gets a token instead, and the log says whose request was whose. If your team only uses Claude Code on Anthropic's API, [the Claude Console](compare.md#when-to-use-something-else) may be all you need.
 
-I'm a team of one, and on a subscription, so the setup on this page has only run against a stand-in for Anthropic so far. If you try it, please [tell me how it goes](https://github.com/askrid/wye/issues).
+I'm a team of one, and on a subscription, so the setup on this page has only run against a mock of Anthropic's API so far. If you try it, please [tell me how it goes](https://github.com/askrid/wye/issues).
 
 ## Starting the gateway
 
@@ -137,7 +137,7 @@ sha256 = "0c651aa63a9c0d1ecd69f20d9c957ef561c801b4c636720ad96b5c48d5d881e4"
 models = ["claude-sonnet-*", "claude-haiku-*"]
 ```
 
-If Bob helps only until the end of March, add `expires = 2027-04-01`, and his token [ends by itself](tokens.md#ending-a-token).
+If Bob helps only until the end of March, add `expires = 2027-04-01`, and his token [expires by itself](tokens.md#revoking-a-token).
 
 People who sign in with company accounts get their models from `grants`, for example by group ([the rules](tokens.md#tokens-from-somebody-else)).
 
@@ -165,9 +165,9 @@ A container's output is a poor place to keep these lines. Send them to [OpenTele
 
 ## When someone leaves
 
-[Delete their entry](tokens.md#ending-a-token) from the config. Someone who signs in with a company account needs nothing more than [the end of that account](#signing-in-with-company-accounts).
+[Delete their entry](tokens.md#revoking-a-token) from the config. Someone who signs in with a company account needs nothing more than [the end of that account](#signing-in-with-company-accounts).
 
-Wye 0.2 can't end a single token early, so give it short lifetimes, with `--ttl 1d` for one token or `max_gateway_token_ttl = "1d"` in the config for all of them.
+Wye 0.2 can't revoke a single token, so give it short lifetimes, with `--ttl 1d` for one token or `max_gateway_token_ttl = "1d"` in the config for all of them.
 
 ## Changing the config
 

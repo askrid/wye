@@ -12,7 +12,7 @@ ulimit -n 8192
 cargo test
 ```
 
-rustup installs the pinned toolchain by itself. `ulimit` is for macOS, which allows 256 open files. The tests talk to a stand-in for the providers, so they need no key and cost nothing. For an editor, run `rustup component add rust-analyzer rust-src` as well.
+rustup installs the pinned toolchain by itself. `ulimit` is for macOS, which allows 256 open files. The tests talk to a mock provider, so they need no key and cost nothing. For an editor, run `rustup component add rust-analyzer rust-src` as well.
 
 To try your build next to a gateway you already run, give it a folder and a port of its own:
 
@@ -29,7 +29,7 @@ In a second terminal with the same two variables, `cargo run -p wye -- run claud
 |---|---|
 | `crates/gateway-core` | Every decision: config, tokens, models, choice of provider, prices, and the readers of request and response bodies |
 | `crates/wye` | The program: server, connections to providers, usage log, commands |
-| `crates/wye-testkit` | What tests share: a stand-in provider, certificates, keys |
+| `crates/wye-testkit` | What tests share: a mock provider, certificates, keys |
 | `crates/wye-bench` | The benchmark. The comment at the top of its `main.rs` explains what it measures |
 | `bench/` | The published results, and the scripts that made them |
 | `docs/` | [The documentation](docs/README.md). [How Wye works](docs/architecture.md) is the part to read before a change |

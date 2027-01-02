@@ -125,7 +125,7 @@ provider_key = { command = "security find-generic-password -s wye-claude -w" }
 
 With `-w` alone, the first command asks for the key instead, but keeps only 128 characters of it, and OpenAI's keys are longer. On Linux, [`secret-tool`](https://manpages.debian.org/bookworm/libsecret-tools/secret-tool.1.en.html) reads the keyring of your desktop, though I haven't tried it with Wye.
 
-Some keys end after a while. For those, `every` says how often Wye runs the command again, and the gateway goes on with the new key. AWS has [a Python package](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys-generate.html#api-keys-generate-short-term) that makes a key for Bedrock from the AWS credentials on your machine. I've tried this with made-up credentials and a stand-in for Bedrock, not with a real account yet:
+Some keys expire after a while. For those, `every` says how often Wye runs the command again, and the gateway goes on with the new key. AWS has [a Python package](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys-generate.html#api-keys-generate-short-term) that makes a key for Bedrock from the AWS credentials on your machine. I've tried this with made-up credentials and a mock of Bedrock, not with a real account yet:
 
 ```toml wye.toml
 [[upstreams]]
@@ -141,7 +141,7 @@ from aws_bedrock_token_generator import provide_token
 print(provide_token(region="us-west-2"))
 ```
 
-[Another package](https://github.com/aws/token-generator-for-aws-external-anthropic-python) makes keys for Claude Platform on AWS. Such a key ends together with the credentials it was made from, so a new one every four minutes is in time. If Wye itself runs at AWS, it [needs no command](#claude-on-aws) for this.
+[Another package](https://github.com/aws/token-generator-for-aws-external-anthropic-python) makes keys for Claude Platform on AWS. Such a key expires together with the credentials it was made from, so a new one every four minutes is in time. If Wye itself runs at AWS, it [needs no command](#claude-on-aws) for this.
 
 The command runs in `sh`, in the folder of the config, and has a minute to end. Wye looks for programs in `/usr/local/bin`, `/opt/homebrew/bin` and the system's own folders, so any other needs its whole path, like the Python above. A gateway in the background doesn't have your shell's variables, so write those that the command needs in front of it, as in `AWS_PROFILE=work`. The container image has no shell, so a key there comes from a variable or a file, or from the cloud it runs in, [AWS](#claude-on-aws) or [Google's](#claude-on-google-cloud).
 
@@ -174,13 +174,13 @@ base_url = "https://bedrock-runtime.us-west-2.amazonaws.com/anthropic"
 model_prefix = "us.anthropic."
 ```
 
-I've tried this only with stand-ins so far. For the same credentials, Wye's signature is the one that AWS's own packages make. The role can be that of an EC2 instance, of a task on ECS or Fargate, or of a pod on EKS, by Pod Identity or IRSA. Such a key ends after 12 hours at most, and Wye makes the next one after three minutes. No command runs for this, so the container image can do it too.
+I've tried this only with mock servers so far. For the same credentials, Wye's signature is the one that AWS's own packages make. The role can be that of an EC2 instance, of a task on ECS or Fargate, or of a pod on EKS, by Pod Identity or IRSA. Such a key expires after 12 hours at most, and Wye makes the next one after three minutes. No command runs for this, so the container image can do it too.
 
 Besides [the permissions for the models](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-prereq.html), the role needs [`bedrock:CallWithBearerToken`](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys-permissions.html). For an address with `bedrock-mantle`, it needs `bedrock-mantle:CreateInference` and `bedrock-mantle:CallWithBearerToken` instead. If Wye runs in a container on an EC2 instance, set the instance's [hop limit](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instancedata-data-retrieval.md#imds-considerations) to 2, or the role's credentials don't reach the container.
 
 ## Claude on Google Cloud
 
-Vertex AI, which Google now calls Agent Platform, has Claude at an address with your project and a location in it, here `app` and `global`. I've tried it only with a stand-in so far, which got the same requests from Wye as from Anthropic's own client for Vertex AI.
+Vertex AI, which Google now calls Agent Platform, has Claude at an address with your project and a location in it, here `app` and `global`. I've tried it only with a mock server so far, which got the same requests from Wye as from Anthropic's own client for Vertex AI.
 
 ```toml wye.toml
 [[upstreams]]
@@ -189,7 +189,7 @@ base_url = "https://aiplatform.googleapis.com/v1/projects/app/locations/global"
 provider_key = { command = "gcloud auth print-access-token" }
 ```
 
-This command prints an access token for the account you use with `gcloud`, so run `gcloud auth login` first if you never have. Such a token ends after an hour, and `gcloud` prints the same one again until a few minutes before that. So Wye runs the command every three minutes, unless `every` says otherwise.
+This command prints an access token for the account you use with `gcloud`, so run `gcloud auth login` first if you never have. Such a token expires after an hour, and `gcloud` prints the same one again until a few minutes before that. So Wye runs the command every three minutes, unless `every` says otherwise.
 
 If Wye itself runs in Google Cloud, leave `provider_key` out. Virtual machines, GKE and Cloud Run have a [metadata server](https://docs.cloud.google.com/compute/docs/access/authenticate-workloads), which gives a program the token of the service account it runs as, and Wye asks there. That account needs the role `roles/aiplatform.user`. No command runs for this, so the container image can do it too.
 

@@ -2,7 +2,7 @@
 
 Any agent that speaks Anthropic's Messages API, or OpenAI's Responses or Chat Completions API, can use Wye. You give it Wye's address in place of the provider's. This page lists that setting for [Aider](#aider), [Claude Code](#claude-code), [Cline](#cline), [Codex](#codex), [Continue](#continue), [Copilot CLI](#copilot-cli), [Crush](#crush), [Goose](#goose), [Grok Build](#grok-build), [Hermes Agent](#hermes-agent), [Kilo Code](#kilo-code), [Mistral Vibe](#mistral-vibe), [OpenClaw](#openclaw), [OpenCode](#opencode), [Pi](#pi) and [Qwen Code](#qwen-code).
 
-I use Claude Code through Wye myself. The others I've only run in a terminal, in [these versions](#versions), with a stand-in for the provider. If one gives you trouble, please [tell me](https://github.com/askrid/wye/issues).
+I use Claude Code through Wye myself. The others I've only run in a terminal, in [these versions](#versions), with a mock provider. If one gives you trouble, please [tell me](https://github.com/askrid/wye/issues).
 
 ## For one session
 

@@ -1,6 +1,6 @@
 # Benchmarks
 
-On November 5, 2026, I ran Wye and four other gateways on the same kind of cloud machine, against a stand-in for the provider. I measured how much time each one adds to a request, and how much CPU and memory it needs. All five have had releases since then, so their numbers may be different by now.
+On November 5, 2026, I ran Wye and four other gateways on the same kind of cloud machine, against a mock provider. I measured how much time each one adds to a request, and how much CPU and memory it needs. All five have had releases since then, so their numbers may be different by now.
 
 I wrote one of the five, so please read this with that in mind. The end of the page says how to reproduce all of it.
 
